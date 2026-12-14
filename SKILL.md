@@ -1,0 +1,64 @@
+---
+name: link
+description: Asistente global que planea con Claude, encarga el código a Antigravity (Gemini), lo revisa con pruebas y aprende de los errores en todos los proyectos. Úsala siempre que el usuario mencione Link o /link, pida registrar un proyecto, pida encargar algo a Gemini o Antigravity, o pregunte por consumo de tokens por proyecto o modelo. Úsala también, aunque no la nombre, para cualquier petición de crear, corregir o cambiar código en un proyecto registrado. [Registrados: CerrajeriaJMG (C:/SoftSmith/CerrajeriaJMG)]
+---
+
+# Link
+
+Claude planea, encarga, revisa y aprende. **Gemini escribe el código.** El usuario decidió que todo cambio de código se delega primero, sea del tamaño que sea; no evalúes si "conviene" ni lo hagas tú por ser pequeño. Claude solo programa cuando Gemini falló el encargo y sus 2 correcciones. Preguntas, análisis y explicaciones no son encargos: respóndelas directo.
+
+Habla con el usuario en español y en lenguaje claro.
+
+El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<carpeta de esta skill>/scripts/link.mjs" <comando>`; sin comando muestra la ayuda. Los datos viven en `~/Link` (`C:\Users\migue\Link`).
+
+## Antes de empezar
+- **"Registra este proyecto":** sigue [references/registrar.md](references/registrar.md).
+- **Proyecto sin registrar:** ofrece registrarlo; sin registro no hay pruebas ni memoria.
+- **Consumo o avance:** `resumen [--proyecto id]`. Explica lo importante, no pegues la tabla cruda. Los tokens de caché leída cuestan mucho menos que los demás: no los sumes juntos. Orchestrator mezcla modelos y agy solo da el total.
+
+## Flujo
+
+### 1. Analizar
+Ejecuta `contexto --proyecto id`: trae lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
+
+Gemini puede leer los archivos secretos del proyecto original (`.env` y similares): el usuario lo autorizó. Lo que no puede hacer es commit, push, merge ni publicar; eso ocurre solo después de tu aprobación.
+
+Los cambios sin commit del usuario no llegan a la copia aislada. Si el encargo depende de ellos, acuerda con el usuario qué hacer antes de seguir.
+
+### 2. Encargar
+Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.md](references/encargo.md) y elige el modelo:
+
+| `--tipo` | Para | Modelo inicial |
+|---|---|---|
+| `mecanico` | textos, renombrar, ajustes pequeños | `gemini-4-hydrogen-medium` |
+| `pruebas` | agregar pruebas | `gemini-4-hydrogen-high` |
+| `interfaz` | pantallas y estilos | `gemini-4-neon-medium` |
+| `codigo` | lógica en uno o varios archivos | `gemini-4-neon-high` |
+| `error` | encontrar y corregir un fallo | `gemini-4-carbon-high` |
+| `funcionalidad` | algo completo de punta a punta | `gemini-pro-orchestrator-neon` |
+
+Es un punto de partida. Cuando la tabla medida de `contexto` tenga 5 o más encargos de ese tipo, prefiere el modelo que más aprueba a la primera y, a igualdad, el que menos gasta.
+
+**Avisa al usuario qué modelo hará el trabajo y por qué** antes de lanzarlo. Luego ejecuta `encargar` en segundo plano, porque puede tardar varios minutos. Usa `--instalar` si el cambio requiere dependencias nuevas.
+
+Si termina `interrumpido` (cuota, conexión, permisos), usa `continuar`, con otro modelo Gemini si hace falta; no gasta una corrección. Si agy no está disponible de ninguna forma, díselo al usuario en vez de programarlo tú.
+
+### 3. Revisar
+Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor corre las verificaciones, las compara con el estado anterior, busca claves y lista los archivos. Lo que el motor no puede hacer te toca a ti:
+- Leer el diff completo y contrastarlo con **cada** criterio de terminado.
+- Buscar cambios fuera de alcance, pruebas debilitadas, errores silenciados y casos límite.
+- Comprobar el comportamiento si las pruebas no lo cubren, por ejemplo abriendo la interfaz.
+
+### 4. Veredicto
+**Aprobado:** `aprobar --mensaje "..."`, con el estilo de commits del proyecto y sin mencionar a la IA. Esto hace el commit en la rama `link/...`, no en la del usuario. Da un resumen corto: qué cambió, cómo se comprobó, qué modelo lo hizo y cuántas correcciones necesitó. Pregunta si lo integras; usa `integrar` solo con su sí. Link nunca hace push.
+
+**Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Puedes subir a `gemini-4-carbon-high` en la segunda. Son 2 como máximo.
+
+**Agotadas las 2:** vuelve a revisar y, si sigue mal, usa `tomar --motivo "..."`. Corrige tú en la copia aislada, ejecuta `revisar` de nuevo y aprueba. Dile al usuario que lo terminaste tú y por qué falló Gemini.
+
+`--pese-a` solo sirve si el usuario aceptó el bloqueo o comprobaste que es un falso positivo. `descartar` borra la copia: úsalo con permiso del usuario.
+
+### 5. Aprender
+Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. Usa `--global` si aplica a cualquier proyecto. Un encargo normal no deja lección.
+
+Incluye en cada encargo nuevo las lecciones que vengan al caso: Gemini no lee `~/Link`. Las decisiones del usuario van en `decisiones.md` del proyecto, y si cambió la arquitectura actualiza `contexto.md`. Nunca guardes claves ni datos personales en esas notas.
