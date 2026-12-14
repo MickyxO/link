@@ -3,13 +3,11 @@
 // Sin dependencias. Uso: node link.mjs <comando> [--opcion valor]
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude } from './datos.mjs';
 
-const CASA = process.env.LINK_HOME || path.join(os.homedir(), 'Link');
-const AGY = process.env.LINK_AGY || path.join(os.homedir(), '.gemini', 'bin', 'agy.exe');
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
 const MAX_CORRECCIONES = 2;
 const MAX_CONTINUACIONES = 2;
@@ -18,15 +16,8 @@ const LECTURA_GIT = ['git status', 'git diff', 'git log'];
 // Publicar o alterar el historial solo ocurre después de que Claude apruebe, nunca desde Gemini.
 const PROHIBIDOS = ['git push', 'git commit', 'git merge', 'git rebase', 'git reset', 'git checkout', 'git switch', 'git branch', 'git tag', 'git remote', 'git stash', 'git clean', 'gh', 'glab', 'npm publish'];
 
-class Aviso extends Error {}
 const fallar = (m) => { throw new Aviso(m); };
 const ahora = () => new Date().toISOString();
-const leerJson = (f, d) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')) : d);
-const guardarJson = (f, o) => {
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f + '.tmp', JSON.stringify(o, null, 2));
-  fs.renameSync(f + '.tmp', f);
-};
 const miles = (n) => Math.round(n || 0).toLocaleString('es-MX');
 const registrarEvento = (e) => {
   fs.mkdirSync(CASA, { recursive: true });
@@ -55,15 +46,6 @@ function git(cwd, a, { tolerar = false, crudo = false } = {}) {
 }
 
 // ---------- proyectos ----------
-const dirProyecto = (id) => path.join(CASA, 'proyectos', id);
-const idsProyectos = () => {
-  const d = path.join(CASA, 'proyectos');
-  return fs.existsSync(d) ? fs.readdirSync(d).filter((x) => fs.existsSync(path.join(d, x, 'proyecto.json'))) : [];
-};
-function proyecto(id) {
-  if (!/^[a-z0-9-]+$/.test(id)) fallar('El id de proyecto solo lleva minúsculas, números y guiones.');
-  return leerJson(path.join(dirProyecto(id), 'proyecto.json')) || fallar(`"${id}" no está registrado. Registrados: ${idsProyectos().join(', ') || 'ninguno'}`);
-}
 
 function registrar(o) {
   const id = pedir(o, 'id');
@@ -120,10 +102,6 @@ function ubicar(eid) {
   const e = leerJson(path.join(d, 'encargo.json')) || fallar(`No existe el encargo ${eid}`);
   return { d, e, p: proyecto(m[1]), guardar: () => guardarJson(path.join(d, 'encargo.json'), e) };
 }
-const encargosDe = (id) => {
-  const d = path.join(dirProyecto(id), 'encargos');
-  return fs.existsSync(d) ? fs.readdirSync(d).sort().map((x) => leerJson(path.join(d, x, 'encargo.json'))).filter(Boolean) : [];
-};
 const exigirEstado = (e, ...ok) => ok.includes(e.estado) || fallar(`El encargo ${e.id} está "${e.estado}"; esto requiere: ${ok.join(' o ')}.`);
 
 const huella = (ruta) => crypto.createHash('sha256')
@@ -173,7 +151,7 @@ function ejecutar(comando, cwd) {
 
 // Sin rutas de la copia ni números, dos salidas de lint o pruebas se pueden comparar entre encargos.
 const normalizar = (s, copia) => s.replaceAll(copia, '').replaceAll(copia.replaceAll('\\', '/'), '').split(/\r?\n/).map((l) => l.replace(/\d+([.,:]\d+)*/g, '#').replace(/\s+/g, ' ').trim()).filter(Boolean);
-function medir(comando, copia) {
+function medirVerificacion(comando, copia) {
   const r = ejecutar(comando, copia);
   return r.ok ? { ok: true } : { ok: false, lineas: normalizar(r.salida, copia) };
 }
@@ -190,7 +168,7 @@ function lineaBase(p, e) {
   const clave = crypto.createHash('sha1').update(e.base + JSON.stringify(p.verificaciones)).digest('hex');
   if (!todo[clave]) {
     console.log('Midiendo qué verificaciones pasan antes del cambio...');
-    todo[clave] = Object.fromEntries(p.verificaciones.map((v) => [v.nombre, medir(v.comando, e.copia)]));
+    todo[clave] = Object.fromEntries(p.verificaciones.map((v) => [v.nombre, medirVerificacion(v.comando, e.copia)]));
     guardarJson(f, Object.fromEntries(Object.entries(todo).slice(-20)));
   }
   return todo[clave];
@@ -258,17 +236,22 @@ function lanzarAgy({ e, p, d, modelo, mensaje }) {
 async function trabajar(x, clase, modelo, mensaje) {
   const { e, p, d, guardar } = x;
   let r;
-  for (let i = 0; ; i++) {
-    console.log(`Antigravity trabajando: ${modelo} (${i ? 'continuación' : clase})`);
-    e.estado = 'trabajando'; guardar();
-    r = await lanzarAgy({ e, p, d, modelo, mensaje });
-    r.clase = i ? 'continuacion' : clase;
-    e.ejecuciones.push(r);
-    registrarEvento({ evento: 'ejecucion', proyecto: p.id, encargo: e.id, tipo: e.tipo, clase: r.clase, modelo, uso: r.uso, segundos: r.segundos, ok: r.ok });
-    guardar();
-    // Un permiso denegado corta el turno de agy a medias: se le pide seguir, sin gastar una corrección.
-    if (!(r.ok && r.denegados.length && !r.respuesta.trim()) || i >= MAX_CONTINUACIONES) break;
-    mensaje = 'Una acción fue denegada: no está autorizada en este encargo. No la repitas ni la rodees. Continúa lo que falte con tus herramientas de archivos y solo los comandos autorizados, y termina con el informe final.';
+  try {
+    for (let i = 0; ; i++) {
+      console.log(`Antigravity trabajando: ${modelo} (${i ? 'continuación' : clase})`);
+      e.estado = 'trabajando'; e.pid = process.pid; guardar();
+      r = await lanzarAgy({ e, p, d, modelo, mensaje });
+      r.clase = i ? 'continuacion' : clase;
+      e.ejecuciones.push(r);
+      registrarEvento({ evento: 'ejecucion', proyecto: p.id, encargo: e.id, tipo: e.tipo, clase: r.clase, modelo, uso: r.uso, segundos: r.segundos, ok: r.ok });
+      guardar();
+      // Un permiso denegado corta el turno de agy a medias: se le pide seguir, sin gastar una corrección.
+      if (!(r.ok && r.denegados.length && !r.respuesta.trim()) || i >= MAX_CONTINUACIONES) break;
+      mensaje = 'Una acción fue denegada: no está autorizada en este encargo. No la repitas ni la rodees. Continúa lo que falte con tus herramientas de archivos y solo los comandos autorizados, y termina con el informe final.';
+    }
+  } finally {
+    delete e.pid;
+    if (!r) guardar();
   }
   const interrumpido = !r.ok || (r.denegados.length && !r.respuesta.trim());
   e.estado = interrumpido ? 'interrumpido' : 'por-revisar';
@@ -499,6 +482,7 @@ function descartar(o) {
   }
   quitarCopia(p, e);
   git(p.ruta, ['branch', '-D', e.rama], { tolerar: true });
+  delete e.pid;
   Object.assign(e, { estado: 'descartado', motivo, cerrado: ahora() });
   guardar();
   registrarEvento({ evento: 'descartado', proyecto: p.id, encargo: e.id, motivo });
@@ -518,20 +502,6 @@ function leccion(o) {
   registrarEvento({ evento: 'leccion', proyecto: o.global ? null : o.proyecto, tipo, texto });
   const n = fs.readFileSync(f, 'utf8').split('\n').filter((l) => l.startsWith('- ')).length;
   console.log(`Anotada en ${f} (${n} en total).${n > 30 ? ' Son muchas: fusiona o depura las repetidas.' : ''}`);
-}
-
-function estadisticas() {
-  const t = {};
-  for (const e of idsProyectos().flatMap(encargosDe)) {
-    if (!['aprobado', 'integrado'].includes(e.estado)) continue;
-    const s = (t[`${e.tipo}|${e.modeloInicial}`] ||= { tipo: e.tipo, modelo: e.modeloInicial, n: 0, primera: 0, correcciones: 0, claude: 0, salida: 0, entrada: 0, segundos: 0 });
-    s.n++;
-    if (e.resueltoPor === 'claude') s.claude++;
-    else if (!e.correcciones) s.primera++;
-    s.correcciones += e.correcciones;
-    for (const r of e.ejecuciones) { s.salida += r.uso?.output_tokens || 0; s.entrada += r.uso?.input_tokens || 0; s.segundos += r.segundos; }
-  }
-  return Object.values(t).sort((a, b) => a.tipo.localeCompare(b.tipo) || b.primera / b.n - a.primera / a.n);
 }
 
 function actualizarModelos() {
@@ -561,57 +531,79 @@ function contexto(o) {
   mostrar('Modelos', path.join(CASA, 'modelos.md'));
 }
 
-// ---------- consumo ----------
-// Claude Code borra sus historiales viejos, así que lo ya medido se conserva aunque el archivo desaparezca.
-function usoClaude() {
-  const raiz = path.join(os.homedir(), '.claude', 'projects');
-  const f = path.join(CASA, 'uso-claude.json');
-  const guardado = leerJson(f, {});
-  const archivos = fs.existsSync(raiz) ? fs.readdirSync(raiz, { recursive: true }).filter((x) => x.endsWith('.jsonl')).sort() : [];
-  const dueno = new Map();
-  for (const a of archivos) {
-    const mensajes = new Map();
-    let texto; try { texto = fs.readFileSync(path.join(raiz, a), 'utf8'); } catch { continue; }
-    for (const l of texto.split('\n')) {
-      if (!l.includes('"usage"')) continue;
-      let j; try { j = JSON.parse(l); } catch { continue; }
-      const m = j.message;
-      if (!m?.usage || !m.id || m.model === '<synthetic>') continue;
-      if (dueno.has(m.id) && dueno.get(m.id) !== a) continue;
-      dueno.set(m.id, a);
-      mensajes.set(m.id, { cwd: j.cwd || '', modelo: m.model, u: m.usage });
-    }
-    const t = {};
-    for (const { cwd, modelo, u } of mensajes.values()) {
-      const s = (t[`${cwd}|${modelo}`] ||= [0, 0, 0, 0]);
-      [u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].forEach((v, i) => { s[i] += v || 0; });
-    }
-    guardado[a] = t;
-  }
-  guardarJson(f, guardado);
-  const ps = idsProyectos().map(proyecto);
-  const dentro = (c, r) => { const x = path.relative(r.toLowerCase(), c.toLowerCase()); return x === '' || (!x.startsWith('..') && !path.isAbsolute(x)); };
-  const res = {};
-  for (const t of Object.values(guardado)) for (const [k, v] of Object.entries(t)) {
-    const i = k.lastIndexOf('|');
-    const cwd = k.slice(0, i);
-    const p = cwd && ps.find((y) => dentro(cwd, y.ruta) || dentro(cwd, path.join(CASA, 'trabajo')) && path.relative(path.join(CASA, 'trabajo'), cwd).startsWith(`${y.id}-`));
-    const s = (res[`${p ? p.id : '(no registrados)'}|${k.slice(i + 1)}`] ||= [0, 0, 0, 0]);
-    v.forEach((n, q) => { s[q] += n; });
-  }
-  return res;
+// ---------- consumo y panel ----------
+function medir() {
+  const r = medirUsoClaude();
+  console.log(`Medición actualizada: ${r.leidos} de ${r.total} archivo(s) leídos.`);
 }
 
-function consumo() {
-  const t = usoClaude();
-  for (const id of idsProyectos()) for (const e of encargosDe(id)) for (const r of e.ejecuciones) {
-    if (!r.uso) continue;
-    const nombre = r.modelo.includes('orchestrator') ? `${r.modelo} (mixto)` : r.modelo;
-    const s = (t[`${id}|${nombre}`] ||= [0, 0, 0, 0]);
-    s[0] += r.uso.input_tokens; s[1] += r.uso.output_tokens; s[2] += r.uso.cache_read_tokens;
+async function consultarSalud(puerto) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${puerto}/api/salud`, { signal: AbortSignal.timeout(1500) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j?.app === 'link' ? j : null;
+  } catch {
+    return null;
   }
-  return Object.entries(t).map(([k, v]) => { const i = k.indexOf('|'); return { proyecto: k.slice(0, i), modelo: k.slice(i + 1), entrada: v[0], salida: v[1], cacheLeida: v[2], cacheEscrita: v[3] }; })
-    .sort((a, b) => a.proyecto.localeCompare(b.proyecto) || b.salida - a.salida);
+}
+
+async function panel(o) {
+  const fPanel = path.join(CASA, 'panel.json');
+  if (o.detener) {
+    const info = leerJson(fPanel, null);
+    if (!info?.pid || !info?.puerto) {
+      console.log('El panel no está en ejecución.');
+      return;
+    }
+    const salud = await consultarSalud(info.puerto);
+    if (salud && salud.pid === info.pid) {
+      try { matarArbol(info.pid); } catch { /* ya terminado */ }
+      fs.rmSync(fPanel, { force: true });
+      console.log(`Panel detenido (pid ${info.pid}).`);
+    } else {
+      fs.rmSync(fPanel, { force: true });
+      console.log(salud
+        ? `El proceso en el puerto ${info.puerto} (pid ${salud.pid}) no coincide con panel.json (pid ${info.pid}); no se detuvo.`
+        : 'El panel registrado ya no respondía; se limpió panel.json.');
+    }
+    return;
+  }
+
+  const puerto = o.puerto === undefined ? 4777 : Number(o.puerto);
+  if (!Number.isInteger(puerto) || puerto < 1 || puerto > 65535) fallar(`Puerto inválido: ${o.puerto}`);
+  const url = `http://127.0.0.1:${puerto}`;
+
+  let salud = await consultarSalud(puerto);
+  if (!salud) {
+    const servidor = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel', 'servidor.mjs');
+    const hijo = spawn(process.execPath, [servidor, '--puerto', String(puerto)], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: process.env,
+    });
+    hijo.unref();
+    const limite = Date.now() + 10000;
+    while (Date.now() < limite) {
+      salud = await consultarSalud(puerto);
+      if (salud) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!salud) fallar(`El servidor del panel no respondió en ${url} después de 10 s.`);
+    guardarJson(fPanel, { pid: salud.pid || hijo.pid, puerto });
+  }
+
+  if (!o['sin-abrir']) {
+    const cmd = process.platform === 'win32'
+      ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
+      : process.platform === 'darwin'
+        ? ['open', [url]]
+        : ['xdg-open', [url]];
+    const nav = spawn(cmd[0], cmd[1], { detached: true, windowsHide: true, stdio: 'ignore' });
+    nav.unref();
+  }
+  console.log(url);
 }
 
 function resumen(o) {
@@ -645,8 +637,10 @@ const AYUDA = `Comandos de Link
   descartar  --encargo --motivo
   leccion    (--proyecto | --global) --tipo error|acierto --texto [--encargo]
   resumen    [--proyecto] [--json]
+  medir
+  panel      [--puerto 4777] [--sin-abrir] [--detener]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, resumen, diagnostico };
+const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, resumen, medir, panel, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

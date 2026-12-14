@@ -1,0 +1,579 @@
+#!/usr/bin/env node
+// Servidor HTTP local de solo lectura para el panel de Link.
+// Solo usa módulos incluidos en Node. Escucha únicamente en 127.0.0.1.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  rutaCasa,
+  rutaAgy,
+  leerJson,
+  dirProyecto,
+  idsProyectos,
+  proyecto,
+  encargosDe,
+  estadisticas,
+  consumoPorDia,
+} from '../scripts/datos.mjs';
+
+const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.resolve(DIR_PANEL, 'web');
+const LINK_SCRIPT = path.resolve(DIR_PANEL, '..', 'scripts', 'link.mjs');
+
+const MAX_DIFF = 400 * 1024;
+const RE_ENCARGO_ID = /^([a-z0-9-]+)-(\d{3,})$/;
+
+const CABECERAS_SEGURIDAD = {
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store',
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+};
+
+const TIPOS = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+};
+
+export function procesoVivo(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+export function parsearCuota(texto) {
+  const limites = [];
+  for (const linea of String(texto || '').split(/\r?\n/)) {
+    if (!linea.trim()) continue;
+    const partes = linea.split('\t');
+    if (partes.length < 3) continue;
+    const grupo = partes[0].trim();
+    const nombre = partes[1].trim();
+    const restante = Number.parseFloat(partes[2].trim().replace('%', ''));
+    if (!grupo || !nombre || Number.isNaN(restante)) continue;
+    const reiniciaRaw = (partes[3] || '').trim();
+    const reinicia = reiniciaRaw && !Number.isNaN(Date.parse(reiniciaRaw)) ? reiniciaRaw : null;
+    limites.push({ grupo, nombre, restante, reinicia });
+  }
+  return limites;
+}
+
+export function resumirEncargo(e) {
+  const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+  const vivo = e.estado === 'trabajando' && procesoVivo(e.pid);
+  let espera = null;
+  if (e.estado === 'aprobado') espera = 'integrar';
+  else if (e.estado === 'por-revisar' || e.estado === 'revisado') espera = 'revisar';
+  else if (e.estado === 'interrumpido' || (e.estado === 'trabajando' && !vivo)) espera = 'continuar';
+  else if (e.estado === 'claude') espera = 'claude';
+
+  // Suma cada ejecución; nunca usa usoAcumulado.
+  const uso = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0 };
+  let segundos = 0;
+  for (const r of ejecuciones) {
+    segundos += r?.segundos || 0;
+    if (!r?.uso) continue;
+    uso.input_tokens += r.uso.input_tokens || 0;
+    uso.output_tokens += r.uso.output_tokens || 0;
+    uso.thinking_tokens += r.uso.thinking_tokens || 0;
+    uso.cache_read_tokens += r.uso.cache_read_tokens || 0;
+  }
+
+  return {
+    id: e.id,
+    proyecto: e.proyecto,
+    titulo: e.titulo,
+    tipo: e.tipo,
+    modeloInicial: e.modeloInicial,
+    modeloActual: ejecuciones.at(-1)?.modelo || e.modeloInicial,
+    creado: e.creado || null,
+    cerrado: e.cerrado || null,
+    estado: e.estado,
+    vivo,
+    correcciones: e.correcciones || 0,
+    resueltoPor: e.resueltoPor || null,
+    segundos,
+    uso,
+    espera,
+  };
+}
+
+function leerTexto(f) {
+  return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
+}
+
+function recortarUtf8(buf) {
+  let i = buf.length - 1;
+  while (i >= 0 && (buf[i] & 0xc0) === 0x80) i--;
+  if (i < 0) return '';
+  const b = buf[i];
+  const esperado = b < 0x80 ? 1 : (b & 0xe0) === 0xc0 ? 2 : (b & 0xf0) === 0xe0 ? 3 : 4;
+  const fin = buf.length - i < esperado ? i : buf.length;
+  return buf.subarray(0, fin).toString('utf8');
+}
+
+function leerDiff(archivo) {
+  if (!fs.existsSync(archivo)) return { diff: '', diffRecortado: false };
+  const st = fs.statSync(archivo);
+  if (st.size <= MAX_DIFF) {
+    return { diff: fs.readFileSync(archivo, 'utf8'), diffRecortado: false };
+  }
+  const fd = fs.openSync(archivo, 'r');
+  try {
+    const buf = Buffer.alloc(MAX_DIFF);
+    const n = fs.readSync(fd, buf, 0, MAX_DIFF, 0);
+    return { diff: recortarUtf8(buf.subarray(0, n)), diffRecortado: true };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function limpiarObjetivo(val, copia) {
+  if (val === undefined || val === null || val === '') return null;
+  let s = String(val);
+  if (copia) {
+    const variantes = [...new Set([copia, copia.replaceAll('\\', '/'), copia.replaceAll('/', '\\')])];
+    for (const v of variantes) {
+      if (!v) continue;
+      if (process.platform === 'win32') {
+        const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        s = s.replace(new RegExp(esc, 'gi'), '.');
+      } else {
+        s = s.replaceAll(v, '.');
+      }
+    }
+  }
+  return s;
+}
+
+function limpiarError(msg, copia) {
+  if (!msg) return null;
+  const primera = String(msg).split(/\r?\n/)[0];
+  const limpia = limpiarObjetivo(primera, copia);
+  return limpia ? limpia.slice(0, 200) : null;
+}
+
+export function leerRegistroEncargo(d, e, desde = 0) {
+  const archivos = fs.existsSync(d)
+    ? fs.readdirSync(d)
+      .map((nombre) => {
+        const m = /^agy-(\d+)\.jsonl$/.exec(nombre);
+        return m ? { nombre, n: Number(m[1]) } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.n - b.n)
+    : [];
+
+  const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+  const vivo = e.estado === 'trabajando' && procesoVivo(e.pid);
+  const todos = [];
+  const activos = new Map();
+
+  for (let idx = 0; idx < archivos.length; idx++) {
+    const { nombre, n } = archivos[idx];
+    const esUltima = idx === archivos.length - 1;
+    const ejMeta = ejecuciones.find((x) => x?.n === n) || ejecuciones[n - 1] || null;
+    const texto = fs.readFileSync(path.join(d, nombre), 'utf8');
+    let inicioEmitido = false;
+
+    for (const linea of texto.split(/\r?\n/)) {
+      if (!linea.trim()) continue;
+      let j;
+      try { j = JSON.parse(linea); } catch { continue; }
+
+      if (!inicioEmitido && j.event === 'init') {
+        inicioEmitido = true;
+        todos.push({
+          i: todos.length,
+          ejecucion: n,
+          clase: 'inicio',
+          herramienta: null,
+          objetivo: j.init?.model || ejMeta?.modelo || e.modeloInicial || null,
+          segundos: null,
+          error: null,
+        });
+        continue;
+      }
+
+      if (j.event === 'step_update') {
+        const s = j.step_update;
+        if (!s?.tool_name) continue;
+        const q = s.tool_info?.parameters || {};
+        const objetivo = limpiarObjetivo(q.CommandLine || q.Path || '', e.copia);
+
+        if (esUltima && vivo && s.step_index !== undefined && s.step_index !== null) {
+          if (s.state === 'ACTIVE') {
+            activos.delete(s.step_index);
+            activos.set(s.step_index, { herramienta: s.tool_name, objetivo });
+          } else if (s.state === 'DONE' || s.state === 'ERROR') {
+            activos.delete(s.step_index);
+          }
+        }
+
+        if (s.state === 'DONE' || s.state === 'ERROR') {
+          // Nunca se incluye output ni el contenido leído/escrito por la herramienta.
+          todos.push({
+            i: todos.length,
+            ejecucion: n,
+            clase: 'herramienta',
+            herramienta: s.tool_name,
+            objetivo,
+            segundos: typeof s.duration_seconds === 'number' ? Math.round(s.duration_seconds * 10) / 10 : null,
+            error: s.state === 'ERROR'
+              ? (limpiarError(s.tool_info?.error?.message, e.copia) || s.tool_info?.error?.type || 'ERROR')
+              : null,
+          });
+        }
+        continue;
+      }
+
+      if (j.event === 'result') {
+        if (esUltima) activos.clear();
+        const r = j.result || {};
+        todos.push({
+          i: todos.length,
+          ejecucion: n,
+          clase: 'fin',
+          herramienta: null,
+          objetivo: r.status || null,
+          // En result, duration_seconds es acumulado de la conversación: usar los segundos guardados en encargo.json.
+          segundos: typeof ejMeta?.segundos === 'number' ? ejMeta.segundos : null,
+          error: r.error ? limpiarError(r.error, e.copia) : (r.status && r.status !== 'SUCCESS' ? String(r.status) : null),
+        });
+      }
+    }
+  }
+
+  const inicio = Number.isFinite(desde) && desde > 0 ? Math.floor(desde) : 0;
+  const actual = vivo && activos.size > 0 ? [...activos.values()].at(-1) : null;
+  return { siguiente: todos.length, eventos: todos.slice(inicio), actual };
+}
+
+function responder(req, res, codigo, tipo, cuerpo, extras = {}) {
+  const buf = Buffer.isBuffer(cuerpo) ? cuerpo : Buffer.from(cuerpo, 'utf8');
+  res.writeHead(codigo, {
+    ...CABECERAS_SEGURIDAD,
+    'Content-Type': tipo,
+    'Content-Length': buf.length,
+    ...extras,
+  });
+  if (req.method === 'HEAD') res.end();
+  else res.end(buf);
+}
+
+function responderJson(req, res, codigo, datos, extras = {}) {
+  responder(req, res, codigo, 'application/json; charset=utf-8', JSON.stringify(datos), extras);
+}
+
+function construirEstado(estadoFondo) {
+  const proyectos = [];
+  const encargos = [];
+
+  for (const id of idsProyectos()) {
+    let p;
+    try { p = proyecto(id); } catch { continue; }
+    const es = encargosDe(id);
+    let abiertos = 0;
+    let aprobados = 0;
+    let descartados = 0;
+    let ultimo = null;
+
+    for (const e of es) {
+      if (!['integrado', 'descartado', 'fallo-preparacion'].includes(e.estado)) abiertos++;
+      if (['aprobado', 'integrado'].includes(e.estado)) aprobados++;
+      if (e.estado === 'descartado') descartados++;
+      const marca = e.integrado || e.cerrado || e.creado || null;
+      if (marca && (!ultimo || marca > ultimo)) ultimo = marca;
+      encargos.push(resumirEncargo(e));
+    }
+
+    proyectos.push({
+      id: p.id,
+      nombre: p.nombre,
+      ruta: p.ruta,
+      verificaciones: (p.verificaciones || []).map((v) => v.nombre),
+      encargos: { total: es.length, abiertos, aprobados, descartados },
+      ultimo,
+    });
+  }
+
+  encargos.sort((a, b) => (b.creado || '').localeCompare(a.creado || '') || b.id.localeCompare(a.id));
+
+  return {
+    ahora: new Date().toISOString(),
+    midiendo: estadoFondo.midiendo,
+    medidoEn: estadoFondo.medidoEn,
+    cuota: estadoFondo.cuota,
+    proyectos,
+    encargos,
+    modelos: estadisticas(),
+    consumo: consumoPorDia(),
+  };
+}
+
+function leerDetalleEncargo(id) {
+  const m = RE_ENCARGO_ID.exec(id);
+  if (!m) return { codigo: 400, datos: { error: 'Id de encargo inválido' } };
+  const d = path.join(dirProyecto(m[1]), 'encargos', id);
+  const fEncargo = path.join(d, 'encargo.json');
+  if (!fs.existsSync(fEncargo)) return { codigo: 404, datos: { error: 'Encargo no encontrado' } };
+  const encargo = leerJson(fEncargo);
+  const instrucciones = fs.existsSync(path.join(d, 'encargo.md')) ? fs.readFileSync(path.join(d, 'encargo.md'), 'utf8') : '';
+  const textosCorreccion = fs.readdirSync(d)
+    .map((nombre) => {
+      const c = /^correccion-(\d+)\.md$/.exec(nombre);
+      return c ? { nombre, n: Number(c[1]) } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.n - b.n)
+    .map(({ nombre }) => fs.readFileSync(path.join(d, nombre), 'utf8'));
+  const { diff, diffRecortado } = leerDiff(path.join(d, 'cambios.diff'));
+  return {
+    codigo: 200,
+    datos: { ...encargo, instrucciones, textosCorreccion, diff, diffRecortado },
+  };
+}
+
+function leerNotas() {
+  const casa = rutaCasa();
+  const proyectos = {};
+  for (const id of idsProyectos()) {
+    const d = dirProyecto(id);
+    proyectos[id] = {
+      contexto: leerTexto(path.join(d, 'contexto.md')),
+      lecciones: leerTexto(path.join(d, 'lecciones.md')),
+      decisiones: leerTexto(path.join(d, 'decisiones.md')),
+    };
+  }
+  return {
+    globales: {
+      lecciones: leerTexto(path.join(casa, 'lecciones.md')),
+      decisiones: leerTexto(path.join(casa, 'decisiones-link.md')),
+      modelos: leerTexto(path.join(casa, 'modelos.md')),
+    },
+    proyectos,
+  };
+}
+
+function servirEstatico(req, res, rutaDecodificada) {
+  const relativa = rutaDecodificada === '/' ? 'index.html' : rutaDecodificada.replace(/^\/+/, '');
+  const destino = path.resolve(WEB_DIR, relativa);
+  const rel = path.relative(WEB_DIR, destino);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    return responderJson(req, res, 403, { error: 'Ruta no permitida' });
+  }
+  if (!fs.existsSync(destino)) return responderJson(req, res, 404, { error: 'Archivo no encontrado' });
+  const realWeb = fs.realpathSync(WEB_DIR);
+  const realDestino = fs.realpathSync(destino);
+  const relReal = path.relative(realWeb, realDestino);
+  if (!relReal || relReal.startsWith('..') || path.isAbsolute(relReal)) {
+    return responderJson(req, res, 403, { error: 'Ruta no permitida' });
+  }
+  const st = fs.statSync(realDestino);
+  if (!st.isFile()) return responderJson(req, res, 404, { error: 'Archivo no encontrado' });
+  const ext = path.extname(realDestino).toLowerCase();
+  const tipo = TIPOS[ext] || 'application/octet-stream';
+  responder(req, res, 200, tipo, fs.readFileSync(realDestino));
+}
+
+export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true } = {}) {
+  const estadoFondo = {
+    midiendo: false,
+    medidoEn: null,
+    cuota: { disponible: false, actualizada: null, limites: [] },
+  };
+
+  let cerrado = false;
+  let consultandoCuota = false;
+  let hijoMedir = null;
+  let hijoCuota = null;
+  let timerMedir = null;
+  let timerCuota = null;
+
+  function lanzarMedicion() {
+    if (cerrado || estadoFondo.midiendo) return;
+    estadoFondo.midiendo = true;
+    const hijo = spawn(process.execPath, [LINK_SCRIPT, 'medir'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      env: process.env,
+    });
+    hijoMedir = hijo;
+    let listo = false;
+    const terminar = (codigo) => {
+      if (listo) return;
+      listo = true;
+      if (hijoMedir === hijo) hijoMedir = null;
+      estadoFondo.midiendo = false;
+      if (codigo === 0) estadoFondo.medidoEn = new Date().toISOString();
+    };
+    hijo.on('error', () => terminar(1));
+    hijo.on('close', (codigo) => terminar(codigo));
+  }
+
+  function consultarCuota() {
+    if (cerrado || consultandoCuota) return;
+    consultandoCuota = true;
+    let salida = '';
+    const hijo = spawn(rutaAgy(), ['usage'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: process.env,
+    });
+    hijoCuota = hijo;
+    const limite = setTimeout(() => { try { hijo.kill(); } catch {} }, 30_000);
+    limite.unref();
+
+    hijo.stdout?.setEncoding('utf8');
+    hijo.stdout?.on('data', (t) => { salida += t; });
+    let listo = false;
+    const terminar = (codigo) => {
+      if (listo) return;
+      listo = true;
+      clearTimeout(limite);
+      if (hijoCuota === hijo) hijoCuota = null;
+      consultandoCuota = false;
+      if (codigo === 0) {
+        estadoFondo.cuota = {
+          disponible: true,
+          actualizada: new Date().toISOString(),
+          limites: parsearCuota(salida),
+        };
+      } else {
+        estadoFondo.cuota = { disponible: false, actualizada: null, limites: [] };
+      }
+    };
+    hijo.on('error', () => terminar(1));
+    hijo.on('close', (codigo) => terminar(codigo));
+  }
+
+  const server = http.createServer((req, res) => {
+    try {
+      const puertoReal = server.address()?.port ?? puerto;
+      const host = String(req.headers.host || '').toLowerCase();
+      if (host !== `127.0.0.1:${puertoReal}` && host !== `localhost:${puertoReal}`) {
+        return responderJson(req, res, 403, { error: 'Host no permitido' });
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return responderJson(req, res, 405, { error: 'Método no permitido' }, { Allow: 'GET, HEAD' });
+      }
+
+      const crudaSinQuery = (req.url || '/').split('?')[0];
+      if (!crudaSinQuery.startsWith('/')) {
+        return responderJson(req, res, 400, { error: 'URL inválida' });
+      }
+      if (/[\\\0]/.test(crudaSinQuery) || /%5c|%00/i.test(crudaSinQuery)) {
+        return responderJson(req, res, 403, { error: 'Ruta no permitida' });
+      }
+      let ruta;
+      try { ruta = decodeURIComponent(crudaSinQuery); } catch {
+        return responderJson(req, res, 400, { error: 'URL inválida' });
+      }
+      if (/[\\\0]/.test(ruta) || crudaSinQuery.split('/').includes('..') || ruta.split('/').includes('..')) {
+        return responderJson(req, res, 403, { error: 'Ruta no permitida' });
+      }
+
+      const url = new URL(req.url || '/', `http://127.0.0.1:${puertoReal}`);
+
+      if (ruta === '/api/salud') {
+        return responderJson(req, res, 200, { app: 'link', pid: process.pid });
+      }
+      if (ruta === '/api/estado') {
+        return responderJson(req, res, 200, construirEstado(estadoFondo));
+      }
+      if (ruta === '/api/notas') {
+        return responderJson(req, res, 200, leerNotas());
+      }
+
+      const mReg = /^\/api\/encargos\/([^/]+)\/registro$/.exec(ruta);
+      if (mReg) {
+        const id = mReg[1];
+        const m = RE_ENCARGO_ID.exec(id);
+        if (!m) return responderJson(req, res, 400, { error: 'Id de encargo inválido' });
+        const d = path.join(dirProyecto(m[1]), 'encargos', id);
+        const fEncargo = path.join(d, 'encargo.json');
+        if (!fs.existsSync(fEncargo)) return responderJson(req, res, 404, { error: 'Encargo no encontrado' });
+        const e = leerJson(fEncargo);
+        const desde = Number.parseInt(url.searchParams.get('desde') || '0', 10);
+        return responderJson(req, res, 200, leerRegistroEncargo(d, e, desde));
+      }
+
+      const mEnc = /^\/api\/encargos\/([^/]+)$/.exec(ruta);
+      if (mEnc) {
+        const r = leerDetalleEncargo(mEnc[1]);
+        return responderJson(req, res, r.codigo, r.datos);
+      }
+
+      if (ruta.startsWith('/api/')) {
+        return responderJson(req, res, 404, { error: 'Ruta no encontrada' });
+      }
+
+      return servirEstatico(req, res, ruta);
+    } catch (err) {
+      responderJson(req, res, 500, { error: err?.message || 'Error interno' });
+    }
+  });
+
+  function iniciar() {
+    return new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(puerto, '127.0.0.1', () => {
+        server.off('error', reject);
+        if (autoMedir) {
+          lanzarMedicion();
+          timerMedir = setInterval(lanzarMedicion, 60_000);
+          timerMedir.unref();
+        }
+        if (autoCuota) {
+          consultarCuota();
+          timerCuota = setInterval(consultarCuota, 5 * 60_000);
+          timerCuota.unref();
+        }
+        resolve(server.address().port);
+      });
+    });
+  }
+
+  function cerrar() {
+    cerrado = true;
+    if (timerMedir) { clearInterval(timerMedir); timerMedir = null; }
+    if (timerCuota) { clearInterval(timerCuota); timerCuota = null; }
+    if (hijoMedir) { try { hijoMedir.kill(); } catch {} hijoMedir = null; }
+    if (hijoCuota) { try { hijoCuota.kill(); } catch {} hijoCuota = null; }
+    return new Promise((resolve) => {
+      if (!server.listening) return resolve();
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+  }
+
+  return { server, iniciar, cerrar };
+}
+
+const esPrincipal = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (esPrincipal) {
+  let puerto = 4777;
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--puerto' && argv[i + 1] !== undefined) {
+      puerto = Number(argv[++i]);
+    }
+  }
+  if (!Number.isInteger(puerto) || puerto < 0 || puerto > 65535) {
+    console.error(`Puerto inválido: ${puerto}`);
+    process.exit(1);
+  }
+  const instancia = crearServidor({ puerto });
+  await instancia.iniciar();
+  const apagar = async () => { await instancia.cerrar(); process.exit(0); };
+  process.on('SIGINT', apagar);
+  process.on('SIGTERM', apagar);
+}
