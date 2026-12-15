@@ -1,0 +1,17 @@
+{
+  "name": "Link — Claude planea, Gemini construye",
+  "short_name": "Link",
+  "description": "Panel local de Link: límites de Claude y Gemini, encargos, consumo y memoria.",
+  "id": "/",
+  "start_url": "/#/mando",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#030504",
+  "theme_color": "#030504",
+  "lang": "es",
+  "icons": [
+    { "src": "/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icono-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icono.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

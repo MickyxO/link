@@ -24,6 +24,40 @@ const ESTADOS_FILTRO = [
   'fallo-preparacion',
 ];
 
+// Botón para retomar el encargo en Claude Code: el servidor abre una terminal en la carpeta correcta.
+function crearBloqueContinuar(detalle) {
+  const c = detalle?.continuar;
+  if (!c) return false;
+  const estado = el('span', { className: 'continuar-estado', role: 'status' });
+  const boton = el('button', { type: 'button', className: 'boton-pildora', disabled: !c.disponible },
+    crearIcono('flecha'),
+    el('span', { text: c.modo === 'retomar' ? 'Continuar la sesión en Claude' : 'Abrir Claude en el proyecto' }),
+  );
+  boton.addEventListener('click', async () => {
+    boton.disabled = true;
+    estado.textContent = 'Abriendo la terminal…';
+    try {
+      const r = await fetch(`/api/encargos/${encodeURIComponent(detalle.id)}/continuar`, { method: 'POST', headers: { 'X-Link': '1' } });
+      const datos = await r.json().catch(() => ({}));
+      estado.textContent = r.ok ? `Listo: se abrió en ${datos.donde === 'consola' ? 'una consola' : 'Windows Terminal'}.` : (datos.error || 'No se pudo abrir.');
+    } catch {
+      estado.textContent = 'Sin conexión con el panel.';
+    } finally {
+      setTimeout(() => { boton.disabled = !c.disponible; }, 3000);
+    }
+  });
+  const copiar = el('button', { type: 'button', className: 'boton-secundario boton-copiar', text: 'Copiar comando' });
+  copiar.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(c.comando || ''); copiar.textContent = 'Copiado'; } catch { copiar.textContent = 'No se pudo copiar'; }
+    setTimeout(() => { copiar.textContent = 'Copiar comando'; }, 2000);
+  });
+  return el('div', { className: 'continuar-bloque' },
+    el('div', { className: 'continuar-acciones' }, boton, c.comando ? copiar : false, estado),
+    el('p', { className: 'continuar-desc', text: c.descripcion || '' }),
+    c.comando ? el('details', { className: 'continuar-detalles' }, el('summary', { text: 'Ver el comando' }), el('code', { className: 'continuar-comando mono', text: c.comando })) : false,
+  );
+}
+
 export function crearVistaEncargos({ abrirEncargo, volverALista }) {
   const raiz = el('section', { className: 'vista-encargos', 'aria-label': 'Encargos' });
 
@@ -298,6 +332,7 @@ export function crearVistaEncargos({ abrirEncargo, volverALista }) {
           el('span', { text: guia }),
         )
         : null,
+      crearBloqueContinuar(detalle),
       el('dl', { className: 'detalle-metricas' },
         el('div', { className: 'metrica-par' },
           el('dt', { text: 'Modelo' }),

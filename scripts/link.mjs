@@ -25,6 +25,12 @@ const registrarEvento = (e) => {
   fs.appendFileSync(path.join(CASA, 'registro.jsonl'), JSON.stringify({ fecha: ahora(), ...e }) + '\n');
 };
 
+// Recuerda qué sesión de Claude Code trabajó el encargo por última vez, para retomarla desde el panel.
+function anotarSesion(e) {
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  if (id && /^[0-9a-f-]{36}$/i.test(id)) e.sesion = { id, fecha: ahora() };
+}
+
 function args(lista) {
   const o = {};
   for (let i = 0; i < lista.length; i++) {
@@ -101,7 +107,7 @@ function ubicar(eid) {
   const m = /^([a-z0-9-]+)-(\d{3,})$/.exec(eid) || fallar(`Encargo inválido: ${eid}`);
   const d = path.join(dirProyecto(m[1]), 'encargos', eid);
   const e = leerJson(path.join(d, 'encargo.json')) || fallar(`No existe el encargo ${eid}`);
-  return { d, e, p: proyecto(m[1]), guardar: () => guardarJson(path.join(d, 'encargo.json'), e) };
+  return { d, e, p: proyecto(m[1]), guardar: () => { anotarSesion(e); guardarJson(path.join(d, 'encargo.json'), e); } };
 }
 const exigirEstado = (e, ...ok) => ok.includes(e.estado) || fallar(`El encargo ${e.id} está "${e.estado}"; esto requiere: ${ok.join(' o ')}.`);
 
@@ -294,7 +300,7 @@ async function encargar(o) {
   };
   const d = path.join(d0, id);
   fs.mkdirSync(d);
-  const x = { d, e, p, guardar: () => guardarJson(path.join(d, 'encargo.json'), e) };
+  const x = { d, e, p, guardar: () => { anotarSesion(e); guardarJson(path.join(d, 'encargo.json'), e); } };
   x.guardar();
   console.log(`Encargo ${id}: ${e.titulo}\nCopia aislada: ${e.copia} (rama ${e.rama}, desde ${ramaDestino} ${e.base.slice(0, 7)})`);
   const sueltos = git(p.ruta, ['status', '--porcelain']);
@@ -555,6 +561,21 @@ async function consultarSalud(puerto) {
 
 async function panel(o) {
   const fPanel = path.join(CASA, 'panel.json');
+  // Arranque con Windows: un .vbs en la carpeta Inicio que levanta el servidor sin ventana.
+  const fInicio = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Link panel.vbs');
+  if (o['al-iniciar']) {
+    if (process.platform !== 'win32' || !process.env.APPDATA) fallar('Solo disponible en Windows.');
+    const motor = fileURLToPath(import.meta.url);
+    const linea = `"""${process.execPath}"" ""${motor}"" panel --sin-abrir"`;
+    fs.writeFileSync(fInicio, `' Inicia el panel de Link al encender la computadora.\r\nCreateObject("WScript.Shell").Run ${linea}, 0, False\r\n`);
+    console.log(`El panel se iniciará solo al entrar a Windows (${fInicio}).`);
+    return;
+  }
+  if (o['quitar-inicio']) {
+    fs.rmSync(fInicio, { force: true });
+    console.log('El panel ya no se iniciará con Windows.');
+    return;
+  }
   if (o.detener) {
     const info = leerJson(fPanel, null);
     if (!info?.pid || !info?.puerto) {
@@ -644,7 +665,7 @@ const AYUDA = `Comandos de Link
   resumen    [--proyecto] [--json]
   saludo     --archivo bitacora.json   ({mensaje, enfoque, pendientes[], sugerencias[], claude:{plan, windows[]}})
   medir
-  panel      [--puerto 4777] [--sin-abrir] [--detener]
+  panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
   diagnostico`;
 const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, saludo, resumen, medir, panel, diagnostico };
 try {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Servidor HTTP local de solo lectura para el panel de Link.
+// Servidor HTTP local del panel de Link. Solo lee datos; la única acción es abrir Claude en una terminal.
 // Solo usa módulos incluidos en Node. Escucha únicamente en 127.0.0.1.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -17,6 +17,7 @@ import {
   estadisticas,
   consumoPorDia,
 } from '../scripts/datos.mjs';
+import { planContinuar, ubicarClaude, comandoVisible, lanzarTerminal } from './continuar.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(DIR_PANEL, 'web');
@@ -37,6 +38,8 @@ const TIPOS = {
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
 };
 
 export function procesoVivo(pid) {
@@ -336,6 +339,29 @@ export function avisosAutomaticos(encargos, proyectos) {
   return avisos.slice(0, 8);
 }
 
+function datosContinuar(e) {
+  let ruta = null;
+  try { ruta = proyecto(e.proyecto).ruta; } catch { /* proyecto borrado */ }
+  const plan = planContinuar(e, ruta);
+  if (!plan.cwd || !fs.existsSync(plan.cwd)) return { plan: null, info: { disponible: false, descripcion: 'No se encontró la carpeta del proyecto.' } };
+  const exe = ubicarClaude();
+  return {
+    plan,
+    exe,
+    info: { disponible: Boolean(exe), modo: plan.modo, descripcion: exe ? plan.descripcion : 'No se encontró Claude Code en esta computadora.', comando: comandoVisible(exe, plan) },
+  };
+}
+
+function continuarEncargo(id, { lanzar = true } = {}) {
+  const m = RE_ENCARGO_ID.exec(id);
+  const f = m && path.join(dirProyecto(m[1]), 'encargos', id, 'encargo.json');
+  if (!f || !fs.existsSync(f)) return [404, { error: 'Encargo no encontrado' }];
+  const { plan, exe, info } = datosContinuar(leerJson(f));
+  if (!plan || !exe) return [409, { error: info.descripcion }];
+  const donde = lanzar ? lanzarTerminal(exe, plan) : 'prueba';
+  return [200, { ok: true, modo: plan.modo, donde, comando: info.comando }];
+}
+
 function leerDetalleEncargo(id) {
   const m = RE_ENCARGO_ID.exec(id);
   if (!m) return { codigo: 400, datos: { error: 'Id de encargo inválido' } };
@@ -355,7 +381,7 @@ function leerDetalleEncargo(id) {
   const { diff, diffRecortado } = leerDiff(path.join(d, 'cambios.diff'));
   return {
     codigo: 200,
-    datos: { ...encargo, instrucciones, textosCorreccion, diff, diffRecortado },
+    datos: { ...encargo, instrucciones, textosCorreccion, diff, diffRecortado, continuar: datosContinuar(encargo).info },
   };
 }
 
@@ -401,7 +427,8 @@ function servirEstatico(req, res, rutaDecodificada) {
   responder(req, res, 200, tipo, fs.readFileSync(realDestino));
 }
 
-export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true } = {}) {
+export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true, sinLanzar = false } = {}) {
+  const opcionesServidor = { sinLanzar };
   const estadoFondo = {
     midiendo: false,
     medidoEn: null,
@@ -478,6 +505,14 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       const host = String(req.headers.host || '').toLowerCase();
       if (host !== `127.0.0.1:${puertoReal}` && host !== `localhost:${puertoReal}`) {
         return responderJson(req, res, 403, { error: 'Host no permitido' });
+      }
+      const mCont = /^\/api\/encargos\/([a-z0-9-]+-\d{3,})\/continuar$/.exec((req.url || '').split('?')[0]);
+      if (req.method === 'POST' && mCont) {
+        // Solo desde el propio panel: mismo origen y una cabecera que un sitio ajeno no puede mandar sin permiso.
+        const origen = req.headers.origin;
+        const origenOk = !origen || origen === `http://127.0.0.1:${puertoReal}` || origen === `http://localhost:${puertoReal}`;
+        if (!origenOk || req.headers['x-link'] !== '1') return responderJson(req, res, 403, { error: 'Petición no permitida' });
+        return responderJson(req, res, ...continuarEncargo(mCont[1], { lanzar: !opcionesServidor.sinLanzar }));
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
         return responderJson(req, res, 405, { error: 'Método no permitido' }, { Allow: 'GET, HEAD' });

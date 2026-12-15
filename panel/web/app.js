@@ -386,3 +386,8 @@ function iniciarApp() {
 }
 
 iniciarApp();
+
+// App de escritorio (PWA): guarda la interfaz para abrir aunque el servidor esté apagado.
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+}

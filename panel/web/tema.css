@@ -518,6 +518,51 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 .tarjeta-actividad .consola,
 .tarjeta-actividad [class*="consola"] { border-radius: var(--radio-chico); }
 
+/* Continuar un encargo en Claude */
+.continuar-bloque {
+  margin: 14px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid rgba(166, 238, 134, 0.22);
+  border-radius: var(--radio-chico);
+  background: radial-gradient(ellipse 60% 140% at 0% 50%, rgba(166, 238, 134, 0.10), transparent 70%), rgba(255, 255, 255, 0.02);
+}
+
+.continuar-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.boton-pildora {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: #08110A;
+  background: linear-gradient(135deg, var(--acento-fuerte), #7FD08A);
+  box-shadow: 0 0 22px -4px rgba(166, 238, 134, 0.6);
+  cursor: pointer;
+}
+
+.boton-pildora:hover { filter: brightness(1.06); }
+.boton-pildora:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+.continuar-estado { font-size: 13px; color: var(--texto-sec); }
+.continuar-desc { margin: 10px 0 6px; font-size: 13px; color: var(--texto-sec); }
+
+.continuar-detalles summary { cursor: pointer; font-size: 12px; color: var(--texto-sec); margin-bottom: 6px; }
+
+.continuar-comando {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  color: #C3D2C6;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
 /* ---------- Adaptación ---------- */
 @media (max-width: 1180px) {
   .inicio-link, .cifras-fila { grid-column: 1 / -1; }

@@ -8,14 +8,14 @@ import { spawnSync } from 'node:child_process';
 import { guardarJson } from '../scripts/datos.mjs';
 import { crearServidor, parsearCuota } from '../panel/servidor.mjs';
 
-function peticion({ puerto, metodo = 'GET', ruta = '/', host }) {
+function peticion({ puerto, metodo = 'GET', ruta = '/', host, cabeceras = {} }) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       hostname: '127.0.0.1',
       port: puerto,
       method: metodo,
       path: ruta,
-      headers: { Host: host ?? `127.0.0.1:${puerto}` },
+      headers: { Host: host ?? `127.0.0.1:${puerto}`, ...cabeceras },
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -443,5 +443,34 @@ describe('avisos automáticos del inicio', async () => {
     ], [{ id: 'p', nombre: 'Proyecto' }]);
     assert.deepEqual(a.map((x) => x.tipo), ['revisar', 'integrar', 'continuar', 'trabajando']);
     assert.equal(a[0].proyecto, 'Proyecto');
+  });
+});
+
+describe('continuar un encargo en Claude', async () => {
+  const { planContinuar, comandoVisible } = await import('../panel/continuar.mjs');
+  it('retoma la sesión en una copia si existe y si no abre una nueva en el proyecto', () => {
+    const e = { id: 'p-001', sesion: { id: '11111111-2222-3333-4444-555555555555' } };
+    const con = planContinuar(e, 'C:/p', { ubicar: () => ({ cwd: 'C:/s' }) });
+    assert.deepEqual([con.modo, con.cwd, con.args], ['retomar', 'C:/s', ['--resume', e.sesion.id, '--fork-session']]);
+    const sin = planContinuar({ id: 'p-001' }, 'C:/p', { ubicar: () => null });
+    assert.equal(sin.modo, 'nueva');
+    assert.equal(sin.cwd, 'C:/p');
+    assert.doesNotMatch(sin.args[0], /[;"]/);
+    assert.match(comandoVisible('C:/a b/claude.exe', con), /^cd C:\/s; "C:\/a b\/claude.exe" --resume/);
+  });
+
+  it('solo acepta la acción desde el propio panel', async () => {
+    const s = crearServidor({ puerto: 0, autoMedir: false, autoCuota: false, sinLanzar: true });
+    const puerto = await s.iniciar();
+    try {
+      const sinCabecera = await peticion({ puerto, metodo: 'POST', ruta: '/api/encargos/x-001/continuar' });
+      assert.equal(sinCabecera.status, 403);
+      const ajeno = await peticion({ puerto, metodo: 'POST', ruta: '/api/encargos/x-001/continuar', cabeceras: { 'X-Link': '1', Origin: 'https://malo.example' } });
+      assert.equal(ajeno.status, 403);
+      const noExiste = await peticion({ puerto, metodo: 'POST', ruta: '/api/encargos/zzz-999/continuar', cabeceras: { 'X-Link': '1' } });
+      assert.equal(noExiste.status, 404);
+    } finally {
+      await s.cerrar();
+    }
   });
 });
