@@ -279,6 +279,7 @@ function responderJson(req, res, codigo, datos, extras = {}) {
 function construirEstado(estadoFondo) {
   const proyectos = [];
   const encargos = [];
+  const encargosCrudos = [];
 
   for (const id of idsProyectos()) {
     let p;
@@ -295,7 +296,9 @@ function construirEstado(estadoFondo) {
       if (e.estado === 'descartado') descartados++;
       const marca = e.integrado || e.cerrado || e.creado || null;
       if (marca && (!ultimo || marca > ultimo)) ultimo = marca;
-      encargos.push(resumirEncargo(e));
+      const resumen = resumirEncargo(e);
+      encargos.push(resumen);
+      encargosCrudos.push({ crudo: e, vivo: resumen.vivo });
     }
 
     proyectos.push({
@@ -309,10 +312,13 @@ function construirEstado(estadoFondo) {
   }
 
   encargos.sort((a, b) => (b.creado || '').localeCompare(a.creado || '') || b.id.localeCompare(a.id));
+  const ahoraMs = Date.now();
+  const bitacora = leerJson(path.join(rutaCasa(), 'saludo.json'), null);
 
   return {
-    ahora: new Date().toISOString(),
-    bitacora: leerJson(path.join(rutaCasa(), 'saludo.json'), null),
+    ahora: new Date(ahoraMs).toISOString(),
+    bitacora,
+    mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs),
     avisos: avisosAutomaticos(encargos, proyectos),
     midiendo: estadoFondo.midiendo,
     medidoEn: estadoFondo.medidoEn,
@@ -322,6 +328,158 @@ function construirEstado(estadoFondo) {
     modelos: estadisticas(),
     consumo: consumoPorDia(),
   };
+}
+
+const TREINTA_MIN_MS = 30 * 60 * 1000;
+
+function msDeFecha(fecha) {
+  if (typeof fecha !== 'string' || !fecha.trim()) return null;
+  const ms = Date.parse(fecha);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function fechaEnMarcha(e) {
+  const candidatas = [e.creado];
+  if (Array.isArray(e.ejecuciones)) {
+    for (const r of e.ejecuciones) candidatas.push(r?.fecha);
+  }
+  if (Array.isArray(e.revisiones)) {
+    for (const r of e.revisiones) candidatas.push(r?.fecha);
+  }
+  let mejor = null;
+  for (const f of candidatas) {
+    const ms = msDeFecha(f);
+    if (ms !== null && (!mejor || ms > mejor.ms)) mejor = { fecha: f, ms };
+  }
+  return mejor;
+}
+
+function fechaUltimoHecho(e) {
+  const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+  const revisiones = Array.isArray(e.revisiones) ? e.revisiones : [];
+  let principal = null;
+  if (e.estado === 'por-revisar' || e.estado === 'interrumpido' || e.estado === 'trabajando') {
+    principal = ejecuciones.at(-1)?.fecha;
+  } else if (e.estado === 'revisado' || e.estado === 'claude') {
+    principal = revisiones.at(-1)?.fecha;
+  } else if (e.estado === 'aprobado' || e.estado === 'descartado') {
+    principal = e.cerrado;
+  } else if (e.estado === 'integrado') {
+    principal = e.integrado;
+  } else if (e.estado === 'fallo-preparacion' || e.estado === 'preparando') {
+    principal = e.creado;
+  }
+  for (const f of [principal, e.cerrado, e.creado]) {
+    const ms = msDeFecha(f);
+    if (ms !== null) return { fecha: f, ms };
+  }
+  return null;
+}
+
+function textoDeEncargo(e, vivo, proyectos) {
+  const titulo = e.titulo;
+  const proyectoNombre = proyectos.find((p) => p?.id === e.proyecto)?.nombre || e.proyecto;
+  const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+  const modelo = ejecuciones.at(-1)?.modelo || e.modeloInicial;
+  const correcciones = Number(e.correcciones) || 0;
+
+  if (vivo) {
+    return correcciones > 0
+      ? `Encontré detalles en «${titulo}» y Gemini los está corrigiendo en ${proyectoNombre} (corrección ${correcciones} de 2).`
+      : `Gemini está programando «${titulo}» en ${proyectoNombre} con ${modelo}. Cuando termine, lo reviso.`;
+  }
+
+  switch (e.estado) {
+    case 'preparando':
+      return `Estoy preparando una copia aparte de ${proyectoNombre} para «${titulo}». Tu proyecto no se toca.`;
+    case 'por-revisar':
+      return `Gemini terminó «${titulo}» en ${proyectoNombre}. Ahora me toca revisarlo.`;
+    case 'revisado':
+      return `Ya pasé las comprobaciones de «${titulo}» en ${proyectoNombre}. Estoy leyendo los cambios para decidir si los apruebo.`;
+    case 'interrumpido':
+    case 'trabajando':
+      return `«${titulo}» se detuvo a la mitad en ${proyectoNombre}. Se puede continuar desde donde quedó.`;
+    case 'claude':
+      return `Gemini no logró «${titulo}» en dos correcciones. Lo estoy terminando yo.`;
+    case 'aprobado':
+      return `Terminé de revisar «${titulo}» en ${proyectoNombre} y quedó aprobado. Solo falta tu sí para pasarlo a tu proyecto.`;
+    case 'integrado': {
+      const cierre = e.resueltoPor === 'claude'
+        ? 'Lo terminé yo.'
+        : correcciones === 0
+          ? 'Gemini lo hizo bien a la primera.'
+          : correcciones === 1
+            ? 'Necesitó 1 corrección.'
+            : `Necesitó ${correcciones} correcciones.`;
+      return `Listo: «${titulo}» ya está en ${proyectoNombre}. ${cierre}`;
+    }
+    case 'descartado':
+      return `Descartamos «${titulo}» en ${proyectoNombre}. Tu proyecto quedó igual.`;
+    case 'fallo-preparacion':
+      return `No pude preparar la copia de ${proyectoNombre} para «${titulo}». Tu proyecto quedó igual.`;
+    default:
+      return null;
+  }
+}
+
+// Mensaje principal del inicio: se calcula al vuelo desde los encargos o la bitácora, sin escribir archivos.
+export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now()) {
+  const listaEncargos = Array.isArray(encargos) ? encargos : [];
+  const listaProyectos = Array.isArray(proyectos) ? proyectos : [];
+  const nombreProyecto = (id) => listaProyectos.find((p) => p?.id === id)?.nombre || id;
+
+  let mejorEnMarcha = null;
+  let mejorReciente = null;
+
+  for (const item of listaEncargos) {
+    const crudo = item?.crudo;
+    if (!crudo) continue;
+    const vivo = Boolean(item.vivo);
+    const creadoMs = msDeFecha(crudo.creado);
+    const enMarcha = vivo || (crudo.estado === 'preparando' && creadoMs !== null && (ahoraMs - creadoMs) < TREINTA_MIN_MS);
+
+    const texto = textoDeEncargo(crudo, vivo, listaProyectos);
+    if (!texto) continue;
+
+    if (enMarcha) {
+      const hecho = fechaEnMarcha(crudo);
+      if (hecho && (!mejorEnMarcha || hecho.ms > mejorEnMarcha.ms)) {
+        mejorEnMarcha = { crudo, texto, fecha: hecho.fecha, ms: hecho.ms };
+      }
+    } else {
+      const hecho = fechaUltimoHecho(crudo);
+      if (hecho && (!mejorReciente || hecho.ms > mejorReciente.ms)) {
+        mejorReciente = { crudo, texto, fecha: hecho.fecha, ms: hecho.ms };
+      }
+    }
+  }
+
+  const armarAutomatico = (cand) => ({
+    mensaje: cand.texto,
+    enfoque: `${nombreProyecto(cand.crudo.proyecto)} · ${cand.crudo.titulo}`,
+    fecha: cand.fecha,
+    automatico: true,
+  });
+
+  if (mejorEnMarcha) return armarAutomatico(mejorEnMarcha);
+
+  const hayBitacora = Boolean(bitacora?.mensaje);
+  const bitacoraMs = hayBitacora ? msDeFecha(bitacora.fecha) : null;
+
+  if (mejorReciente && (!hayBitacora || bitacoraMs === null || mejorReciente.ms > bitacoraMs)) {
+    return armarAutomatico(mejorReciente);
+  }
+
+  if (hayBitacora) {
+    return {
+      mensaje: bitacora.mensaje,
+      enfoque: bitacora.enfoque || null,
+      fecha: bitacora.fecha || null,
+      automatico: false,
+    };
+  }
+
+  return null;
 }
 
 // Lo que Link detecta solo, sin depender de que Claude haya escrito la bitácora.

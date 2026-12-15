@@ -267,14 +267,14 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   };
 
   function pintarHeroe(estado, ahoraMs) {
-    const b = estado?.bitacora || null;
+    const m = estado?.mensaje !== undefined ? estado.mensaje : (estado?.bitacora || null);
     const hora = saludoPorHora(new Date(ahoraMs));
-    if (!cambio('heroe', [hora, b?.mensaje, b?.enfoque, b?.fecha, Math.floor(ahoraMs / 60000)])) return;
+    if (!cambio('heroe', [hora, m?.mensaje, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
     tituloSaludo.textContent = hora;
-    tituloEnfoque.textContent = b?.enfoque ? `Enfoque: ${b.enfoque}` : 'Sin enfoque anotado';
-    mensaje.textContent = b?.mensaje || 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
-    firma.textContent = b?.fecha ? `— Link, ${formatearRelativo(b.fecha, ahoraMs).toLowerCase()}` : '';
-    firma.hidden = !b?.fecha;
+    tituloEnfoque.textContent = m?.enfoque ? (m.automatico ? m.enfoque : `Enfoque: ${m.enfoque}`) : 'Sin enfoque anotado';
+    mensaje.textContent = m?.mensaje || 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
+    firma.textContent = m?.fecha ? `— Link, ${formatearRelativo(m.fecha, ahoraMs).toLowerCase()}` : '';
+    firma.hidden = !m?.fecha;
   }
 
   function pintarLimites(estado, ahoraMs) {

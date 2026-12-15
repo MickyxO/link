@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { guardarJson } from '../scripts/datos.mjs';
-import { crearServidor, parsearCuota } from '../panel/servidor.mjs';
+import { crearServidor, parsearCuota, mensajeDeLink } from '../panel/servidor.mjs';
 
 function peticion({ puerto, metodo = 'GET', ruta = '/', host, cabeceras = {} }) {
   return new Promise((resolve, reject) => {
@@ -428,6 +428,377 @@ describe('servidor local del panel de Link', () => {
       { grupo: 'Gemini Models', nombre: 'Weekly Limit Remaining', restante: 94, reinicia: '2026-12-18T21:57:21Z' },
       { grupo: 'Other Models', nombre: 'Daily Limit', restante: 50, reinicia: null },
     ]);
+  });
+
+  it('incluye mensaje calculado en /api/estado sin alterar bitacora', async () => {
+    const vacio = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(vacio.status, 200);
+    assert.equal(vacio.json.mensaje, null);
+
+    const saludo = {
+      fecha: '2026-12-15T01:00:00.000Z',
+      mensaje: 'Seguimos con el panel.',
+      enfoque: 'Panel',
+      pendientes: ['Revisar estilos'],
+      sugerencias: ['Agregar pruebas'],
+      claude: null,
+    };
+    guardarJson(path.join(home, 'saludo.json'), saludo);
+
+    const conBitacora = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(conBitacora.status, 200);
+    assert.deepEqual(conBitacora.json.mensaje, {
+      mensaje: 'Seguimos con el panel.',
+      enfoque: 'Panel',
+      fecha: '2026-12-15T01:00:00.000Z',
+      automatico: false,
+    });
+    assert.deepEqual(conBitacora.json.bitacora, saludo);
+
+    guardarJson(path.join(home, 'proyectos', 'demo', 'encargos', 'demo-020', 'encargo.json'), {
+      id: 'demo-020',
+      proyecto: 'demo',
+      titulo: 'Botón nuevo',
+      tipo: 'interfaz',
+      modeloInicial: 'gemini-4-neon-high',
+      creado: '2026-12-15T00:30:00.000Z',
+      estado: 'trabajando',
+      pid: process.pid,
+      correcciones: 0,
+      ejecuciones: [],
+      revisiones: [],
+    });
+
+    const conVivo = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(conVivo.status, 200);
+    assert.deepEqual(conVivo.json.mensaje, {
+      mensaje: 'Gemini está programando «Botón nuevo» en Demo con gemini-4-neon-high. Cuando termine, lo reviso.',
+      enfoque: 'Demo · Botón nuevo',
+      fecha: '2026-12-15T00:30:00.000Z',
+      automatico: true,
+    });
+    assert.deepEqual(conVivo.json.bitacora, saludo);
+  });
+});
+
+describe('mensaje automático de Link', () => {
+  const proyectos = [
+    { id: 'link', nombre: 'Link' },
+    { id: 'web', nombre: 'Mi Web' },
+  ];
+  const ahoraMs = Date.parse('2026-12-15T02:00:00.000Z');
+
+  it('un encargo en marcha gana a una bitácora más nueva', () => {
+    const bitacora = {
+      fecha: '2026-12-15T01:55:00.000Z',
+      mensaje: 'Nota reciente de Claude.',
+      enfoque: 'Panel',
+    };
+    const encargos = [
+      {
+        vivo: true,
+        crudo: {
+          id: 'link-004',
+          proyecto: 'link',
+          titulo: 'Mensaje automático',
+          modeloInicial: 'gemini-4-neon-high',
+          creado: '2026-12-15T01:40:00.000Z',
+          estado: 'trabajando',
+          correcciones: 0,
+          ejecuciones: [],
+          revisiones: [],
+        },
+      },
+      {
+        vivo: false,
+        crudo: {
+          id: 'web-001',
+          proyecto: 'web',
+          titulo: 'Portada',
+          modeloInicial: 'gemini-4-neon-medium',
+          creado: '2026-12-15T01:50:00.000Z',
+          estado: 'preparando',
+          correcciones: 0,
+          ejecuciones: [],
+          revisiones: [],
+        },
+      },
+    ];
+
+    // Entre dos encargos en marcha gana el más reciente (preparando creado a las 01:50).
+    assert.deepEqual(mensajeDeLink(encargos, proyectos, bitacora, ahoraMs), {
+      mensaje: 'Estoy preparando una copia aparte de Mi Web para «Portada». Tu proyecto no se toca.',
+      enfoque: 'Mi Web · Portada',
+      fecha: '2026-12-15T01:50:00.000Z',
+      automatico: true,
+    });
+
+    // Solo el vivo sin correcciones también gana a la bitácora más nueva.
+    assert.deepEqual(mensajeDeLink([encargos[0]], proyectos, bitacora, ahoraMs), {
+      mensaje: 'Gemini está programando «Mensaje automático» en Link con gemini-4-neon-high. Cuando termine, lo reviso.',
+      enfoque: 'Link · Mensaje automático',
+      fecha: '2026-12-15T01:40:00.000Z',
+      automatico: true,
+    });
+  });
+
+  it('reporta una corrección en marcha con la fecha del último hecho conocido', () => {
+    const encargo = {
+      vivo: true,
+      crudo: {
+        id: 'link-002',
+        proyecto: 'link',
+        titulo: 'Interfaz del panel',
+        modeloInicial: 'gemini-4-neon-high',
+        creado: '2026-12-15T00:00:00.000Z',
+        estado: 'trabajando',
+        correcciones: 1,
+        ejecuciones: [
+          { n: 1, fecha: '2026-12-15T00:10:00.000Z', modelo: 'gemini-4-carbon-high' },
+        ],
+        revisiones: [
+          { n: 1, fecha: '2026-12-15T00:12:00.000Z', veredicto: 'rechazado' },
+        ],
+      },
+    };
+    const bitacora = { fecha: '2026-12-15T01:59:00.000Z', mensaje: 'Hola', enfoque: 'Otro' };
+
+    assert.deepEqual(mensajeDeLink([encargo], proyectos, bitacora, ahoraMs), {
+      mensaje: 'Encontré detalles en «Interfaz del panel» y Gemini los está corrigiendo en Link (corrección 1 de 2).',
+      enfoque: 'Link · Interfaz del panel',
+      fecha: '2026-12-15T00:12:00.000Z',
+      automatico: true,
+    });
+  });
+
+  it('un encargo terminado posterior a la bitácora gana y respeta los textos por estado', () => {
+    const bitacora = { fecha: '2026-12-15T00:00:00.000Z', mensaje: 'Viejo', enfoque: 'Viejo' };
+
+    const casos = [
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Uno', estado: 'por-revisar', creado: '2026-12-14T23:00:00.000Z',
+          ejecuciones: [{ n: 1, fecha: '2026-12-15T00:10:00.000Z', modelo: 'gemini-4-neon-high' }],
+        },
+        esperado: {
+          mensaje: 'Gemini terminó «Uno» en Link. Ahora me toca revisarlo.',
+          enfoque: 'Link · Uno',
+          fecha: '2026-12-15T00:10:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Dos', estado: 'revisado', creado: '2026-12-14T23:00:00.000Z',
+          revisiones: [{ n: 1, fecha: '2026-12-15T00:20:00.000Z' }],
+        },
+        esperado: {
+          mensaje: 'Ya pasé las comprobaciones de «Dos» en Link. Estoy leyendo los cambios para decidir si los apruebo.',
+          enfoque: 'Link · Dos',
+          fecha: '2026-12-15T00:20:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'sin-registro', titulo: 'Tres', estado: 'interrumpido', creado: '2026-12-14T23:00:00.000Z',
+          ejecuciones: [{ n: 1, fecha: '2026-12-15T00:30:00.000Z' }],
+        },
+        esperado: {
+          mensaje: '«Tres» se detuvo a la mitad en sin-registro. Se puede continuar desde donde quedó.',
+          enfoque: 'sin-registro · Tres',
+          fecha: '2026-12-15T00:30:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Cuatro', estado: 'trabajando', creado: '2026-12-14T23:00:00.000Z',
+          ejecuciones: [{ n: 1, fecha: '2026-12-15T00:35:00.000Z' }],
+        },
+        esperado: {
+          mensaje: '«Cuatro» se detuvo a la mitad en Link. Se puede continuar desde donde quedó.',
+          enfoque: 'Link · Cuatro',
+          fecha: '2026-12-15T00:35:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Cinco', estado: 'claude', creado: '2026-12-14T23:00:00.000Z',
+          revisiones: [{ n: 2, fecha: '2026-12-15T00:40:00.000Z' }],
+        },
+        esperado: {
+          mensaje: 'Gemini no logró «Cinco» en dos correcciones. Lo estoy terminando yo.',
+          enfoque: 'Link · Cinco',
+          fecha: '2026-12-15T00:40:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Seis', estado: 'aprobado', creado: '2026-12-14T23:00:00.000Z',
+          cerrado: '2026-12-15T00:45:00.000Z',
+        },
+        esperado: {
+          mensaje: 'Terminé de revisar «Seis» en Link y quedó aprobado. Solo falta tu sí para pasarlo a tu proyecto.',
+          enfoque: 'Link · Seis',
+          fecha: '2026-12-15T00:45:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Siete', estado: 'descartado', creado: '2026-12-14T23:00:00.000Z',
+          cerrado: '2026-12-15T00:50:00.000Z', motivo: 'No era necesario',
+        },
+        esperado: {
+          mensaje: 'Descartamos «Siete» en Link. Tu proyecto quedó igual.',
+          enfoque: 'Link · Siete',
+          fecha: '2026-12-15T00:50:00.000Z',
+          automatico: true,
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Ocho', estado: 'fallo-preparacion', creado: '2026-12-15T00:55:00.000Z',
+        },
+        esperado: {
+          mensaje: 'No pude preparar la copia de Link para «Ocho». Tu proyecto quedó igual.',
+          enfoque: 'Link · Ocho',
+          fecha: '2026-12-15T00:55:00.000Z',
+          automatico: true,
+        },
+      },
+    ];
+
+    for (const { crudo, esperado } of casos) {
+      assert.deepEqual(mensajeDeLink([{ crudo, vivo: false }], proyectos, bitacora, ahoraMs), esperado);
+    }
+  });
+
+  it('cuando la bitácora es posterior a todo devuelve la bitácora con automatico false', () => {
+    const bitacora = {
+      fecha: '2026-12-15T01:30:00.000Z',
+      mensaje: 'Resumen dejado por Claude.',
+      enfoque: 'Cierre del día',
+    };
+    const encargos = [
+      {
+        vivo: false,
+        crudo: {
+          proyecto: 'link',
+          titulo: 'Ajuste',
+          estado: 'integrado',
+          correcciones: 0,
+          creado: '2026-12-15T00:00:00.000Z',
+          cerrado: '2026-12-15T00:20:00.000Z',
+          integrado: '2026-12-15T00:25:00.000Z',
+        },
+      },
+    ];
+
+    assert.deepEqual(mensajeDeLink(encargos, proyectos, bitacora, ahoraMs), {
+      mensaje: 'Resumen dejado por Claude.',
+      enfoque: 'Cierre del día',
+      fecha: '2026-12-15T01:30:00.000Z',
+      automatico: false,
+    });
+  });
+
+  it('un aprobado viejo no tapa un hecho más reciente de otro encargo', () => {
+    const encargos = [
+      {
+        vivo: false,
+        crudo: {
+          id: 'link-001',
+          proyecto: 'link',
+          titulo: 'Aprobado viejo',
+          estado: 'aprobado',
+          creado: '2026-12-14T10:00:00.000Z',
+          cerrado: '2026-12-14T11:00:00.000Z',
+        },
+      },
+      {
+        vivo: false,
+        crudo: {
+          id: 'web-002',
+          proyecto: 'web',
+          titulo: 'Cambio reciente',
+          estado: 'por-revisar',
+          creado: '2026-12-15T00:00:00.000Z',
+          ejecuciones: [{ n: 1, fecha: '2026-12-15T01:00:00.000Z', modelo: 'gemini-4-neon-high' }],
+        },
+      },
+    ];
+
+    assert.deepEqual(mensajeDeLink(encargos, proyectos, null, ahoraMs), {
+      mensaje: 'Gemini terminó «Cambio reciente» en Mi Web. Ahora me toca revisarlo.',
+      enfoque: 'Mi Web · Cambio reciente',
+      fecha: '2026-12-15T01:00:00.000Z',
+      automatico: true,
+    });
+  });
+
+  it('un preparando de hace más de 30 minutos no cuenta como en marcha', () => {
+    const bitacora = {
+      fecha: '2026-12-15T01:50:00.000Z',
+      mensaje: 'Bitácora actual.',
+      enfoque: 'Actual',
+    };
+    const preparandoViejo = {
+      vivo: false,
+      crudo: {
+        id: 'link-005',
+        proyecto: 'link',
+        titulo: 'Colgado al preparar',
+        estado: 'preparando',
+        creado: '2026-12-15T01:20:00.000Z', // 40 min antes de ahoraMs
+      },
+    };
+
+    assert.deepEqual(mensajeDeLink([preparandoViejo], proyectos, bitacora, ahoraMs), {
+      mensaje: 'Bitácora actual.',
+      enfoque: 'Actual',
+      fecha: '2026-12-15T01:50:00.000Z',
+      automatico: false,
+    });
+  });
+
+  it('devuelve null sin datos o si los encargos no tienen ninguna fecha válida', () => {
+    assert.equal(mensajeDeLink([], proyectos, null, ahoraMs), null);
+    assert.equal(mensajeDeLink([
+      { vivo: false, crudo: { proyecto: 'link', titulo: 'Sin fecha', estado: 'aprobado' } },
+      { vivo: true, crudo: { proyecto: 'link', titulo: 'Fecha mala', estado: 'trabajando', creado: 'no-es-fecha' } },
+    ], proyectos, null, ahoraMs), null);
+  });
+
+  it('genera el texto exacto de integrado con 0, 1 y 2 correcciones y terminado por Claude', () => {
+    const base = {
+      proyecto: 'link',
+      titulo: 'Panel',
+      estado: 'integrado',
+      creado: '2026-12-15T00:00:00.000Z',
+      cerrado: '2026-12-15T00:10:00.000Z',
+      integrado: '2026-12-15T00:11:00.000Z',
+    };
+
+    assert.equal(
+      mensajeDeLink([{ vivo: false, crudo: { ...base, correcciones: 0, resueltoPor: 'gemini' } }], proyectos, null, ahoraMs).mensaje,
+      'Listo: «Panel» ya está en Link. Gemini lo hizo bien a la primera.',
+    );
+    assert.equal(
+      mensajeDeLink([{ vivo: false, crudo: { ...base, correcciones: 1, resueltoPor: 'gemini' } }], proyectos, null, ahoraMs).mensaje,
+      'Listo: «Panel» ya está en Link. Necesitó 1 corrección.',
+    );
+    assert.equal(
+      mensajeDeLink([{ vivo: false, crudo: { ...base, correcciones: 2, resueltoPor: 'gemini' } }], proyectos, null, ahoraMs).mensaje,
+      'Listo: «Panel» ya está en Link. Necesitó 2 correcciones.',
+    );
+    assert.equal(
+      mensajeDeLink([{ vivo: false, crudo: { ...base, correcciones: 2, resueltoPor: 'claude' } }], proyectos, null, ahoraMs).mensaje,
+      'Listo: «Panel» ya está en Link. Lo terminé yo.',
+    );
   });
 });
 
