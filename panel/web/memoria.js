@@ -1,194 +1,372 @@
-// Vista 5: Memoria (lecciones, decisiones y contexto, globales y por proyecto) con buscador.
-// Distingue [error] y [acierto] con icono y palabra mediante renderMarkdown.
-import { el, limpiar, crearIcono, renderMarkdown } from './dom.js';
-import { parsearMarkdown, extraerTextoPlanoMarkdown } from './util.js';
+// Vista 5: Memoria. Separa lo aprendido (errores y aciertos, con su origen), las reglas
+// generales de Link y la ficha de cada proyecto, que se despliega por temas.
+import { el, limpiar, crearIcono, renderInlineNodos, renderMarkdown } from './dom.js';
+import { construirMemoria, formatearDiaLargo, normalizarTexto, parsearInlineMarkdown } from './util.js';
 
-const SECCIONES_GLOBALES = [
-  { clave: 'lecciones', titulo: 'Lecciones para todos los proyectos', icono: 'alerta', tono: 'ambar' },
-  { clave: 'decisiones', titulo: 'Decisiones de Link', icono: 'check', tono: 'azul' },
-  { clave: 'modelos', titulo: 'Qué modelo rinde mejor', icono: 'chispa', tono: 'violeta', ancha: true },
+const FILTROS = [
+  { id: 'todo', etiqueta: 'Todo' },
+  { id: 'errores', etiqueta: 'Errores' },
+  { id: 'aciertos', etiqueta: 'Aciertos' },
+  { id: 'decisiones', etiqueta: 'Decisiones' },
+  { id: 'proyectos', etiqueta: 'Proyectos' },
 ];
+const MAX_VISIBLES = 6;
 
-const SECCIONES_PROYECTO = [
-  { clave: 'contexto', titulo: 'Contexto', icono: 'info', tono: 'verde' },
-  { clave: 'lecciones', titulo: 'Lecciones', icono: 'alerta', tono: 'ambar' },
-  { clave: 'decisiones', titulo: 'Decisiones', icono: 'check', tono: 'azul' },
-];
+const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-function filtrarMarkdownPorTexto(texto, consulta) {
-  if (!consulta) return { coincide: Boolean(texto && texto.trim()), texto };
-  const aguja = consulta.toLowerCase();
-  const bloques = parsearMarkdown(texto);
-  const plano = extraerTextoPlanoMarkdown(bloques).toLowerCase();
-  return { coincide: plano.includes(aguja), texto };
+// Resalta la búsqueda sobre nodos de texto ya dibujados.
+function resaltar(raiz, aguja) {
+  if (!aguja) return raiz;
+  const recorrido = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+  const textos = [];
+  while (recorrido.nextNode()) textos.push(recorrido.currentNode);
+  for (const nodo of textos) {
+    const original = nodo.data;
+    const plano = normalizarTexto(original);
+    let desde = 0;
+    let i = plano.indexOf(aguja);
+    if (i === -1) continue;
+    const partes = [];
+    while (i !== -1) {
+      partes.push(original.slice(desde, i), el('mark', { className: 'memoria-marca', text: original.slice(i, i + aguja.length) }));
+      desde = i + aguja.length;
+      i = plano.indexOf(aguja, desde);
+    }
+    partes.push(original.slice(desde));
+    nodo.replaceWith(...partes);
+  }
+  return raiz;
 }
 
-// La primera línea «# Título» de cada nota repite el título de la tarjeta: se omite al mostrarla.
-function sinTituloInicial(texto) {
-  return String(texto || '').replace(/^\s*#\s+[^\n]*\n+/, '');
-}
+export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
+  // Lo que el usuario eligió sobrevive a cada actualización de datos.
+  let filtro = 'todo';
+  let origen = 'todos';
+  const abiertos = new Set();
+  const temaElegido = new Map();
+  const listasCompletas = new Set();
 
-function tarjetaNota(sec, crudo, meta, consulta) {
-  return el('article', { className: `panel memoria-tarjeta${sec.ancha || /\n\|\s*-{3}/.test(crudo) ? ' memoria-ancha' : ''}` },
-    el('header', { className: `panel-cabecera tarjeta-cabecera tono-${sec.tono}` },
-      el('span', { className: 'tarjeta-icono', 'aria-hidden': 'true' }, crearIcono(sec.icono)),
-      el('h3', { className: 'panel-titulo', text: sec.titulo }),
-      el('span', { className: 'panel-meta', text: meta }),
-    ),
-    renderMarkdown(sinTituloInicial(crudo), { resaltar: consulta }),
-  );
-}
+  let ultimasNotas = null;
+  let ultimosProyectos = [];
+  let ultimosEncargos = [];
+  let ultimoError = null;
+  let firmaRender = '';
 
-// Las tarjetas anchas (con tablas) van aparte para que las demás llenen su fila.
-function repartir(tarjetas) {
-  const normales = tarjetas.filter((t) => !t.classList.contains('memoria-ancha'));
-  const anchas = tarjetas.filter((t) => t.classList.contains('memoria-ancha'));
-  return [
-    normales.length ? el('div', { className: 'memoria-rejilla' }, normales) : false,
-    ...anchas,
-  ].filter(Boolean);
-}
-
-export function crearVistaMemoria({ alRecargar }) {
   const raiz = el('section', { className: 'vista-memoria', 'aria-label': 'Memoria de Link' });
-
   const inputBuscar = el('input', {
     id: 'memoria-buscar',
     type: 'search',
     className: 'control-input',
-    placeholder: 'Buscar en lecciones, decisiones y contexto...',
+    placeholder: 'Buscar en toda la memoria',
+    'aria-label': 'Buscar en toda la memoria',
     autocomplete: 'off',
   });
-  const btnRecargar = el('button', {
-    type: 'button',
-    className: 'boton-secundario',
-    text: 'Actualizar notas',
-    onClick: () => alRecargar(),
-  });
-  const estadoBusqueda = el('span', { className: 'panel-meta' });
+  const selectOrigen = el('select', { id: 'memoria-origen', className: 'control-select' });
+  const grupoFiltros = el('div', { className: 'memoria-filtros', role: 'group', 'aria-label': 'Qué mostrar' });
+  const botones = new Map(FILTROS.map((f) => {
+    const cuenta = el('span', { className: 'memoria-filtro-cuenta cifras' });
+    const boton = el('button', {
+      type: 'button',
+      className: 'memoria-filtro',
+      onClick: () => { filtro = f.id; renderizar(); },
+    }, el('span', { text: f.etiqueta }), cuenta);
+    grupoFiltros.append(boton);
+    return [f.id, { boton, cuenta }];
+  }));
 
-  const barra = el('div', { className: 'panel filtros-fila' },
-    el('label', { className: 'filtro-campo filtro-buscar', for: 'memoria-buscar' },
-      el('span', { className: 'filtro-etiqueta', text: 'Buscar' }),
+  const barra = el('div', { className: 'panel memoria-barra' },
+    grupoFiltros,
+    el('div', { className: 'memoria-controles' },
+      el('label', { className: 'filtro-campo', for: 'memoria-origen' },
+        el('span', { className: 'filtro-etiqueta', text: 'Encontrado en' }),
+        selectOrigen,
+      ),
       inputBuscar,
+      el('button', { type: 'button', className: 'boton-secundario', text: 'Actualizar', onClick: () => alRecargar() }),
     ),
-    estadoBusqueda,
-    btnRecargar,
   );
-
   const cuerpo = el('div', { className: 'memoria-cuerpo' });
   raiz.append(barra, cuerpo);
 
-  let ultimasNotas = null;
-  let ultimosProyectos = [];
-  let ultimoError = null;
-  let firmaRender = '';
+  function textoInline(clase, texto, aguja) {
+    const p = el('p', { className: clase });
+    p.append(renderInlineNodos(parsearInlineMarkdown(texto)));
+    return resaltar(p, aguja);
+  }
 
-  function renderizar(forzar = false) {
-    const consulta = inputBuscar.value.trim();
-    const firma = JSON.stringify({ consulta, ultimasNotas, ultimoError, proyectos: ultimosProyectos.map((p) => [p.id, p.nombre]) });
-    if (!forzar && firma === firmaRender) return;
+  function pieApunte(a) {
+    const fecha = a.fecha ? formatearDiaLargo(a.fecha) : '';
+    if (a.autor === 'usuario') {
+      return el('div', { className: 'apunte-pie' }, el('span', { text: ['Lo decidiste tú', fecha].filter(Boolean).join(' · ') }));
+    }
+    const existe = ultimosEncargos.some((e) => e.id === a.encargo);
+    const nodoEncargo = existe
+      ? el('button', {
+        type: 'button',
+        className: 'apunte-encargo',
+        title: `Abrir ${a.encargo}`,
+        text: a.encargoTitulo || a.encargo,
+        onClick: () => abrirEncargo(a.encargo),
+      })
+      : el('span', { className: 'mono', text: a.encargo || '' });
+    return el('div', { className: 'apunte-pie' },
+      a.origenNombre
+        ? el('span', { className: 'apunte-origen' }, el('span', { text: 'Encontrado en' }), el('strong', { text: a.origenNombre }))
+        : el('span', { text: 'Sin origen anotado' }),
+      a.encargo ? nodoEncargo : false,
+      fecha ? el('span', { text: fecha }) : false,
+      el('span', { text: a.ambito ? `Aplica solo a ${a.ambitoNombre}` : 'Aplica a todos los proyectos' }),
+    );
+  }
+
+  function listaApuntes(clave, apuntes, aguja) {
+    const contenedor = el('div', { className: 'apuntes-host' });
+    const dibujar = () => {
+      const completa = aguja || listasCompletas.has(clave) || apuntes.length <= MAX_VISIBLES;
+      limpiar(contenedor);
+      contenedor.append(el('ul', { className: 'apuntes' }, ...(completa ? apuntes : apuntes.slice(0, MAX_VISIBLES)).map((a) => el('li', { className: 'apunte' },
+        textoInline('apunte-titulo', a.titulo, aguja),
+        a.detalle ? textoInline('apunte-detalle', a.detalle, aguja) : false,
+        pieApunte(a),
+      ))));
+      if (!completa) {
+        contenedor.append(el('button', {
+          type: 'button',
+          className: 'boton-secundario apuntes-mas',
+          text: `Ver los ${apuntes.length}`,
+          onClick: () => { listasCompletas.add(clave); dibujar(); },
+        }));
+      }
+    };
+    dibujar();
+    return contenedor;
+  }
+
+  function bloque({ clave, titulo, ayuda, icono, tono, apuntes, vacio }, aguja) {
+    return el('section', { className: 'panel memoria-bloque', 'aria-label': titulo },
+      el('header', { className: `memoria-cabecera tono-${tono}` },
+        el('span', { className: 'tarjeta-icono', 'aria-hidden': 'true' }, crearIcono(icono)),
+        el('div', { className: 'memoria-titulos' },
+          el('h2', { text: titulo }),
+          el('p', { text: ayuda }),
+        ),
+        el('span', { className: 'grupo-cuenta cifras', text: String(apuntes.length) }),
+      ),
+      apuntes.length ? listaApuntes(clave, apuntes, aguja) : el('p', { className: 'memoria-vacio', text: vacio }),
+    );
+  }
+
+  // Sección que se abre y se cierra; recuerda su estado salvo mientras se busca.
+  function plegable(id, titulo, resumen, cuentas, contenido, aguja) {
+    const d = el('details', { className: 'panel memoria-plegable' },
+      el('summary', {},
+        el('span', { className: 'plegable-flecha', 'aria-hidden': 'true' }, crearIcono('plegar')),
+        el('span', { className: 'plegable-identidad' },
+          resaltar(el('span', { className: 'plegable-nombre', text: titulo }), aguja),
+          el('span', { className: 'plegable-ayuda', text: resumen }),
+        ),
+        cuentas.length ? el('span', { className: 'plegable-cuentas' }, ...cuentas) : false,
+      ),
+      contenido,
+    );
+    d.open = Boolean(aguja) || abiertos.has(id);
+    d.addEventListener('toggle', () => {
+      if (inputBuscar.value.trim() || !d.isConnected) return;
+      if (d.open) abiertos.add(id);
+      else abiertos.delete(id);
+    });
+    return d;
+  }
+
+  function temasDe(p) {
+    const deTexto = (t) => ({ titulo: t.titulo, busca: t.texto, dibujar: (aguja) => resaltar(renderMarkdown(t.texto), aguja) });
+    const deLista = (titulo, clave, lista) => ({
+      titulo,
+      cuenta: lista.length,
+      busca: lista.map((a) => a.texto).join(' '),
+      dibujar: (aguja) => listaApuntes(`${p.id}-${clave}`, lista, aguja),
+    });
+    const esFicha = (t) => t.titulo === 'Ficha del registro';
+    return [
+      ...p.temas.filter((t) => !esFicha(t)).map(deTexto),
+      p.decisiones.length ? deLista('Tus decisiones', 'decisiones', p.decisiones) : false,
+      p.lecciones.length ? deLista('Lecciones del proyecto', 'lecciones', p.lecciones) : false,
+      p.extra ? deTexto({ titulo: 'Otras notas', texto: p.extra }) : false,
+      ...p.temas.filter(esFicha).map(deTexto),
+    ].filter(Boolean);
+  }
+
+  function tarjetaProyecto(p, aguja) {
+    const nombreCoincide = !aguja || normalizarTexto(p.nombre).includes(aguja);
+    const temas = temasDe(p).filter((t) => nombreCoincide || normalizarTexto(`${t.titulo} ${t.busca}`).includes(aguja));
+    if (!temas.length && !nombreCoincide) return null;
+
+    const panelTema = el('div', { className: 'proyecto-tema' });
+    const enlaces = temas.map((t) => el('button', {
+      type: 'button',
+      className: 'proyecto-indice-boton',
+      onClick: () => { temaElegido.set(p.id, t.titulo); mostrar(t); },
+    }, el('span', { text: t.titulo }), t.cuenta ? el('span', { className: 'grupo-cuenta cifras', text: String(t.cuenta) }) : false));
+
+    function mostrar(tema) {
+      enlaces.forEach((b, i) => {
+        if (temas[i] === tema) b.setAttribute('aria-current', 'true');
+        else b.removeAttribute('aria-current');
+      });
+      limpiar(panelTema);
+      panelTema.append(el('h3', { text: tema.titulo }), tema.dibujar(aguja));
+    }
+    if (temas.length) mostrar(temas.find((t) => t.titulo === temaElegido.get(p.id)) || temas[0]);
+    else panelTema.append(el('p', { className: 'memoria-vacio', text: 'Este proyecto todavía no tiene notas.' }));
+
+    const errores = p.lecciones.filter((a) => a.tipo === 'error').length;
+    const cuentas = [
+      aguja ? el('span', { className: 'cuenta-busqueda', text: plural(temas.length, 'tema coincide', 'temas coinciden') }) : false,
+      errores ? el('span', { className: 'cuenta-error', text: plural(errores, 'error', 'errores') }) : false,
+      p.decisiones.length ? el('span', { text: plural(p.decisiones.length, 'decisión', 'decisiones') }) : false,
+    ].filter(Boolean);
+    return plegable(p.id, p.nombre, p.resumen || 'Sin descripción todavía.', cuentas,
+      el('div', { className: 'proyecto-contenido' },
+        el('nav', { className: 'proyecto-indice', 'aria-label': `Temas de ${p.nombre}` }, ...enlaces),
+        panelTema,
+      ), aguja);
+  }
+
+  function aviso(texto, esError = false) {
+    cuerpo.append(el('p', { className: `panel estado-vacio${esError ? ' alerta-error' : ''}`, text: texto }));
+  }
+
+  function pintarOrigenes(m) {
+    const origenes = new Map();
+    for (const a of [...m.errores, ...m.aciertos, ...m.notas]) if (a.origen) origenes.set(a.origen, a.origenNombre);
+    for (const p of m.proyectos) origenes.set(p.id, p.nombre);
+    if (!origenes.has(origen)) origen = 'todos';
+    limpiar(selectOrigen);
+    selectOrigen.append(el('option', { value: 'todos', text: 'Cualquier proyecto' }));
+    for (const [id, nombre] of [...origenes].sort((a, b) => a[1].localeCompare(b[1]))) {
+      selectOrigen.append(el('option', { value: id, text: nombre }));
+    }
+    selectOrigen.value = origen;
+  }
+
+  function renderizar() {
+    const aguja = normalizarTexto(inputBuscar.value.trim());
+    const firma = JSON.stringify([aguja, filtro, origen, ultimasNotas, ultimoError,
+      ultimosProyectos.map((p) => [p.id, p.nombre]), ultimosEncargos.map((e) => [e.id, e.titulo])]);
+    if (firma === firmaRender) return;
     firmaRender = firma;
-
     limpiar(cuerpo);
-
-    if (ultimoError && !ultimasNotas) {
-      cuerpo.append(
-        el('div', { className: 'panel alerta-error' },
-          crearIcono('alerta'),
-          el('span', { text: ultimoError }),
-        ),
-      );
-      estadoBusqueda.textContent = '';
-      return;
-    }
-
     if (!ultimasNotas) {
-      cuerpo.append(el('p', { className: 'panel estado-vacio', text: 'Cargando notas...' }));
-      estadoBusqueda.textContent = '';
+      aviso(ultimoError || 'Cargando notas...', Boolean(ultimoError));
       return;
     }
+    if (ultimoError) aviso(`${ultimoError} Se muestran las últimas que se leyeron.`, true);
 
-    const mapaProyectos = new Map(ultimosProyectos.map((p) => [p.id, p.nombre]));
-    let totalSecciones = 0;
-    let visibles = 0;
+    const m = construirMemoria(ultimasNotas, ultimosProyectos, ultimosEncargos);
+    pintarOrigenes(m);
 
-    // 1. Globales
-    const tarjetasGlobales = [];
-    for (const sec of SECCIONES_GLOBALES) {
-      const crudo = ultimasNotas.globales?.[sec.clave] || '';
-      if (!crudo.trim()) continue;
-      totalSecciones++;
-      const res = filtrarMarkdownPorTexto(crudo, consulta);
-      if (!res.coincide) continue;
-      visibles++;
-      tarjetasGlobales.push(tarjetaNota(sec, crudo, 'Global', consulta));
+    const coincide = (a) => !aguja
+      || normalizarTexto(`${a.texto} ${a.encargo || ''} ${a.encargoTitulo || ''} ${a.origenNombre || ''}`).includes(aguja);
+    const pasa = (a) => (origen === 'todos' || a.origen === origen) && coincide(a);
+    const errores = m.errores.filter(pasa);
+    const aciertos = m.aciertos.filter(pasa);
+    const notas = m.notas.filter(pasa);
+    const reglas = m.reglas.filter(pasa);
+    const deOrigen = m.proyectos.filter((p) => origen === 'todos' || p.id === origen);
+    const decisiones = deOrigen.map((p) => ({ p, lista: p.decisiones.filter(coincide) })).filter((g) => g.lista.length);
+    const proyectos = deOrigen.map((p) => tarjetaProyecto(p, aguja)).filter(Boolean);
+
+    const totales = {
+      errores: errores.length,
+      aciertos: aciertos.length,
+      decisiones: reglas.length + decisiones.reduce((n, g) => n + g.lista.length, 0),
+      proyectos: proyectos.length,
+    };
+    for (const f of FILTROS) {
+      const { boton, cuenta } = botones.get(f.id);
+      boton.setAttribute('aria-pressed', String(filtro === f.id));
+      cuenta.textContent = f.id === 'todo' ? '' : String(totales[f.id]);
     }
 
-    if (tarjetasGlobales.length > 0) {
-      cuerpo.append(
-        el('section', { className: 'memoria-grupo', 'aria-label': 'Notas globales' },
-          el('h2', { className: 'memoria-grupo-titulo', text: 'Para todos los proyectos' }),
-          ...repartir(tarjetasGlobales),
-        ),
-      );
-    }
+    const acotado = Boolean(aguja) || origen !== 'todos';
+    const ver = (id) => filtro === 'todo' || filtro === id;
+    const conDatos = (id, lista) => ver(id) && (lista.length > 0 || !acotado);
+    const vacio = 'Todavía no hay nada anotado.';
 
-    // 2. Por proyecto
-    const proyectosNotas = ultimasNotas.proyectos && typeof ultimasNotas.proyectos === 'object'
-      ? Object.entries(ultimasNotas.proyectos).sort(([a], [b]) => a.localeCompare(b))
-      : [];
-
-    for (const [pid, datos] of proyectosNotas) {
-      const tarjetas = [];
-      const nombre = mapaProyectos.get(pid) || pid;
-      for (const sec of SECCIONES_PROYECTO) {
-        const crudo = datos?.[sec.clave] || '';
-        if (!crudo.trim()) continue;
-        totalSecciones++;
-        const res = filtrarMarkdownPorTexto(crudo, consulta);
-        if (!res.coincide) continue;
-        visibles++;
-        tarjetas.push(tarjetaNota(sec, crudo, nombre, consulta));
-      }
-
-      if (tarjetas.length > 0) {
-        cuerpo.append(
-          el('section', { className: 'memoria-grupo', 'aria-label': `Notas de ${nombre}` },
-            el('h2', { className: 'memoria-grupo-titulo', text: nombre }),
-            ...repartir(tarjetas),
-          ),
-        );
-      }
-    }
-
-    if (totalSecciones === 0) {
-      cuerpo.append(el('p', { className: 'panel estado-vacio', text: 'Aún no hay lecciones, decisiones ni contexto escritos.' }));
-      estadoBusqueda.textContent = '';
-    } else if (visibles === 0) {
-      cuerpo.append(el('p', { className: 'panel estado-vacio', text: `Sin coincidencias para «${consulta}».` }));
-      estadoBusqueda.textContent = '0 secciones';
+    const bErrores = conDatos('errores', errores) && bloque({
+      clave: 'errores', titulo: 'Errores que no hay que repetir', ayuda: 'Qué salió mal y cómo evitarlo en el próximo encargo.',
+      icono: 'alerta', tono: 'rojo', apuntes: errores, vacio,
+    }, aguja);
+    const lateral = [
+      conDatos('aciertos', aciertos) && bloque({
+        clave: 'aciertos', titulo: 'Lo que funcionó', ayuda: 'Formas de trabajar que conviene repetir.',
+        icono: 'check', tono: 'verde', apuntes: aciertos, vacio,
+      }, aguja),
+      conDatos('decisiones', reglas) && bloque({
+        clave: 'reglas', titulo: 'Reglas generales de Link', ayuda: 'Cómo trabaja Link en cualquier proyecto.',
+        icono: 'info', tono: 'azul', apuntes: reglas, vacio,
+      }, aguja),
+      filtro === 'todo' && notas.length > 0 && bloque({
+        clave: 'notas', titulo: 'Otras lecciones', ayuda: 'Anotadas sin marcar si fueron error o acierto.',
+        icono: 'info', tono: 'ambar', apuntes: notas, vacio,
+      }, aguja),
+    ].filter(Boolean);
+    if (bErrores && lateral.length) {
+      cuerpo.append(el('div', { className: 'memoria-columnas' }, bErrores, el('div', { className: 'memoria-lateral' }, ...lateral)));
     } else {
-      estadoBusqueda.textContent = consulta ? `${visibles} de ${totalSecciones} secciones` : `${totalSecciones} secciones`;
+      cuerpo.append(...[bErrores, ...lateral].filter(Boolean));
+    }
+
+    if (filtro === 'decisiones') {
+      cuerpo.append(...decisiones.map(({ p, lista }) => bloque({
+        clave: `decisiones-${p.id}`, titulo: `Decisiones de ${p.nombre}`, ayuda: 'Solo valen para este proyecto.',
+        icono: 'check', tono: 'azul', apuntes: lista, vacio,
+      }, aguja)));
+    }
+
+    if (ver('proyectos') && proyectos.length) {
+      cuerpo.append(el('section', { className: 'memoria-seccion', 'aria-label': 'Proyectos' },
+        el('header', {},
+          el('h2', { text: 'Proyectos' }),
+          el('p', { text: 'Abre uno para ver lo que Link sabe de él, tema por tema.' }),
+        ),
+        ...proyectos,
+      ));
+    }
+
+    if (filtro === 'todo' && origen === 'todos') {
+      const sueltos = [
+        { id: ':modelos', titulo: 'Qué modelo rinde mejor', ayuda: 'Resultados medidos de cada modelo de Gemini por tipo de encargo.', texto: m.modelos },
+        { id: ':extra', titulo: 'Otras notas generales', ayuda: 'Texto suelto que no está en forma de lista.', texto: m.extra },
+      ].filter((s) => s.texto && normalizarTexto(`${s.titulo} ${s.texto}`).includes(aguja));
+      if (sueltos.length) {
+        cuerpo.append(el('section', { className: 'memoria-seccion', 'aria-label': 'Más sobre Link' },
+          el('header', {}, el('h2', { text: 'Más sobre Link' })),
+          ...sueltos.map((s) => plegable(s.id, s.titulo, s.ayuda, [],
+            el('div', { className: 'memoria-suelto' }, resaltar(renderMarkdown(s.texto), aguja)), aguja)),
+        ));
+      }
+    }
+
+    if (!cuerpo.childElementCount) {
+      aviso(acotado ? 'Nada coincide. Prueba otra palabra, otro proyecto o el filtro «Todo».' : vacio);
     }
   }
 
-  inputBuscar.addEventListener('input', () => renderizar(false));
-
-  function actualizarNotas(notas, error = null) {
-    if (notas) ultimasNotas = notas;
-    ultimoError = error;
-    renderizar(false);
-  }
-
-  function actualizarProyectos(proyectos) {
-    ultimosProyectos = Array.isArray(proyectos) ? proyectos : [];
-    if (ultimasNotas) renderizar(false);
-  }
+  inputBuscar.addEventListener('input', renderizar);
+  selectOrigen.addEventListener('change', () => { origen = selectOrigen.value; renderizar(); });
 
   return {
     elemento: raiz,
-    actualizarNotas,
-    actualizarProyectos,
+    actualizarNotas(notas, error = null) {
+      if (notas) ultimasNotas = notas;
+      ultimoError = error;
+      renderizar();
+    },
+    actualizarProyectos(proyectos, encargos = []) {
+      ultimosProyectos = Array.isArray(proyectos) ? proyectos : [];
+      ultimosEncargos = Array.isArray(encargos) ? encargos : [];
+      if (ultimasNotas) renderizar();
+    },
   };
 }

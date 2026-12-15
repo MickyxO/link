@@ -895,3 +895,144 @@ export function calcularDisenoBarrasHorizontales(anchoContenedor, numFilas) {
     maxCaracteresEtiqueta,
   };
 }
+
+// ---------- Memoria: convierte las notas en apuntes con origen ----------
+
+// Minúsculas y sin acentos, conservando la longitud para poder resaltar sobre el texto original.
+export function normalizarTexto(texto) {
+  return Array.from(String(texto || ''), (c) => {
+    const base = c.normalize('NFD')[0].toLowerCase();
+    return base.length === c.length ? base : c;
+  }).join('');
+}
+
+// Separa la regla de su porqué en el primer «: » que no esté entre comillas, paréntesis o código.
+export function partirApunte(texto) {
+  const t = String(texto || '').trim();
+  const PARES = { '`': '`', '"': '"', "'": "'", '«': '»', '(': ')' };
+  let cierre = null;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (cierre) {
+      if (c === cierre) cierre = null;
+    } else if (PARES[c] && t.indexOf(PARES[c], i + 1) !== -1) {
+      cierre = PARES[c];
+    } else if (c === ':' && t[i + 1] === ' ' && i >= 12) {
+      const resto = t.slice(i + 2).trim();
+      return { titulo: t.slice(0, i), detalle: resto.charAt(0).toUpperCase() + resto.slice(1) };
+    }
+  }
+  return { titulo: t, detalle: '' };
+}
+
+// «texto (2026-12-14, link-001)» o «texto (usuario, 2026-12-14)» => texto y procedencia.
+function separarProcedencia(texto) {
+  const dato = { texto: texto.trim(), fecha: null, encargo: null, autor: null };
+  const m = /^([\s\S]*?)\s*\(([^()]*\d{4}-\d{2}-\d{2}[^()]*)\)\.?$/.exec(dato.texto);
+  if (!m) return dato;
+  const partes = m[2].split(',').map((p) => p.trim()).filter(Boolean);
+  // Si el paréntesis lleva algo más que procedencia, es parte de la frase.
+  if (partes.some((p) => /\s/.test(p))) return dato;
+  dato.texto = m[1].trim();
+  for (const p of partes) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(p)) dato.fecha = p;
+    else if (/-\d{3,}$/.test(p)) dato.encargo = p;
+    else dato.autor = p;
+  }
+  return dato;
+}
+
+// Devuelve los apuntes de una nota y, aparte, lo que no sea lista para no ocultar nada.
+export function extraerApuntes(markdown) {
+  const crudos = [];
+  const resto = [];
+  let enLista = false;
+  for (const linea of String(markdown || '').replace(/\r/g, '').split('\n')) {
+    const m = /^[-*]\s+(.+)$/.exec(linea);
+    if (m) {
+      crudos.push(m[1].trim());
+      enLista = true;
+    } else if (enLista && /^\s+\S/.test(linea)) {
+      crudos[crudos.length - 1] += ` ${linea.trim()}`;
+    } else {
+      enLista = false;
+      if (!/^#\s+/.test(linea)) resto.push(linea);
+    }
+  }
+  const apuntes = crudos.map((crudo) => {
+    const tag = /^\[(error|acierto)\]\s*(.*)$/i.exec(crudo);
+    const procedencia = separarProcedencia(tag ? tag[2] : crudo);
+    return { tipo: tag ? tag[1].toLowerCase() : 'nota', ...procedencia, ...partirApunte(procedencia.texto) };
+  });
+  return { apuntes, resto: resto.join('\n').trim() };
+}
+
+// Divide una nota larga en temas según sus «## »; ignora los que no tienen contenido.
+export function dividirTemas(markdown) {
+  const temas = [{ titulo: '', lineas: [] }];
+  let enCodigo = false;
+  for (const linea of String(markdown || '').replace(/\r/g, '').split('\n')) {
+    if (/^\s*```/.test(linea)) enCodigo = !enCodigo;
+    const m = enCodigo ? null : /^##\s+(.+)$/.exec(linea);
+    if (m) temas.push({ titulo: m[1].trim(), lineas: [] });
+    else if (enCodigo || !/^#\s+/.test(linea)) temas.at(-1).lineas.push(linea);
+  }
+  return temas.map((t) => ({ titulo: t.titulo, texto: t.lineas.join('\n').trim() })).filter((t) => t.texto);
+}
+
+// Reúne todas las notas en un solo modelo: aprendizajes, reglas generales y proyectos.
+export function construirMemoria(notas, proyectos = [], encargos = []) {
+  const nombres = new Map((proyectos || []).map((p) => [p.id, p.nombre]));
+  const porId = new Map((encargos || []).map((e) => [e.id, e]));
+  const globales = notas?.globales || {};
+  const deProyecto = Object.entries(notas?.proyectos || {});
+  for (const [id] of deProyecto) if (!nombres.has(id)) nombres.set(id, id);
+
+  const completar = (a, ambito) => {
+    const encargo = porId.get(a.encargo);
+    const origen = encargo?.proyecto || (a.encargo ? a.encargo.replace(/-\d+$/, '') : ambito) || null;
+    return {
+      ...a,
+      ambito,
+      ambitoNombre: ambito ? nombres.get(ambito) : null,
+      origen,
+      origenNombre: origen ? nombres.get(origen) || origen : null,
+      encargoTitulo: encargo?.titulo || null,
+    };
+  };
+  const recientes = (a, b) => String(b.fecha || '').localeCompare(String(a.fecha || ''));
+
+  const lecGlobal = extraerApuntes(globales.lecciones);
+  const decGlobal = extraerApuntes(globales.decisiones);
+  const lecciones = lecGlobal.apuntes.map((a) => completar(a, null));
+
+  const listaProyectos = deProyecto.map(([id, d]) => {
+    const lec = extraerApuntes(d?.lecciones);
+    const dec = extraerApuntes(d?.decisiones);
+    const propias = lec.apuntes.map((a) => completar(a, id));
+    lecciones.push(...propias);
+    // Lo escrito antes del primer tema es la ficha del registro: va al final.
+    const partes = dividirTemas(d?.contexto);
+    const temas = [...partes.filter((t) => t.titulo), ...partes.filter((t) => !t.titulo).map((t) => ({ ...t, titulo: 'Ficha del registro' }))];
+    const descripcion = (temas.find((t) => /^qué es/i.test(t.titulo)) || temas[0])?.texto || '';
+    return {
+      id,
+      nombre: nombres.get(id),
+      resumen: (/^[\s\S]*?[.!?](?=\s|$)/.exec(descripcion)?.[0] || descripcion).replace(/[`*]/g, '').replace(/\s+/g, ' '),
+      temas,
+      lecciones: propias,
+      decisiones: dec.apuntes.map((a) => completar(a, id)),
+      extra: [lec.resto, dec.resto].filter(Boolean).join('\n\n'),
+    };
+  }).sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+  return {
+    errores: lecciones.filter((a) => a.tipo === 'error').sort(recientes),
+    aciertos: lecciones.filter((a) => a.tipo === 'acierto').sort(recientes),
+    notas: lecciones.filter((a) => a.tipo === 'nota').sort(recientes),
+    reglas: decGlobal.apuntes.map((a) => completar(a, null)),
+    extra: [lecGlobal.resto, decGlobal.resto].filter(Boolean).join('\n\n'),
+    modelos: dividirTemas(globales.modelos).map((t) => (t.titulo ? `## ${t.titulo}\n\n${t.texto}` : t.texto)).join('\n\n'),
+    proyectos: listaProyectos,
+  };
+}

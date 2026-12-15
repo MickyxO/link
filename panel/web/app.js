@@ -119,6 +119,7 @@ function iniciarApp() {
     volverALista: () => navegar('#/encargos'),
   });
   const vistaMemoria = crearVistaMemoria({
+    abrirEncargo,
     alRecargar: () => cargarNotas(true),
   });
 
@@ -172,7 +173,7 @@ function iniciarApp() {
     vistaMando.actualizar(ultimoEstado, { conectado });
     vistaConsumo.actualizar(ultimoEstado);
     vistaEncargos.actualizar(ultimoEstado);
-    vistaMemoria.actualizarProyectos(ultimoEstado?.proyectos || []);
+    vistaMemoria.actualizarProyectos(ultimoEstado?.proyectos || [], ultimoEstado?.encargos || []);
 
     // Si estamos viendo un encargo concreto y su estado/ejecuciones cambiaron, refrescar detalle.
     if (rutaActual.vista === 'encargos' && rutaActual.encargoId && ultimoEstado) {

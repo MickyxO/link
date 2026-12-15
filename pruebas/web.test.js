@@ -595,3 +595,44 @@ describe('consumo: textos claros de la franja', async () => {
     assert.match(textosFranja('cacheLeida', '30d', 0).titulo, /caché en los últimos 30 días/);
   });
 });
+
+describe('memoria: apuntes con origen y temas por proyecto', async () => {
+  const { construirMemoria, extraerApuntes, partirApunte, dividirTemas, normalizarTexto } = await import('../panel/web/util.js');
+  it('separa la regla, el porqué y la procedencia', () => {
+    const { apuntes, resto } = extraerApuntes('# Lecciones\n\n- [error] El detector marcaba \'clave: "x"\' como secreto: es un falso positivo. (2026-12-15, link-002)\n- [acierto] Regla\n  en dos líneas (con aclaración)\n\nTexto suelto');
+    assert.equal(apuntes[0].titulo, 'El detector marcaba \'clave: "x"\' como secreto');
+    assert.equal(apuntes[0].detalle, 'Es un falso positivo.');
+    assert.deepEqual([apuntes[0].tipo, apuntes[0].fecha, apuntes[0].encargo], ['error', '2026-12-15', 'link-002']);
+    assert.equal(apuntes[1].texto, 'Regla en dos líneas (con aclaración)');
+    assert.equal(resto, 'Texto suelto');
+    assert.equal(partirApunte('Sin separador').detalle, '');
+  });
+
+  it('junta lo aprendido en todos lados y dice dónde se encontró', () => {
+    const m = construirMemoria({
+      globales: { lecciones: '- [error] Uno (2026-12-14, web-001)', decisiones: '- Regla (usuario, 2026-12-14)', modelos: 'Tabla\n\n## Vacía\n' },
+      proyectos: {
+        web: {
+          contexto: '# Web\n\nRegistrado.\n\n## Qué es y para quién\nUna tienda. Vende.\n\n```\n## no es tema\n```\n',
+          lecciones: '- [error] Dos (2026-12-15)\n- Sin marcar',
+        },
+        vacio: {},
+      },
+    }, [{ id: 'web', nombre: 'Mi Web' }], [{ id: 'web-001', proyecto: 'web', titulo: 'Portada' }]);
+    assert.deepEqual(m.errores.map((a) => [a.titulo, a.origenNombre, a.ambito, a.encargoTitulo]),
+      [['Dos', 'Mi Web', 'web', null], ['Uno', 'Mi Web', null, 'Portada']]);
+    assert.equal(m.reglas[0].autor, 'usuario');
+    assert.equal(m.notas.length, 1);
+    assert.equal(m.modelos, 'Tabla');
+    const web = m.proyectos.find((p) => p.id === 'web');
+    assert.equal(web.resumen, 'Una tienda.');
+    assert.deepEqual(web.temas.map((t) => t.titulo), ['Qué es y para quién', 'Ficha del registro']);
+    assert.deepEqual(construirMemoria(null).proyectos, []);
+    assert.deepEqual(dividirTemas(''), []);
+  });
+
+  it('busca sin importar acentos y conserva la longitud para resaltar', () => {
+    assert.equal(normalizarTexto('Revisión ÑU'), 'revision nu');
+    assert.equal(normalizarTexto('a😀É').length, 'a😀É'.length);
+  });
+});

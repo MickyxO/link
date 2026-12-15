@@ -103,6 +103,9 @@ const FORMAS_ICONO = {
   chispa: [
     { tag: "path", d: "M7 1.5 L8.3 5.7 L12.5 7 L8.3 8.3 L7 12.5 L5.7 8.3 L1.5 7 L5.7 5.7 Z" },
   ],
+  plegar: [
+    { tag: "polyline", points: "5,2.5 9.5,7 5,11.5" },
+  ],
   flecha: [
     { tag: "polyline", points: "2.5,7 11,7" },
     { tag: "polyline", points: "7.5,3.5 11,7 7.5,10.5" },
@@ -148,7 +151,7 @@ export function crearInsigniaEstado(icono, etiqueta, tono = 'neutro') {
   );
 }
 
-function renderInlineNodos(nodos) {
+export function renderInlineNodos(nodos) {
   const frag = document.createDocumentFragment();
   for (const n of nodos || []) {
     if (n.tipo === 'negrita') {
