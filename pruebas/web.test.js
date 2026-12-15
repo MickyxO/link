@@ -636,3 +636,21 @@ describe('memoria: apuntes con origen y temas por proyecto', async () => {
     assert.equal(normalizarTexto('a😀É').length, 'a😀É'.length);
   });
 });
+
+describe('consumo: Claude y Gemini por proyecto', async () => {
+  const { agruparConsumoPorProyecto } = await import('../panel/web/util.js');
+  it('separa por proveedor y deja al final lo no registrado', () => {
+    const r = agruparConsumoPorProyecto([
+      { proyecto: '(no registrados)', proveedor: 'claude', salida: 900 },
+      { proyecto: 'a', proveedor: 'claude', salida: 30, entrada: 5 },
+      { proyecto: 'a', proveedor: 'antigravity', salida: 10 },
+      { proyecto: 'b', proveedor: 'antigravity', salida: 70 },
+      { proyecto: 'c', proveedor: 'claude', salida: 0 },
+    ], 'salida');
+    assert.deepEqual(r, [
+      { etiqueta: 'b', valor: 70, claude: 0, gemini: 70 },
+      { etiqueta: 'a', valor: 40, claude: 30, gemini: 10 },
+      { etiqueta: '(no registrados)', valor: 900, claude: 900, gemini: 0 },
+    ]);
+  });
+});

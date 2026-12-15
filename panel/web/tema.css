@@ -957,3 +957,16 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 @media (prefers-reduced-motion: reduce) {
   .plegable-flecha { transition: none; }
 }
+
+/* ---------- Consumo: Claude y Gemini por proyecto ---------- */
+.uso-proyecto { padding: 16px 0; }
+.uso-proyecto + .uso-proyecto { border-top: 1px solid var(--linea); }
+.uso-proyecto > header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-bottom: 10px; }
+.uso-proyecto h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--texto); }
+.uso-proyecto > header span { font-size: 13px; color: #B5C5B9; }
+.uso-proyecto-linea { display: grid; grid-template-columns: 76px minmax(0, 1fr) 112px; align-items: center; gap: 12px; min-height: 28px; }
+.uso-proyecto-barra { display: block; height: 10px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
+.uso-proyecto-barra > span { display: block; min-width: 3px; height: 100%; border-radius: 0 4px 4px 0; }
+.uso-proyecto-valor { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.uso-proyecto-valor strong { font-size: 14px; font-weight: 600; color: var(--texto); }
+.uso-proyecto .franja-detalle { margin: 8px 0 0; }

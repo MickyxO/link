@@ -452,11 +452,15 @@ export function agruparConsumoPorProyecto(filas, medida = 'salida') {
     const valor = Number(f?.[medida]) || 0;
     if (valor <= 0) continue;
     const id = String(f?.proyecto || '(sin proyecto)');
-    mapa.set(id, (mapa.get(id) || 0) + valor);
+    const p = mapa.get(id) || { etiqueta: id, valor: 0, claude: 0, gemini: 0 };
+    p.valor += valor;
+    p[f?.proveedor === 'claude' ? 'claude' : 'gemini'] += valor;
+    mapa.set(id, p);
   }
-  return [...mapa.entries()]
-    .map(([etiqueta, valor]) => ({ etiqueta, valor }))
-    .sort((a, b) => b.valor - a.valor || a.etiqueta.localeCompare(b.etiqueta));
+  // Lo que no es de un proyecto registrado va al final, aunque sea lo más grande.
+  const suelto = (p) => Number(p.etiqueta.startsWith('('));
+  return [...mapa.values()]
+    .sort((a, b) => suelto(a) - suelto(b) || b.valor - a.valor || a.etiqueta.localeCompare(b.etiqueta));
 }
 
 export function agruparConsumoPorModelo(filas, medida = 'salida', colores) {

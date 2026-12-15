@@ -121,13 +121,14 @@ export function crearVistaConsumo() {
   );
 
   // Paneles de barras horizontales: por proyecto y por modelo
-  const contBarrasProyecto = el('div', { className: 'grafica-host' });
-  const graficaBarrasProyecto = crearGraficaBarrasHorizontales(contBarrasProyecto);
+  const contUsoProyecto = el('div', { className: 'uso-proyectos' });
+  const subProyecto = el('span', { className: 'panel-meta' });
   const panelBarrasProyecto = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-proyecto' },
     el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-proyecto', className: 'panel-titulo', text: 'Por proyecto' }),
+      el('h2', { id: 'tit-consumo-proyecto', className: 'panel-titulo', text: 'Claude y Gemini por proyecto' }),
+      subProyecto,
     ),
-    contBarrasProyecto,
+    contUsoProyecto,
   );
 
   const contBarrasModelo = el('div', { className: 'grafica-host' });
@@ -162,6 +163,46 @@ export function crearVistaConsumo() {
   );
 
   raiz.append(barraFiltros, franja, notaSinFecha, panelDiaria, filaBarras, panelTablaConsumo, panelModelos, notaFija);
+
+  // Dos barras por proyecto, todas con la misma escala para poder compararlas entre sí.
+  function pintarUsoProyectos(filas, nombres) {
+    limpiar(contUsoProyecto);
+    if (filas.length === 0) {
+      contUsoProyecto.append(el('p', { className: 'estado-vacio', text: 'Sin consumo registrado para estos filtros.' }));
+      return;
+    }
+    const maximo = Math.max(...filas.flatMap((f) => [f.claude, f.gemini]));
+    const barra = (f, clave, nombre) => {
+      const valor = f[clave];
+      const relleno = el('span', { className: `reparto-${clave}` });
+      relleno.style.width = `${(valor / maximo) * 100}%`;
+      const pct = (valor / f.valor) * 100;
+      const textoPct = pct > 0 && pct < 1 ? '<1 %' : pct > 99 && pct < 100 ? '>99 %' : `${Math.round(pct)} %`;
+      return el('div', { className: `uso-proyecto-linea franja-${clave}`, title: `${nombre}: ${formatearEntero(valor)} tokens` },
+        el('span', { className: 'reparto-nombre' }, el('span', { className: 'franja-punto', 'aria-hidden': 'true' }), el('span', { text: nombre })),
+        el('span', { className: 'uso-proyecto-barra', 'aria-hidden': 'true' }, valor > 0 ? relleno : false),
+        el('span', { className: 'uso-proyecto-valor cifras' },
+          el('strong', { text: formatearCompacto(valor) }),
+          el('span', { className: 'reparto-pct', text: textoPct }),
+        ),
+      );
+    };
+    contUsoProyecto.append(...filas.map((f) => {
+      const registrado = !f.etiqueta.startsWith('(');
+      const ayuda = !registrado
+        ? 'Sesiones de Claude abiertas en otras carpetas.'
+        : f.claude === 0 ? 'Claude sale en 0 porque ninguna de sus sesiones se abrió en la carpeta de este proyecto.' : '';
+      return el('article', { className: 'uso-proyecto' },
+        el('header', {},
+          el('h3', { text: registrado ? nombres.get(f.etiqueta) || f.etiqueta : 'Fuera de tus proyectos registrados' }),
+          el('span', { className: 'cifras', text: `${formatearCompacto(f.valor)} en total` }),
+        ),
+        barra(f, 'claude', 'Claude'),
+        barra(f, 'gemini', 'Gemini'),
+        ayuda ? el('p', { className: 'franja-detalle', text: ayuda }) : false,
+      );
+    }));
+  }
 
   function renderizarConsumo(estado, forzar = false) {
     const consumo = Array.isArray(estado?.consumo) ? estado.consumo : [];
@@ -263,13 +304,8 @@ export function crearVistaConsumo() {
     });
 
     // 2. Barras horizontales por proyecto y por modelo (en "todo" incluyen sin-fecha)
-    const porProyecto = agruparConsumoPorProyecto(filtrado.filasFiltradas, filtros.medida)
-      .map((f) => ({ ...f, etiqueta: nombresProyectos.get(f.etiqueta) || f.etiqueta }));
-    graficaBarrasProyecto.actualizar({
-      filas: porProyecto,
-      etiquetaMedida,
-      colorPorDefecto: '#A6EE86',
-    });
+    subProyecto.textContent = etiquetaMedida;
+    pintarUsoProyectos(agruparConsumoPorProyecto(filtrado.filasFiltradas, filtros.medida), nombresProyectos);
 
     const porModelo = agruparConsumoPorModelo(filtrado.filasFiltradas, filtros.medida, colores);
     graficaBarrasModelo.actualizar({
