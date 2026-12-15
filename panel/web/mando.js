@@ -1,6 +1,6 @@
 // Vista de inicio: el saludo de Link, los límites de Claude y Gemini, lo que sigue y la actividad.
 // Todo se arma con nodos (sin HTML en texto) y solo se redibuja la parte cuyos datos cambiaron.
-import { el, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
+import { el, svgEl, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
 import { crearConsolaActividad } from './consola.js';
 import {
   infoEstado,
@@ -145,6 +145,34 @@ export function nivelUso(usado) {
 }
 
 
+// ---------- Logos (trazos simples, solo para identificar a cada proveedor) ----------
+
+function logoClaude() {
+  const rayos = [];
+  for (let i = 0; i < 12; i++) {
+    const ang = (i * Math.PI) / 6;
+    const largo = i % 2 ? 7 : 9.5;
+    rayos.push(svgEl('line', {
+      x1: String(12 + Math.cos(ang) * 2.2), y1: String(12 + Math.sin(ang) * 2.2),
+      x2: String(12 + Math.cos(ang) * largo), y2: String(12 + Math.sin(ang) * largo),
+    }));
+  }
+  return svgEl('svg', { className: 'uso-logo logo-claude', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+    svgEl('g', { stroke: '#D97757', 'stroke-width': '2.4', 'stroke-linecap': 'round' }, ...rayos));
+}
+
+function logoGemini() {
+  return svgEl('svg', { className: 'uso-logo logo-gemini', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+    svgEl('defs', {},
+      svgEl('linearGradient', { id: 'grad-gemini', x1: '0', y1: '0', x2: '1', y2: '1' },
+        svgEl('stop', { offset: '0', 'stop-color': '#4A90F0' }),
+        svgEl('stop', { offset: '0.55', 'stop-color': '#9B72F2' }),
+        svgEl('stop', { offset: '1', 'stop-color': '#E06C8A' }),
+      ),
+    ),
+    svgEl('path', { d: 'M12 1.5C12.6 7.4 16.6 11.4 22.5 12C16.6 12.6 12.6 16.6 12 22.5C11.4 16.6 7.4 12.6 1.5 12C7.4 11.4 11.4 7.4 12 1.5Z', fill: 'url(#grad-gemini)' }));
+}
+
 // ---------- Vista ----------
 
 export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
@@ -179,19 +207,19 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   const seccionCifras = el('section', { className: 'tarjeta cifras-fila', 'aria-label': 'Resumen' }, cDelegado.nodo, cHoy.nodo, cPrimera.nodo);
 
   // Límites: Claude y Gemini, 5 horas y semana.
-  const rejillaLimites = el('section', { className: 'limites-rejilla', 'aria-label': 'Límites de uso de Claude y Gemini' });
+  const rejillaLimites = el('section', { className: 'limites-rejilla uso-rejilla', 'aria-label': 'Límites de uso de Claude y Gemini' });
 
   // Pendientes, proyectos y sugerencias.
   const listaSigue = el('ul', { className: 'sigue-lista' });
   const listaIdeas = el('ul', { className: 'ideas-lista' });
   const listaProyectos = el('div', { className: 'proyectos-lista' });
-  const cabecera = (id, icono, texto) => el('div', { className: 'tarjeta-cabecera' },
+  const cabecera = (id, icono, texto, tono = 'verde') => el('div', { className: `tarjeta-cabecera tono-${tono}` },
     el('span', { className: 'tarjeta-icono' }, crearIcono(icono)),
     el('h2', { id, className: 'tarjeta-titulo', text: texto }),
   );
-  const tarjetaSigue = el('article', { className: 'tarjeta tarjeta-sigue', 'aria-labelledby': 'tit-sigue' }, cabecera('tit-sigue', 'reloj', 'Pendiente'), listaSigue);
-  const tarjetaProyectos = el('article', { className: 'tarjeta tarjeta-proyectos', 'aria-labelledby': 'tit-proyectos' }, cabecera('tit-proyectos', 'enlace', 'Proyectos'), listaProyectos);
-  const tarjetaIdeas = el('article', { className: 'tarjeta tarjeta-ideas', 'aria-labelledby': 'tit-ideas' }, cabecera('tit-ideas', 'chispa', 'Sugerencias de Link'), listaIdeas);
+  const tarjetaSigue = el('article', { className: 'tarjeta tarjeta-sigue', 'aria-labelledby': 'tit-sigue' }, cabecera('tit-sigue', 'reloj', 'Pendiente', 'ambar'), listaSigue);
+  const tarjetaProyectos = el('article', { className: 'tarjeta tarjeta-proyectos', 'aria-labelledby': 'tit-proyectos' }, cabecera('tit-proyectos', 'enlace', 'Proyectos', 'azul'), listaProyectos);
+  const tarjetaIdeas = el('article', { className: 'tarjeta tarjeta-ideas', 'aria-labelledby': 'tit-ideas' }, cabecera('tit-ideas', 'chispa', 'Sugerencias de Link', 'violeta'), listaIdeas);
 
   // Último encargo con su actividad.
   const consola = crearConsolaActividad({ etiqueta: 'Actividad del encargo' });
@@ -238,45 +266,59 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
 
   function pintarLimites(estado, ahoraMs) {
     const limites = construirLimites(estado, ahoraMs);
-    if (!cambio('limites', [limites, Math.floor(ahoraMs / 60000)])) return;
+    const plan = estado?.bitacora?.claude?.plan || null;
+    if (!cambio('limites', [limites, plan, Math.floor(ahoraMs / 60000)])) return;
     limpiar(rejillaLimites);
-    for (const l of limites) {
-      const nivel = nivelUso(l.usado);
-      const falta = l.usado === null ? null : formatearFalta(l.reinicia, ahoraMs);
-      const relleno = el('div', { className: 'medidor-relleno' });
-      relleno.style.width = `${l.usado ?? 0}%`;
-      rejillaLimites.append(el('article', {
-        className: `medidor medidor-${nivel} medidor-${l.proveedor.toLowerCase()}`,
-        'aria-label': `${l.proveedor}, ${l.nombre}: ${l.usado === null ? 'sin dato' : `${l.usado}% usado`}`,
-      },
-        el('div', { className: 'medidor-arriba' },
-          el('span', { className: 'medidor-proveedor', text: l.proveedor }),
-          el('span', { className: 'medidor-ventana', text: l.nombre }),
+    for (const proveedor of ['Claude', 'Gemini']) {
+      const ventanas = limites.filter((l) => l.proveedor === proveedor);
+      const nota = ventanas.find((l) => l.usado !== null)?.nota || ventanas[0]?.nota || '';
+      const filas = ventanas.map((l) => {
+        const nivel = nivelUso(l.usado);
+        const falta = l.usado === null ? null : formatearFalta(l.reinicia, ahoraMs);
+        const relleno = el('div', { className: 'medidor-relleno' });
+        relleno.style.width = `${l.usado ?? 0}%`;
+        return el('div', {
+          className: `uso-fila medidor-${nivel}`,
+          'aria-label': `${proveedor}, ${l.nombre}: ${l.usado === null ? 'sin dato' : `${l.usado}% usado`}`,
+        },
+          el('div', { className: 'uso-fila-arriba' },
+            el('span', { className: 'uso-ventana', text: l.nombre === 'Semana' ? 'Semana' : 'Últimas 5 horas' }),
+            el('span', { className: 'uso-valor cifras' },
+              el('strong', { text: l.usado === null ? '—' : `${l.usado}%` }),
+              l.usado === null ? false : el('small', { text: 'usado' }),
+            ),
+          ),
+          el('div', { className: 'medidor-barra', 'aria-hidden': 'true' }, relleno),
+          el('div', { className: 'uso-reinicio', text: falta || (l.usado === null ? l.nota : '') }),
+        );
+      });
+      rejillaLimites.append(el('article', { className: `tarjeta uso-tarjeta uso-${proveedor.toLowerCase()}` },
+        el('div', { className: 'uso-cabecera' },
+          proveedor === 'Claude' ? logoClaude() : logoGemini(),
+          el('div', { className: 'uso-titulos' },
+            el('h2', { className: 'uso-nombre', text: proveedor }),
+            el('span', { className: 'uso-sub', text: proveedor === 'Claude' ? 'Planea y revisa' : 'Programa los encargos' }),
+          ),
+          proveedor === 'Claude' && plan ? el('span', { className: 'chip', text: `Plan ${plan}` }) : el('span', { className: 'chip', text: 'Antigravity' }),
         ),
-        el('div', { className: 'medidor-valor cifras' },
-          el('span', { text: l.usado === null ? '—' : String(l.usado) }),
-          l.usado === null ? false : el('small', { text: '% usado' }),
-        ),
-        el('div', { className: 'medidor-barra', 'aria-hidden': 'true' }, relleno),
-        el('div', { className: 'medidor-pie' },
-          falta ? el('span', { text: falta }) : false,
-          el('span', { className: 'medidor-nota', text: l.nota }),
-        ),
+        el('div', { className: 'uso-filas' }, ...filas),
+        el('p', { className: 'uso-nota', text: nota }),
       ));
     }
   }
+
 
   function pintarCifras(estado, hoy) {
     const d = calcularDelegacion(estado?.consumo, hoy);
     const k = calcularResumenKpis(estado, hoy);
     if (!cambio('cifras', [d, k])) return;
     cDelegado.valor.textContent = d.porcentaje === null ? '—' : `${d.porcentaje}%`;
-    cDelegado.detalle.textContent = `Gemini ${formatearCompacto(d.gemini)} · Claude ${formatearCompacto(d.claude)}`;
+    cDelegado.detalle.textContent = `Gemini ${formatearCompacto(d.gemini)}\nClaude ${formatearCompacto(d.claude)}`;
     cDelegado.detalle.title = `Tokens de salida en 7 días. Gemini: ${formatearEntero(d.gemini)}. Claude: ${formatearEntero(d.claude)}.`;
     cHoy.valor.textContent = formatearCompacto(d.claudeHoy + d.geminiHoy);
-    cHoy.detalle.textContent = `Claude ${formatearCompacto(d.claudeHoy)} · Gemini ${formatearCompacto(d.geminiHoy)}`;
+    cHoy.detalle.textContent = `Claude ${formatearCompacto(d.claudeHoy)}\nGemini ${formatearCompacto(d.geminiHoy)}`;
     cPrimera.valor.textContent = k.cerrados > 0 ? `${k.primera}/${k.cerrados}` : '—';
-    cPrimera.detalle.textContent = k.cerrados > 0 ? `${k.claude} los tuvo que terminar Claude` : 'Sin encargos cerrados';
+    cPrimera.detalle.textContent = k.cerrados > 0 ? k.claude ? `${k.claude} los terminó Claude` : 'Ninguno lo terminó Claude' : 'Sin encargos cerrados';
   }
 
   function pintarSigue(estado) {

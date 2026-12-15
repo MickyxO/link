@@ -1,6 +1,12 @@
 /* Tema de Link: negro profundo, luz verde y cristal. Se carga después de estilos.css y lo redefine. */
 
 :root {
+  --claude: #E08A68;
+  --claude-fuerte: #F2A57F;
+  --gemini: #7FA6F5;
+  --gemini-violeta: #A78BF5;
+  --azul: #6CB8FF;
+  --violeta: #B79CFF;
   --fondo: #030504;
   --panel: rgba(13, 21, 16, 0.72);
   --panel-elevado: rgba(20, 31, 24, 0.86);
@@ -340,6 +346,44 @@ input[type="text"] {
 
 .medidor-nota { color: var(--texto-sec); }
 
+/* Uso: una tarjeta por proveedor, con su propio color */
+.uso-rejilla { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+
+.uso-tarjeta { display: flex; flex-direction: column; gap: 16px; padding: 20px 22px; }
+.uso-claude { background: radial-gradient(ellipse 70% 120% at 0% 0%, rgba(224, 138, 104, 0.14), transparent 65%), var(--panel); border-color: rgba(224, 138, 104, 0.22); }
+.uso-gemini { background: radial-gradient(ellipse 70% 120% at 0% 0%, rgba(127, 166, 245, 0.15), transparent 65%), var(--panel); border-color: rgba(127, 166, 245, 0.22); }
+
+.uso-cabecera { display: flex; align-items: center; gap: 12px; }
+.uso-logo { width: 34px; height: 34px; flex-shrink: 0; padding: 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--linea); }
+.uso-titulos { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.uso-nombre { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.uso-sub { font-size: 12px; color: var(--texto-sec); }
+
+.uso-filas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.uso-fila { min-width: 0; }
+.uso-fila-arriba { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.uso-ventana { font-size: 13px; color: #B5C5B9; white-space: nowrap; }
+.uso-valor { display: inline-flex; align-items: baseline; gap: 4px; }
+.uso-valor strong { font-size: 30px; font-weight: 500; letter-spacing: -0.04em; line-height: 1; }
+.uso-valor small { font-size: 12px; color: var(--texto-sec); }
+.uso-reinicio { margin-top: 8px; font-size: 12px; color: var(--texto-sec); }
+.uso-nota { margin: 0; padding-top: 12px; border-top: 1px solid var(--linea); font-size: 12px; color: var(--texto-sec); }
+
+.uso-claude .medidor-relleno { background: linear-gradient(90deg, #B85F3F, var(--claude-fuerte)); box-shadow: 0 0 12px rgba(224, 138, 104, 0.6); }
+.uso-gemini .medidor-relleno { background: linear-gradient(90deg, #4A90F0, var(--gemini-violeta)); box-shadow: 0 0 12px rgba(127, 166, 245, 0.6); }
+.uso-tarjeta .medidor-alto .medidor-relleno { background: linear-gradient(90deg, #E0A040, var(--ambar)); }
+.uso-tarjeta .medidor-critico .medidor-relleno { background: linear-gradient(90deg, #D9534A, var(--rojo)); }
+.uso-tarjeta .medidor-alto strong { color: var(--ambar); }
+.uso-tarjeta .medidor-critico strong { color: var(--rojo); }
+.uso-tarjeta .medidor-sin-dato strong { color: var(--texto-sec); }
+
+/* Iconos de sección con su propio tono */
+.tono-ambar .tarjeta-icono { color: var(--ambar); border-color: rgba(255, 180, 84, 0.3); background: rgba(255, 180, 84, 0.08); }
+.tono-azul .tarjeta-icono { color: var(--azul); border-color: rgba(108, 184, 255, 0.3); background: rgba(108, 184, 255, 0.08); }
+.tono-violeta .tarjeta-icono { color: var(--violeta); border-color: rgba(183, 156, 255, 0.3); background: rgba(183, 156, 255, 0.08); }
+.tarjeta-ideas .idea-num { color: var(--violeta); }
+.tarjeta-proyectos .proyecto-fila:hover { border-color: rgba(108, 184, 255, 0.4); }
+
 /* Cifras clave */
 .cifras-fila {
   display: grid;
@@ -358,6 +402,8 @@ input[type="text"] {
 .cifra + .cifra { border-left: 1px solid var(--linea); }
 
 .cifra-etiqueta { font-size: 12px; color: var(--texto-sec); }
+.cifra:nth-child(1) .cifra-valor { color: var(--gemini); }
+.cifra:nth-child(3) .cifra-valor { color: var(--acento); }
 
 .cifra-valor {
   margin: 8px 0 6px;
@@ -367,7 +413,7 @@ input[type="text"] {
   letter-spacing: -0.04em;
 }
 
-.cifra-detalle { font-size: 12px; color: #B5C5B9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cifra-detalle { font-size: 12px; line-height: 1.45; color: #B5C5B9; white-space: pre-line; }
 
 /* Tarjetas de “lo que sigue” */
 
@@ -645,9 +691,12 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 /* ---------- Adaptación ---------- */
 @media (max-width: 1180px) {
   .inicio-link, .cifras-fila { grid-column: 1 / -1; }
-  .limites-rejilla { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tarjeta-sigue { grid-column: 1 / -1; }
   .tarjeta-proyectos, .tarjeta-ideas { grid-column: span 6; }
+}
+
+@media (max-width: 900px) {
+  .uso-rejilla { grid-template-columns: minmax(0, 1fr) !important; }
 }
 
 @media (max-width: 719px) {
@@ -662,7 +711,7 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 }
 
 @media (max-width: 420px) {
-  .limites-rejilla { grid-template-columns: minmax(0, 1fr); }
+  .uso-filas { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {

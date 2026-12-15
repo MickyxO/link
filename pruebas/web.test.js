@@ -259,10 +259,10 @@ describe('funciones puras de la interfaz web de Link', () => {
   });
 
   it('devuelve los textos exactos de espera, verbos de herramientas y cuota Gemini', () => {
-    assert.equal(textoEspera('integrar'), 'Aprobado. Dile a Claude si lo integra.');
-    assert.equal(textoEspera('revisar'), 'Claude debe revisarlo.');
-    assert.equal(textoEspera('continuar'), 'Se interrumpió. Pide a Claude que lo continúe.');
-    assert.equal(textoEspera('claude'), 'Gemini agotó sus correcciones; Claude lo está resolviendo.');
+    assert.equal(textoEspera('integrar'), 'Ya está aprobado. Solo falta tu sí para integrarlo al proyecto.');
+    assert.equal(textoEspera('revisar'), 'Gemini terminó. Falta que Claude lo revise.');
+    assert.equal(textoEspera('continuar'), 'Se detuvo a la mitad. Puedes continuarlo con Claude.');
+    assert.equal(textoEspera('claude'), 'Gemini no lo logró en dos intentos; lo termina Claude.');
     assert.equal(textoEspera(null), null);
     assert.equal(textoEspera('otro'), null);
 

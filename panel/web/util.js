@@ -27,10 +27,10 @@ export const PERIODOS_CONSUMO = [
 ];
 
 export const TEXTOS_ESPERA = Object.freeze({
-  integrar: 'Aprobado. Dile a Claude si lo integra.',
-  revisar: 'Claude debe revisarlo.',
-  continuar: 'Se interrumpió. Pide a Claude que lo continúe.',
-  claude: 'Gemini agotó sus correcciones; Claude lo está resolviendo.',
+  integrar: 'Ya está aprobado. Solo falta tu sí para integrarlo al proyecto.',
+  revisar: 'Gemini terminó. Falta que Claude lo revise.',
+  continuar: 'Se detuvo a la mitad. Puedes continuarlo con Claude.',
+  claude: 'Gemini no lo logró en dos intentos; lo termina Claude.',
 });
 
 export function textoEspera(espera) {
