@@ -84,6 +84,59 @@ export function calcularDelegacion(consumo, hoy = fechaLocalIso()) {
   return { claude, gemini, claudeHoy, geminiHoy, porcentaje: total > 0 ? Math.round((gemini / total) * 100) : null };
 }
 
+// Traduce un encargo a una historia corta: etapas, qué hizo Gemini, qué archivos tocó y si pasó las pruebas.
+const ETAPAS = ['Encargado', 'Gemini programa', 'Claude revisa', 'Aprobado', 'Integrado'];
+const ETAPA_DE = {
+  'fallo-preparacion': 0, preparando: 0, trabajando: 1, interrumpido: 1, 'por-revisar': 2, revisado: 2,
+  claude: 2, aprobado: 3, integrado: 4, descartado: 2,
+};
+
+const duracion = (seg) => {
+  const s = Math.max(0, Math.round(Number(seg) || 0));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+
+export function resumirUltimoEncargo(d, { vivo = false } = {}) {
+  if (!d) return null;
+  const ejec = Array.isArray(d.ejecuciones) ? d.ejecuciones : [];
+  const revision = Array.isArray(d.revisiones) ? d.revisiones.at(-1) : null;
+  const segundos = ejec.reduce((t, r) => t + (Number(r?.segundos) || 0), 0);
+  const modelo = ejec.at(-1)?.modelo || d.modeloInicial || 'Gemini';
+  const correcciones = Number(d.correcciones) || 0;
+  const actual = ETAPA_DE[d.estado] ?? 0;
+  const etapas = ETAPAS.map((nombre, i) => ({
+    nombre: i === 2 && d.estado === 'claude' ? 'Lo termina Claude' : nombre,
+    estado: d.estado === 'descartado' && i === 2 ? 'fallo' : i < actual ? 'hecho' : i === actual ? (d.estado === 'integrado' ? 'hecho' : 'actual') : 'pendiente',
+  }));
+
+  let frase;
+  if (vivo || d.estado === 'trabajando') frase = `Gemini (${modelo}) está programando ahora mismo; lleva ${duracion(segundos)}.`;
+  else if (d.estado === 'interrumpido') frase = `Gemini se detuvo a la mitad tras ${duracion(segundos)}. Se puede continuar.`;
+  else if (d.estado === 'descartado') frase = 'Claude lo descartó: el resultado no servía.';
+  else if (d.estado === 'fallo-preparacion') frase = 'No se pudo preparar la copia del proyecto para trabajar.';
+  else {
+    const intento = correcciones === 0 ? 'a la primera' : `con ${correcciones} corrección${correcciones > 1 ? 'es' : ''} de Claude`;
+    const cierre = {
+      'por-revisar': 'Falta que Claude lo revise.',
+      revisado: 'Claude lo revisó y falta su veredicto.',
+      claude: 'Gemini no lo logró en dos intentos: lo termina Claude.',
+      aprobado: 'Claude lo aprobó; falta tu sí para integrarlo al proyecto.',
+      integrado: 'Claude lo aprobó y ya está integrado en el proyecto.',
+    }[d.estado] || '';
+    frase = `Gemini (${modelo}) trabajó ${duracion(segundos)} y lo entregó ${intento}. ${cierre}`.trim();
+  }
+
+  const NOMBRE = { A: 'nuevo', M: 'modificado', D: 'borrado', R: 'renombrado' };
+  const archivos = (revision?.archivos || []).map((a) => ({ archivo: a.archivo, cambio: NOMBRE[a.estado?.[0]] || 'cambiado' }));
+  const pruebas = (revision?.verificaciones || []).map((v) => ({
+    nombre: v.nombre,
+    estado: v.ok ? 'pasa' : v.pasabaAntes === false ? 'ya-fallaba' : 'falla',
+  }));
+  return { frase, etapas, archivos, pruebas, segundos };
+}
+
 export function nivelUso(usado) {
   if (typeof usado !== 'number') return 'sin-dato';
   if (usado >= 90) return 'critico';
@@ -146,13 +199,20 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   const insigniaActividad = el('span', { className: 'actividad-insignia' });
   let encargoConsolaId = null;
   tituloActividad.addEventListener('click', () => { if (encargoConsolaId) abrirEncargo(encargoConsolaId); });
+  const resumenActividad = el('div', { className: 'encargo-resumen' });
+  const detallePasos = el('details', { className: 'encargo-pasos' },
+    el('summary', { text: 'Ver paso a paso lo que hizo Gemini' }),
+    el('p', { className: 'encargo-leyenda', text: 'Cada línea es una acción de Gemini: «Leyó» abrió un archivo, «Creó» o «Editó» cambió código y «Ejecutó» corrió un comando (por ejemplo las pruebas). #1 es el primer intento y #2 una corrección.' }),
+    consola.elemento,
+  );
   const tarjetaActividad = el('article', { className: 'tarjeta tarjeta-actividad', 'aria-labelledby': 'tit-actividad' },
     el('div', { className: 'actividad-cabecera' },
       cabecera('tit-actividad', 'pulso', 'Último encargo'),
       insigniaActividad,
     ),
     tituloActividad,
-    consola.elemento,
+    resumenActividad,
+    detallePasos,
   );
 
   raiz.append(heroe, seccionCifras, rejillaLimites, tarjetaSigue, tarjetaProyectos, tarjetaIdeas, tarjetaActividad);
@@ -288,9 +348,58 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
       return;
     }
     tituloActividad.hidden = false;
-    tituloActividad.textContent = `${objetivo.id} · ${objetivo.titulo}`;
+    tituloActividad.textContent = `${objetivo.titulo} · ${objetivo.id}`;
+    tituloActividad.title = 'Abrir el encargo completo';
     const meta = infoEstado(objetivo.estado, objetivo.vivo);
     insigniaActividad.append(crearInsigniaEstado(meta.icono, objetivo.vivo ? 'En vivo' : meta.etiqueta, objetivo.vivo ? 'activo' : meta.tono));
+    if (objetivo.vivo) detallePasos.open = true;
+    cargarResumen(objetivo);
+  }
+
+  let pedidoResumen = 0;
+  async function cargarResumen(objetivo) {
+    const n = ++pedidoResumen;
+    let detalle = null;
+    try {
+      const r = await fetch(`/api/encargos/${encodeURIComponent(objetivo.id)}`, { cache: 'no-store' });
+      if (r.ok) detalle = await r.json();
+    } catch { /* sin conexión: se queda el resumen anterior */ }
+    if (n !== pedidoResumen) return;
+    pintarResumen(resumirUltimoEncargo(detalle || objetivo, { vivo: objetivo.vivo }));
+  }
+
+  function pintarResumen(r) {
+    limpiar(resumenActividad);
+    if (!r) return;
+    const etapas = el('ol', { className: 'encargo-etapas', 'aria-label': 'Etapas del encargo' });
+    for (const e of r.etapas) {
+      etapas.append(el('li', { className: `etapa etapa-${e.estado}` },
+        el('span', { className: 'etapa-punto', 'aria-hidden': 'true' }),
+        el('span', { className: 'etapa-nombre', text: e.nombre }),
+      ));
+    }
+    const columnas = el('div', { className: 'encargo-columnas' });
+    if (r.archivos.length) {
+      columnas.append(el('div', { className: 'encargo-bloque' },
+        el('h3', { className: 'encargo-subtitulo', text: `Archivos que cambió (${r.archivos.length})` }),
+        el('ul', { className: 'encargo-archivos' }, ...r.archivos.slice(0, 8).map((a) => el('li', {},
+          el('span', { className: `archivo-cambio cambio-${a.cambio}`, text: a.cambio }),
+          el('span', { className: 'mono', text: a.archivo }),
+        ))),
+        r.archivos.length > 8 ? el('p', { className: 'encargo-mas', text: `y ${r.archivos.length - 8} más` }) : false,
+      ));
+    }
+    if (r.pruebas.length) {
+      const texto = { pasa: 'pasa', falla: 'falla', 'ya-fallaba': 'ya fallaba antes' };
+      columnas.append(el('div', { className: 'encargo-bloque' },
+        el('h3', { className: 'encargo-subtitulo', text: 'Comprobaciones de Claude' }),
+        el('ul', { className: 'encargo-pruebas' }, ...r.pruebas.map((p) => el('li', { className: `prueba-${p.estado}` },
+          crearIcono(p.estado === 'pasa' ? 'check' : 'alerta'),
+          el('span', { text: `${p.nombre}: ${texto[p.estado]}` }),
+        ))),
+      ));
+    }
+    resumenActividad.append(etapas, el('p', { className: 'encargo-frase', text: r.frase }), columnas.childElementCount ? columnas : false);
   }
 
   function actualizar(estado) {

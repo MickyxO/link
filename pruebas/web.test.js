@@ -520,3 +520,30 @@ describe('inicio: límites, delegación y saludo', async () => {
     assert.equal(saludoPorHora(new Date(2026, 0, 1, 23)), 'Buenas noches');
   });
 });
+
+describe('inicio: resumen claro del último encargo', async () => {
+  const { resumirUltimoEncargo } = await import('../panel/web/mando.js');
+  it('cuenta la historia de un encargo integrado', () => {
+    const r = resumirUltimoEncargo({
+      estado: 'integrado', correcciones: 0, modeloInicial: 'gemini-4-hydrogen-medium',
+      ejecuciones: [{ modelo: 'gemini-4-hydrogen-medium', segundos: 77 }],
+      revisiones: [{ archivos: [{ estado: 'A', archivo: 'scripts/claves.mjs' }, { estado: 'M', archivo: 'SKILL.md' }],
+        verificaciones: [{ nombre: 'pruebas', ok: true }, { nombre: 'lint', ok: false, pasabaAntes: false }] }],
+    });
+    assert.match(r.frase, /trabajó 1 min 17 s y lo entregó a la primera/);
+    assert.match(r.frase, /integrado/);
+    assert.ok(r.etapas.every((e) => e.estado === 'hecho'));
+    assert.deepEqual(r.archivos.map((a) => a.cambio), ['nuevo', 'modificado']);
+    assert.deepEqual(r.pruebas.map((p) => p.estado), ['pasa', 'ya-fallaba']);
+  });
+
+  it('marca la etapa actual y no inventa datos ausentes', () => {
+    const r = resumirUltimoEncargo({ estado: 'aprobado', correcciones: 1, ejecuciones: [{ segundos: 30 }, { segundos: 30 }] });
+    assert.equal(r.etapas.find((e) => e.estado === 'actual').nombre, 'Aprobado');
+    assert.match(r.frase, /con 1 corrección de Claude/);
+    assert.match(r.frase, /falta tu sí/);
+    assert.deepEqual(r.archivos, []);
+    assert.doesNotMatch(r.frase, /undefined|null|NaN/);
+    assert.equal(resumirUltimoEncargo(null), null);
+  });
+});

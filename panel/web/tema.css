@@ -519,6 +519,84 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 .tarjeta-actividad .consola,
 .tarjeta-actividad [class*="consola"] { border-radius: var(--radio-chico); }
 
+/* Último encargo, en lenguaje claro */
+.encargo-etapas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 0;
+  margin: 4px 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.etapa {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--texto-sec);
+}
+
+.etapa + .etapa::before {
+  content: "";
+  width: 28px;
+  height: 1px;
+  margin: 0 10px;
+  background: var(--linea-activa);
+}
+
+.etapa-punto { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--texto-sec); }
+.etapa-hecho { color: var(--texto); }
+.etapa-hecho .etapa-punto { background: var(--acento); border-color: var(--acento); box-shadow: 0 0 8px rgba(166, 238, 134, 0.7); }
+.etapa-actual { color: var(--ambar); font-weight: 600; }
+.etapa-actual .etapa-punto { border-color: var(--ambar); background: rgba(255, 180, 84, 0.3); box-shadow: 0 0 8px rgba(255, 180, 84, 0.7); }
+.etapa-fallo { color: var(--rojo); }
+.etapa-fallo .etapa-punto { border-color: var(--rojo); background: rgba(255, 122, 107, 0.3); }
+
+.encargo-frase { margin: 0 0 14px; font-size: 15px; line-height: 1.55; color: #D5E1D8; }
+
+.encargo-columnas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 12px; }
+
+.encargo-bloque {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--linea);
+  border-radius: var(--radio-chico);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.encargo-subtitulo { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--texto-sec); }
+.encargo-archivos, .encargo-pruebas { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.encargo-archivos li { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+
+.archivo-cambio {
+  flex-shrink: 0;
+  min-width: 82px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  text-align: center;
+  border: 1px solid var(--linea);
+  color: var(--texto-sec);
+}
+
+.cambio-nuevo { color: var(--acento); border-color: rgba(166, 238, 134, 0.35); }
+.cambio-borrado { color: var(--rojo); border-color: rgba(255, 122, 107, 0.35); }
+.encargo-pruebas li { display: flex; align-items: center; gap: 8px; }
+.prueba-pasa { color: var(--acento); }
+.prueba-falla { color: var(--rojo); }
+.prueba-ya-fallaba { color: var(--ambar); }
+.encargo-mas { margin: 6px 0 0; font-size: 12px; color: var(--texto-sec); }
+
+.encargo-pasos summary { cursor: pointer; font-size: 13px; color: var(--texto-sec); padding: 4px 0; }
+.encargo-pasos summary:hover { color: var(--texto); }
+.encargo-leyenda { margin: 6px 0 10px; font-size: 12px; line-height: 1.5; color: var(--texto-sec); }
+
+@media (max-width: 719px) {
+  .encargo-columnas { grid-template-columns: minmax(0, 1fr); }
+  .etapa + .etapa::before { width: 12px; margin: 0 6px; }
+}
+
 /* Continuar un encargo en Claude */
 .continuar-bloque {
   margin: 14px 0 4px;
