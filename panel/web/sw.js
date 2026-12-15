@@ -1,8 +1,8 @@
 // Service worker del panel de Link: guarda la interfaz para que la app abra aunque el servidor esté apagado.
 // Los datos (/api/) siempre se piden a la red: nunca se muestran datos viejos como si fueran actuales.
-const CACHE = 'link-v2';
+const CACHE = 'link-v3';
 const BASE = ['/', '/index.html', '/estilos.css', '/tema.css', '/app.js', '/dom.js', '/util.js', '/mando.js', '/consola.js',
-  '/consumo.js', '/encargos.js', '/memoria.js', '/graficas.js', '/icono.svg', '/manifest.webmanifest'];
+  '/consumo.js', '/encargos.js', '/memoria.js', '/graficas.js', '/icono-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASE)).then(() => self.skipWaiting()));
