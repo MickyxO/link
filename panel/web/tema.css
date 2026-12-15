@@ -56,7 +56,7 @@ body {
   letter-spacing: -0.01em;
 }
 
-.marca-emblema { filter: drop-shadow(0 0 8px rgba(166, 238, 134, 0.55)); }
+.marca-emblema { border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgba(166, 238, 134, 0.45), 0 0 10px rgba(166, 238, 134, 0.45); }
 
 .barra-nav {
   padding: 4px;
@@ -182,6 +182,7 @@ input[type="text"] {
 
 .inicio-halo {
   flex-shrink: 0;
+  overflow: hidden;
   display: grid;
   place-items: center;
   width: 76px;
@@ -195,7 +196,7 @@ input[type="text"] {
   box-shadow: inset 0 0 20px rgba(166, 238, 134, 0.15), 0 0 24px -8px rgba(166, 238, 134, 0.6);
 }
 
-.inicio-emblema { width: 46px; height: 46px; }
+.inicio-emblema { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 
 .inicio-link-texto { min-width: 0; }
 
@@ -575,7 +576,6 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
   .vista-inicio > * { grid-column: 1 / -1 !important; }
   .inicio-link { align-items: flex-start; padding: 16px; }
   .inicio-halo { width: 56px; height: 56px; }
-  .inicio-emblema { width: 34px; height: 34px; }
   .cifra { padding: 14px 10px; }
   .cifra-valor { font-size: 26px; }
   .cifra-etiqueta, .cifra-detalle { font-size: 12px; }

@@ -1,6 +1,6 @@
 // Vista de inicio: el saludo de Link, los límites de Claude y Gemini, lo que sigue y la actividad.
 // Todo se arma con nodos (sin HTML en texto) y solo se redibuja la parte cuyos datos cambiaron.
-import { el, svgEl, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
+import { el, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
 import { crearConsolaActividad } from './consola.js';
 import {
   infoEstado,
@@ -91,40 +91,6 @@ export function nivelUso(usado) {
   return 'normal';
 }
 
-// ---------- Emblema: tres capas de cristal verde ----------
-
-function crearEmblema() {
-  const chevron = (y, opacidad) => svgEl('path', {
-    d: `M60 ${y} L100 ${y + 22} L60 ${y + 44} L20 ${y + 22} Z`,
-    fill: 'url(#emb-cara)',
-    stroke: 'url(#emb-borde)',
-    'stroke-width': '2',
-    'stroke-linejoin': 'round',
-    opacity: String(opacidad),
-  });
-  return svgEl('svg', { className: 'inicio-emblema', viewBox: '0 0 120 120', 'aria-hidden': 'true', focusable: 'false' },
-    svgEl('defs', {},
-      svgEl('linearGradient', { id: 'emb-cara', x1: '0', y1: '0', x2: '1', y2: '1' },
-        svgEl('stop', { offset: '0', 'stop-color': '#D9FF9E', 'stop-opacity': '0.55' }),
-        svgEl('stop', { offset: '0.5', 'stop-color': '#3FBF7F', 'stop-opacity': '0.25' }),
-        svgEl('stop', { offset: '1', 'stop-color': '#0B3B2A', 'stop-opacity': '0.65' }),
-      ),
-      svgEl('linearGradient', { id: 'emb-borde', x1: '0', y1: '0', x2: '1', y2: '0' },
-        svgEl('stop', { offset: '0', 'stop-color': '#EFFFC8' }),
-        svgEl('stop', { offset: '1', 'stop-color': '#5BE39A' }),
-      ),
-      svgEl('filter', { id: 'emb-brillo', x: '-50%', y: '-50%', width: '200%', height: '200%' },
-        svgEl('feGaussianBlur', { stdDeviation: '3.5', result: 'b' }),
-        svgEl('feMerge', {}, svgEl('feMergeNode', { in: 'b' }), svgEl('feMergeNode', { in: 'SourceGraphic' })),
-      ),
-    ),
-    svgEl('g', { filter: 'url(#emb-brillo)' },
-      chevron(58, 0.7),
-      chevron(37, 0.88),
-      chevron(16, 1),
-    ),
-  );
-}
 
 // ---------- Vista ----------
 
@@ -137,7 +103,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   const mensaje = el('p', { className: 'inicio-mensaje' });
   const firma = el('p', { className: 'inicio-firma' });
   const heroe = el('article', { className: 'tarjeta inicio-link', 'aria-label': 'Mensaje de Link' },
-    el('div', { className: 'inicio-halo' }, crearEmblema()),
+    el('div', { className: 'inicio-halo' }, el('img', { className: 'inicio-emblema', src: '/icono-192.png', alt: '' })),
     el('div', { className: 'inicio-link-texto' },
       el('div', { className: 'inicio-link-arriba' },
         el('h1', { className: 'inicio-titulo' }, tituloSaludo),

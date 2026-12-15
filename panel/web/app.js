@@ -1,5 +1,5 @@
 // Punto de entrada del panel de Link: barra superior, enrutador por hash y sondeo incremental.
-import { el, svgEl, limpiar, crearIcono } from './dom.js';
+import { el, limpiar, crearIcono } from './dom.js';
 import { formatearHora } from './util.js';
 import { crearVistaMando } from './mando.js';
 import { crearVistaConsumo } from './consumo.js';
@@ -29,9 +29,7 @@ function parsearRuta(hash) {
 }
 
 function crearEmblemaLink() {
-  const capa = (y, o) => svgEl('path', { d: `M14 ${y} L23 ${y + 5} L14 ${y + 10} L5 ${y + 5} Z`, fill: 'rgba(166,238,134,0.18)', stroke: '#C9FF8F', 'stroke-width': '1.3', 'stroke-linejoin': 'round', opacity: String(o) });
-  return svgEl('svg', { className: 'marca-emblema', viewBox: '0 0 28 28', width: '24', height: '24', 'aria-hidden': 'true', focusable: 'false' },
-    capa(13, 0.6), capa(8, 0.8), capa(3, 1));
+  return el('img', { className: 'marca-emblema', src: '/icono-192.png', width: '26', height: '26', alt: '' });
 }
 
 function horaLocalActual() {
