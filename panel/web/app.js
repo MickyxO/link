@@ -2,6 +2,7 @@
 import { el, limpiar, crearIcono } from './dom.js';
 import { formatearHora } from './util.js';
 import { crearVistaMando } from './mando.js';
+import { crearVistaProyectos } from './proyectos.js';
 import { crearVistaConsumo } from './consumo.js';
 import { crearVistaEncargos } from './encargos.js';
 import { crearVistaMemoria } from './memoria.js';
@@ -12,6 +13,7 @@ const INTERVALO_OCULTO = 30000;
 
 const RUTAS_NAV = [
   { id: 'mando', hash: '#/mando', etiqueta: 'Inicio' },
+  { id: 'proyectos', hash: '#/proyectos', etiqueta: 'Proyectos' },
   { id: 'consumo', hash: '#/consumo', etiqueta: 'Consumo' },
   { id: 'encargos', hash: '#/encargos', etiqueta: 'Encargos' },
   { id: 'memoria', hash: '#/memoria', etiqueta: 'Memoria' },
@@ -19,13 +21,16 @@ const RUTAS_NAV = [
 
 function parsearRuta(hash) {
   const limpio = String(hash || '').replace(/^#/, '').trim();
-  if (!limpio || limpio === '/' || limpio === '/mando') return { vista: 'mando', encargoId: null };
-  if (limpio === '/consumo') return { vista: 'consumo', encargoId: null };
-  if (limpio === '/memoria') return { vista: 'memoria', encargoId: null };
-  if (limpio === '/encargos') return { vista: 'encargos', encargoId: null };
+  if (!limpio || limpio === '/' || limpio === '/mando') return { vista: 'mando', encargoId: null, proyectoId: null };
+  if (limpio === '/proyectos') return { vista: 'proyectos', encargoId: null, proyectoId: null };
+  const mProy = /^\/proyectos\/([a-z0-9-]+)$/.exec(limpio);
+  if (mProy) return { vista: 'proyectos', encargoId: null, proyectoId: mProy[1] };
+  if (limpio === '/consumo') return { vista: 'consumo', encargoId: null, proyectoId: null };
+  if (limpio === '/memoria') return { vista: 'memoria', encargoId: null, proyectoId: null };
+  if (limpio === '/encargos') return { vista: 'encargos', encargoId: null, proyectoId: null };
   const m = /^\/encargos\/([a-z0-9-]+-\d{3,})$/.exec(limpio);
-  if (m) return { vista: 'encargos', encargoId: m[1] };
-  return { vista: 'mando', encargoId: null };
+  if (m) return { vista: 'encargos', encargoId: m[1], proyectoId: null };
+  return { vista: 'mando', encargoId: null, proyectoId: null };
 }
 
 function crearEmblemaLink() {
@@ -104,14 +109,26 @@ function iniciarApp() {
     ),
   );
 
+  function abrirProyecto(id) {
+    navegar(`#/proyectos/${id}`);
+  }
+
+  function abrirProyectoEnEncargos(proyectoId) {
+    vistaEncargos.fijarFiltroProyecto(proyectoId);
+    navegar('#/encargos');
+  }
+
   // ----- Vistas persistentes -----
   const vistaMando = crearVistaMando({
     navegar,
     abrirEncargo,
-    abrirProyectoEnEncargos(proyectoId) {
-      vistaEncargos.fijarFiltroProyecto(proyectoId);
-      navegar('#/encargos');
-    },
+    abrirProyecto,
+    abrirProyectoEnEncargos,
+  });
+  const vistaProyectos = crearVistaProyectos({
+    abrirProyecto,
+    abrirEncargo,
+    abrirProyectoEnEncargos,
   });
   const vistaConsumo = crearVistaConsumo();
   const vistaEncargos = crearVistaEncargos({
@@ -125,6 +142,7 @@ function iniciarApp() {
 
   const vistas = {
     mando: vistaMando.elemento,
+    proyectos: vistaProyectos.elemento,
     consumo: vistaConsumo.elemento,
     encargos: vistaEncargos.elemento,
     memoria: vistaMemoria.elemento,
@@ -132,6 +150,7 @@ function iniciarApp() {
 
   const main = el('main', { id: 'contenido-principal', className: 'contenido-principal', tabindex: '-1' },
     vistaMando.elemento,
+    vistaProyectos.elemento,
     vistaConsumo.elemento,
     vistaEncargos.elemento,
     vistaMemoria.elemento,
@@ -171,6 +190,7 @@ function iniciarApp() {
   function reflejarEstadoEnVistas() {
     actualizarTelemetriaBarra();
     vistaMando.actualizar(ultimoEstado, { conectado });
+    vistaProyectos.actualizar(ultimoEstado, { conectado });
     vistaConsumo.actualizar(ultimoEstado);
     vistaEncargos.actualizar(ultimoEstado);
     vistaMemoria.actualizarProyectos(ultimoEstado?.proyectos || [], ultimoEstado?.encargos || []);
@@ -333,12 +353,17 @@ function iniciarApp() {
     if (rutaActual.vista !== 'mando') {
       vistaMando.finalizarArranque();
     }
+    if (rutaActual.vista !== 'proyectos') {
+      vistaProyectos.desactivar();
+    }
     for (const [id, enlace] of enlacesNav.entries()) {
       if (id === rutaActual.vista) enlace.setAttribute('aria-current', 'page');
       else enlace.removeAttribute('aria-current');
     }
 
-    if (rutaActual.vista === 'encargos') {
+    if (rutaActual.vista === 'proyectos') {
+      vistaProyectos.activar(rutaActual.proyectoId);
+    } else if (rutaActual.vista === 'encargos') {
       vistaEncargos.mostrarModo(rutaActual.encargoId);
       if (rutaActual.encargoId) {
         claveDetalleEstado = '';
@@ -355,7 +380,7 @@ function iniciarApp() {
       cargarRegistroActivo();
     }
 
-    if (previa.vista !== rutaActual.vista || previa.encargoId !== rutaActual.encargoId) {
+    if (previa.vista !== rutaActual.vista || previa.encargoId !== rutaActual.encargoId || previa.proyectoId !== rutaActual.proyectoId) {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }
@@ -363,6 +388,7 @@ function iniciarApp() {
   window.addEventListener('hashchange', aplicarRuta);
 
   document.addEventListener('visibilitychange', () => {
+    vistaProyectos.alCambiarVisibilidad(!document.hidden);
     if (!document.hidden) {
       cargarEstado();
       cargarRegistroActivo();

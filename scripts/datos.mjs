@@ -10,7 +10,7 @@ export const AGY = process.env.LINK_AGY || path.join(os.homedir(), '.gemini', 'b
 
 export const rutaCasa = () => process.env.LINK_HOME || CASA;
 export const rutaAgy = () => process.env.LINK_AGY || AGY;
-const rutaClaude = () => process.env.LINK_CLAUDE_DIR || path.join(os.homedir(), '.claude', 'projects');
+export const rutaClaude = () => process.env.LINK_CLAUDE_DIR || path.join(os.homedir(), '.claude', 'projects');
 
 export class Aviso extends Error {}
 const fallar = (m) => { throw new Aviso(m); };
@@ -98,7 +98,7 @@ export function fechaLocal(ts) {
   return `${a}-${m}-${dia}`;
 }
 
-const dentro = (c, r) => {
+export const dentro = (c, r) => {
   const x = path.relative(r.toLowerCase(), c.toLowerCase());
   return x === '' || (!x.startsWith('..') && !path.isAbsolute(x));
 };
@@ -154,7 +154,7 @@ export function sesionClaude(id, desde = null) {
 }
 
 // Encargos creados en cada sesión de Claude, del más viejo al más nuevo.
-function encargosPorSesion() {
+export function encargosPorSesion() {
   const sesiones = new Map();
   for (const id of idsProyectos()) {
     for (const e of encargosDe(id)) {

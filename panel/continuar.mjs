@@ -43,6 +43,9 @@ const compararVersion = (a, b) => {
 // El CLI de Claude Code: primero el del PATH; si no, el que trae la app de escritorio (la versión más nueva).
 let cacheClaude = { t: 0, exe: null };
 export function ubicarClaude() {
+  if (process.env.LINK_CLAUDE !== undefined) {
+    return process.env.LINK_CLAUDE && fs.existsSync(process.env.LINK_CLAUDE) ? process.env.LINK_CLAUDE : null;
+  }
   if (Date.now() - cacheClaude.t < 60_000) return cacheClaude.exe;
   cacheClaude = { t: Date.now(), exe: buscarClaude() };
   return cacheClaude.exe;
@@ -92,21 +95,82 @@ export function planContinuar(encargo, rutaProyecto, { ubicar = ubicarSesion } =
   };
 }
 
+export function planRetomar(sesion) {
+  const id = sesion?.id || '';
+  const cwd = sesion?.carpeta ?? sesion?.cwd ?? null;
+  const reciente = Boolean(sesion?.reciente);
+  return {
+    modo: 'retomar',
+    cwd,
+    args: reciente ? ['--resume', id, '--fork-session'] : ['--resume', id],
+    descripcion: reciente
+      ? 'Retoma la sesión en una copia porque tuvo actividad reciente.'
+      : 'Retoma la sesión de Claude.',
+  };
+}
+
+export function planNueva(ruta, tarea = '') {
+  const limpia = String(tarea || '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(/"/g, '”')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\\\s]+$/, '');
+  const args = limpia ? [limpia.startsWith('/') ? limpia : `/link ${limpia}`] : [];
+  return {
+    modo: 'nueva',
+    cwd: ruta,
+    args,
+    descripcion: limpia
+      ? 'Abre una sesión nueva de Claude en el proyecto con la tarea indicada.'
+      : 'Abre una sesión nueva de Claude en el proyecto.',
+  };
+}
+
+export function esScriptCmd(exe) {
+  return /\.(cmd|bat)$/i.test(String(exe || '').trim());
+}
+
+export function prepararPlanParaExe(exe, plan) {
+  if (plan?.modo === 'nueva' && Array.isArray(plan.args) && plan.args.length > 0 && esScriptCmd(exe)) {
+    return { plan: { ...plan, args: [] }, tareaOmitida: true };
+  }
+  return { plan, tareaOmitida: false };
+}
+
+export function argumentosWt(exe, plan) {
+  const escapar = (t) => String(t).replace(/;/g, '\\;');
+  return ['-d', escapar(plan.cwd), escapar(exe), ...(plan.args || []).map(escapar)];
+}
+
 export function comandoVisible(exe, plan) {
   const q = (t) => (/[\s"]/.test(t) ? `"${t.replace(/"/g, '\\"')}"` : t);
   return `cd ${q(plan.cwd)}; ${q(exe || 'claude')} ${plan.args.map(q).join(' ')}`;
 }
 
+const ENV_CLAUDE_PERMITIDAS = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH']);
+
+export function entornoTerminal(env = process.env) {
+  const limpio = {};
+  for (const [k, v] of Object.entries(env || {})) {
+    const u = k.toUpperCase();
+    if ((u === 'CLAUDECODE' || u.startsWith('CLAUDE_')) && !ENV_CLAUDE_PERMITIDAS.has(u)) continue;
+    limpio[k] = v;
+  }
+  return limpio;
+}
+
 export function lanzarTerminal(exe, plan) {
+  const { plan: planSeguro } = prepararPlanParaExe(exe, plan);
   const wt = spawnSync('where', ['wt'], { encoding: 'utf8', windowsHide: true });
-  const opciones = { detached: true, stdio: 'ignore', windowsHide: false };
+  const opciones = { detached: true, stdio: 'ignore', windowsHide: false, env: entornoTerminal() };
   if (wt.status === 0) {
-    const hijo = spawn('wt.exe', ['-d', plan.cwd, exe, ...plan.args], opciones);
+    const hijo = spawn('wt.exe', argumentosWt(exe, planSeguro), opciones);
     hijo.unref();
     return 'Windows Terminal';
   }
   // Sin Windows Terminal: una ventana de consola normal, sin pasar por el intérprete de cmd.
-  const hijo = spawn(exe, plan.args, { ...opciones, cwd: plan.cwd, shell: false });
+  const hijo = spawn(exe, planSeguro.args, { ...opciones, cwd: planSeguro.cwd, shell: false });
   hijo.unref();
   return 'consola';
 }

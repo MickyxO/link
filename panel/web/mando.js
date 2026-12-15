@@ -188,7 +188,7 @@ function logoGemini() {
 
 // ---------- Vista ----------
 
-export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
+export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEncargos }) {
   const raiz = el('section', { className: 'vista-mando vista-inicio', 'aria-label': 'Inicio' });
 
   // Mensaje de Link: saludo corto, enfoque actual y lo que dejó anotado.
@@ -387,7 +387,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
     if (!proyectos.length) listaProyectos.append(el('p', { className: 'vacio', text: 'Sin proyectos registrados.' }));
     for (const p of proyectos) {
       const enc = p.encargos || {};
-      listaProyectos.append(el('button', { type: 'button', className: 'proyecto-fila', onClick: () => abrirProyectoEnEncargos(p.id) },
+      listaProyectos.append(el('button', { type: 'button', className: 'proyecto-fila', onClick: () => (abrirProyecto || abrirProyectoEnEncargos)(p.id) },
         el('span', { className: 'proyecto-nombre', text: p.nombre }),
         el('span', { className: 'proyecto-ultimo', text: formatearRelativo(p.ultimo, ahoraMs) }),
         el('span', { className: 'proyecto-metricas cifras' },

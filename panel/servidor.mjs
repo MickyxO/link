@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Servidor HTTP local del panel de Link. Solo lee datos; la única acción es abrir Claude en una terminal.
+// Servidor HTTP local del panel de Link. Lee datos y abre Claude en una terminal para continuar o iniciar sesiones.
 // Solo usa módulos incluidos en Node. Escucha únicamente en 127.0.0.1.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
+  Aviso,
   rutaCasa,
   rutaAgy,
   leerJson,
@@ -17,14 +18,27 @@ import {
   estadisticas,
   consumoPorDia,
 } from '../scripts/datos.mjs';
-import { planContinuar, ubicarClaude, comandoVisible, lanzarTerminal } from './continuar.mjs';
+import {
+  planContinuar,
+  planRetomar,
+  planNueva,
+  prepararPlanParaExe,
+  ubicarClaude,
+  comandoVisible,
+  lanzarTerminal,
+} from './continuar.mjs';
+import { sesionesDeProyecto } from './sesiones.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(DIR_PANEL, 'web');
 const LINK_SCRIPT = path.resolve(DIR_PANEL, '..', 'scripts', 'link.mjs');
 
 const MAX_DIFF = 400 * 1024;
+const MAX_CUERPO = 32 * 1024;
+const MAX_TAREA = 4000;
 const RE_ENCARGO_ID = /^([a-z0-9-]+)-(\d{3,})$/;
+const RE_PROYECTO_ID = /^[a-z0-9-]+$/;
+const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CABECERAS_SEGURIDAD = {
   'X-Content-Type-Options': 'nosniff',
@@ -510,6 +524,68 @@ function datosContinuar(e) {
   };
 }
 
+function peticionDelPanel(req, puertoReal) {
+  // Solo desde el propio panel: mismo origen y una cabecera que un sitio ajeno no puede mandar sin permiso.
+  const origen = req.headers.origin;
+  const origenOk = !origen || origen === `http://127.0.0.1:${puertoReal}` || origen === `http://localhost:${puertoReal}`;
+  return origenOk && req.headers['x-link'] === '1';
+}
+
+function buscarProyecto(id) {
+  if (!RE_PROYECTO_ID.test(String(id || ''))) return null;
+  try {
+    return proyecto(id);
+  } catch (err) {
+    if (err instanceof Aviso) return null;
+    throw err;
+  }
+}
+
+function leerCuerpoJson(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let excedido = false;
+    let terminado = false;
+    const finalizar = (err, val) => {
+      if (terminado) return;
+      terminado = true;
+      if (err) reject(err);
+      else resolve(val);
+    };
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_CUERPO) {
+        excedido = true;
+        if (total > 1024 * 1024) {
+          req.destroy();
+          finalizar({ codigo: 413, error: 'El cuerpo supera el límite de 32 KB.' });
+        }
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (excedido) return finalizar({ codigo: 413, error: 'El cuerpo supera el límite de 32 KB.' });
+      const texto = Buffer.concat(chunks).toString('utf8').trim();
+      if (!texto) return finalizar(null, {});
+      let datos;
+      try {
+        datos = JSON.parse(texto);
+      } catch {
+        return finalizar({ codigo: 400, error: 'JSON inválido.' });
+      }
+      if (!datos || typeof datos !== 'object' || Array.isArray(datos)) {
+        return finalizar({ codigo: 400, error: 'El cuerpo debe ser un objeto JSON.' });
+      }
+      finalizar(null, datos);
+    });
+    req.on('error', () => {
+      finalizar({ codigo: 400, error: 'No se pudo leer el cuerpo de la petición.' });
+    });
+  });
+}
+
 function continuarEncargo(id, { lanzar = true } = {}) {
   const m = RE_ENCARGO_ID.exec(id);
   const f = m && path.join(dirProyecto(m[1]), 'encargos', id, 'encargo.json');
@@ -518,6 +594,44 @@ function continuarEncargo(id, { lanzar = true } = {}) {
   if (!plan || !exe) return [409, { error: info.descripcion }];
   const donde = lanzar ? lanzarTerminal(exe, plan) : 'prueba';
   return [200, { ok: true, modo: plan.modo, donde, comando: info.comando }];
+}
+
+async function abrirNuevaSesionProyecto(req, idProyecto, { lanzar = true } = {}) {
+  const p = buscarProyecto(idProyecto);
+  if (!p) return [404, { error: 'Proyecto no encontrado.' }];
+  let datos;
+  try {
+    datos = await leerCuerpoJson(req);
+  } catch (err) {
+    return [err?.codigo || 400, { error: err?.error || 'JSON inválido.' }];
+  }
+  if (datos.tarea !== undefined) {
+    if (typeof datos.tarea !== 'string') return [400, { error: 'La tarea debe ser texto.' }];
+    if (datos.tarea.length > MAX_TAREA) return [400, { error: 'La tarea no puede superar los 4000 caracteres.' }];
+  }
+  if (!p.ruta || !fs.existsSync(p.ruta)) return [409, { error: 'No se encontró la carpeta del proyecto.' }];
+  const exe = ubicarClaude();
+  if (!exe) return [409, { error: 'No se encontró Claude Code en esta computadora.' }];
+  const plan = planNueva(p.ruta, datos.tarea || '');
+  const { plan: planSeguro, tareaOmitida } = prepararPlanParaExe(exe, plan);
+  const donde = lanzar ? lanzarTerminal(exe, planSeguro) : 'prueba';
+  return [200, { ok: true, donde, copia: false, tareaOmitida }];
+}
+
+function retomarSesionProyecto(idProyecto, uuid, { lanzar = true } = {}) {
+  const p = buscarProyecto(idProyecto);
+  if (!p) return [404, { error: 'Proyecto no encontrado.' }];
+  const sesion = RE_UUID.test(String(uuid || ''))
+    ? sesionesDeProyecto(p.id).find((s) => s.id.toLowerCase() === uuid.toLowerCase())
+    : null;
+  if (!sesion) return [404, { error: 'Sesión no encontrada en este proyecto.' }];
+  if (!sesion.carpeta || !fs.existsSync(sesion.carpeta)) return [409, { error: 'No se encontró la carpeta de la sesión.' }];
+  const exe = ubicarClaude();
+  if (!exe) return [409, { error: 'No se encontró Claude Code en esta computadora.' }];
+  const plan = planRetomar(sesion);
+  const copia = plan.args.includes('--fork-session');
+  const donde = lanzar ? lanzarTerminal(exe, plan) : 'prueba';
+  return [200, { ok: true, donde, copia, tareaOmitida: false }];
 }
 
 function leerDetalleEncargo(id) {
@@ -659,23 +773,12 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
     hijo.on('close', (codigo) => terminar(codigo));
   }
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const puertoReal = server.address()?.port ?? puerto;
       const host = String(req.headers.host || '').toLowerCase();
       if (host !== `127.0.0.1:${puertoReal}` && host !== `localhost:${puertoReal}`) {
         return responderJson(req, res, 403, { error: 'Host no permitido' });
-      }
-      const mCont = /^\/api\/encargos\/([a-z0-9-]+-\d{3,})\/continuar$/.exec((req.url || '').split('?')[0]);
-      if (req.method === 'POST' && mCont) {
-        // Solo desde el propio panel: mismo origen y una cabecera que un sitio ajeno no puede mandar sin permiso.
-        const origen = req.headers.origin;
-        const origenOk = !origen || origen === `http://127.0.0.1:${puertoReal}` || origen === `http://localhost:${puertoReal}`;
-        if (!origenOk || req.headers['x-link'] !== '1') return responderJson(req, res, 403, { error: 'Petición no permitida' });
-        return responderJson(req, res, ...continuarEncargo(mCont[1], { lanzar: !opcionesServidor.sinLanzar }));
-      }
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        return responderJson(req, res, 405, { error: 'Método no permitido' }, { Allow: 'GET, HEAD' });
       }
 
       const crudaSinQuery = (req.url || '/').split('?')[0];
@@ -693,6 +796,29 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
         return responderJson(req, res, 403, { error: 'Ruta no permitida' });
       }
 
+      if (req.method === 'POST') {
+        const mCont = /^\/api\/encargos\/([a-z0-9-]+-\d{3,})\/continuar$/.exec(ruta);
+        if (mCont) {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...continuarEncargo(mCont[1], { lanzar: !opcionesServidor.sinLanzar }));
+        }
+        const mNueva = /^\/api\/proyectos\/([^/]+)\/sesiones$/.exec(ruta);
+        if (mNueva) {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...await abrirNuevaSesionProyecto(req, mNueva[1], { lanzar: !opcionesServidor.sinLanzar }));
+        }
+        const mRetomar = /^\/api\/proyectos\/([^/]+)\/sesiones\/([^/]+)\/retomar$/.exec(ruta);
+        if (mRetomar) {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...retomarSesionProyecto(mRetomar[1], mRetomar[2], { lanzar: !opcionesServidor.sinLanzar }));
+        }
+        return responderJson(req, res, 405, { error: 'Método no permitido' }, { Allow: 'GET, HEAD' });
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return responderJson(req, res, 405, { error: 'Método no permitido' }, { Allow: 'GET, HEAD' });
+      }
+
       const url = new URL(req.url || '/', `http://127.0.0.1:${puertoReal}`);
 
       if (ruta === '/api/salud') {
@@ -703,6 +829,17 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       }
       if (ruta === '/api/notas') {
         return responderJson(req, res, 200, leerNotas());
+      }
+
+      const mProySes = /^\/api\/proyectos\/([^/]+)\/sesiones$/.exec(ruta);
+      if (mProySes) {
+        const p = buscarProyecto(mProySes[1]);
+        if (!p) return responderJson(req, res, 404, { error: 'Proyecto no encontrado.' });
+        return responderJson(req, res, 200, {
+          proyecto: { id: p.id, nombre: p.nombre, ruta: p.ruta },
+          sesiones: sesionesDeProyecto(p.id),
+          claude: Boolean(ubicarClaude()),
+        });
       }
 
       const mReg = /^\/api\/encargos\/([^/]+)\/registro$/.exec(ruta);
@@ -730,7 +867,9 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
 
       return servirEstatico(req, res, ruta);
     } catch (err) {
-      responderJson(req, res, 500, { error: err?.message || 'Error interno' });
+      if (!res.headersSent) {
+        responderJson(req, res, 500, { error: err?.message || 'Error interno' });
+      }
     }
   });
 
