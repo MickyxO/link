@@ -106,10 +106,23 @@ export function resumirUltimoEncargo(d, { vivo = false } = {}) {
   const modelo = ejec.at(-1)?.modelo || d.modeloInicial || 'Gemini';
   const correcciones = Number(d.correcciones) || 0;
   const actual = ETAPA_DE[d.estado] ?? 0;
-  const etapas = ETAPAS.map((nombre, i) => ({
-    nombre: i === 2 && d.estado === 'claude' ? 'Lo termina Claude' : nombre,
-    estado: d.estado === 'descartado' && i === 2 ? 'fallo' : i < actual ? 'hecho' : i === actual ? (d.estado === 'integrado' ? 'hecho' : 'actual') : 'pendiente',
-  }));
+  const nPruebas = revision?.verificaciones?.length || 0;
+  const QUIEN = ['Claude escribe el pedido', 'Gemini escribe el código', 'Claude revisa y prueba', 'Claude da el visto bueno', 'Se copia a tu proyecto'];
+  const HECHO = [
+    'Pedido listo',
+    `Tardó ${duracion(segundos)}`,
+    nPruebas ? `${nPruebas} comprobación${nPruebas > 1 ? 'es' : ''}` : 'Revisado',
+    correcciones === 0 ? 'A la primera' : `Tras ${correcciones} corrección${correcciones > 1 ? 'es' : ''}`,
+    'Ya está en el proyecto',
+  ];
+  const AHORA = ['Preparando', 'Programando ahora', 'Revisando ahora', 'Espera tu sí', 'Integrando'];
+  const etapas = ETAPAS.map((nombre, i) => {
+    const estado = d.estado === 'descartado' && i === 2 ? 'fallo'
+      : i < actual ? 'hecho' : i === actual ? (d.estado === 'integrado' ? 'hecho' : 'actual') : 'pendiente';
+    const detalle = estado === 'hecho' ? HECHO[i] : estado === 'actual' ? AHORA[i] : estado === 'fallo' ? 'Descartado' : 'Pendiente';
+    return { nombre: i === 2 && d.estado === 'claude' ? 'Lo termina Claude' : nombre, estado, detalle, quien: QUIEN[i] };
+  });
+  const hechas = etapas.filter((e) => e.estado === 'hecho').length;
 
   let frase;
   if (vivo || d.estado === 'trabajando') frase = `Gemini (${modelo}) está programando ahora mismo; lleva ${duracion(segundos)}.`;
@@ -134,7 +147,7 @@ export function resumirUltimoEncargo(d, { vivo = false } = {}) {
     nombre: v.nombre,
     estado: v.ok ? 'pasa' : v.pasabaAntes === false ? 'ya-fallaba' : 'falla',
   }));
-  return { frase, etapas, archivos, pruebas, segundos };
+  return { frase, etapas, hechas, archivos, pruebas, segundos };
 }
 
 export function nivelUso(usado) {
@@ -413,13 +426,26 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   function pintarResumen(r) {
     limpiar(resumenActividad);
     if (!r) return;
-    const etapas = el('ol', { className: 'encargo-etapas', 'aria-label': 'Etapas del encargo' });
-    for (const e of r.etapas) {
-      etapas.append(el('li', { className: `etapa etapa-${e.estado}` },
-        el('span', { className: 'etapa-punto', 'aria-hidden': 'true' }),
-        el('span', { className: 'etapa-nombre', text: e.nombre }),
+    const lista = el('ol', { className: 'encargo-etapas', 'aria-label': `Etapas del encargo: ${r.hechas} de ${r.etapas.length} completas` });
+    r.etapas.forEach((e, i) => {
+      const marca = e.estado === 'hecho' ? crearIcono('check')
+        : e.estado === 'fallo' ? crearIcono('cruz')
+          : el('span', { text: String(i + 1) });
+      lista.append(el('li', { className: `etapa etapa-${e.estado}`, title: e.quien },
+        el('span', { className: 'etapa-marca', 'aria-hidden': 'true' }, marca),
+        el('span', { className: 'etapa-texto' },
+          el('span', { className: 'etapa-nombre', text: e.nombre }),
+          el('span', { className: 'etapa-detalle', text: e.detalle }),
+        ),
       ));
-    }
+    });
+    const etapas = el('div', { className: 'encargo-progreso' },
+      el('div', { className: 'progreso-cabecera' },
+        el('span', { text: 'Recorrido del encargo' }),
+        el('span', { className: 'progreso-cuenta cifras', text: `${r.hechas} de ${r.etapas.length} etapas` }),
+      ),
+      lista,
+    );
     const columnas = el('div', { className: 'encargo-columnas' });
     if (r.archivos.length) {
       columnas.append(el('div', { className: 'encargo-bloque' },

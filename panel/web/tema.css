@@ -566,38 +566,61 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 .tarjeta-actividad [class*="consola"] { border-radius: var(--radio-chico); }
 
 /* Último encargo, en lenguaje claro */
-.encargo-etapas {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 0;
-  margin: 4px 0 14px;
-  padding: 0;
-  list-style: none;
-}
+.encargo-progreso { margin: 6px 0 16px; padding: 14px 16px 16px; border: 1px solid var(--linea); border-radius: var(--radio-chico); background: rgba(255, 255, 255, 0.02); }
+.progreso-cabecera { display: flex; justify-content: space-between; margin-bottom: 14px; font-size: 12px; color: var(--texto-sec); }
+.progreso-cuenta { color: var(--texto); }
 
-.etapa {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--texto-sec);
-}
+.encargo-etapas { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
 
-.etapa + .etapa::before {
+.etapa { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding-right: 12px; }
+
+/* Línea que une cada etapa con la siguiente: llena si ya se pasó por ella */
+.etapa:not(:last-child)::after {
   content: "";
-  width: 28px;
-  height: 1px;
-  margin: 0 10px;
-  background: var(--linea-activa);
+  position: absolute;
+  top: 14px;
+  left: 34px;
+  right: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
 }
+.etapa-hecho:not(:last-child)::after { background: linear-gradient(90deg, var(--acento), rgba(166, 238, 134, 0.45)); }
 
-.etapa-punto { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--texto-sec); }
-.etapa-hecho { color: var(--texto); }
-.etapa-hecho .etapa-punto { background: var(--acento); border-color: var(--acento); box-shadow: 0 0 8px rgba(166, 238, 134, 0.7); }
-.etapa-actual { color: var(--ambar); font-weight: 600; }
-.etapa-actual .etapa-punto { border-color: var(--ambar); background: rgba(255, 180, 84, 0.3); box-shadow: 0 0 8px rgba(255, 180, 84, 0.7); }
-.etapa-fallo { color: var(--rojo); }
-.etapa-fallo .etapa-punto { border-color: var(--rojo); background: rgba(255, 122, 107, 0.3); }
+.etapa-marca {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--texto-sec);
+  border: 1.5px dashed rgba(255, 255, 255, 0.4);
+  background: var(--fondo, #030504);
+}
+.etapa-marca .icono { width: 15px; height: 15px; }
+
+.etapa-texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.etapa-nombre { font-size: 13px; font-weight: 600; color: var(--texto-sec); }
+.etapa-detalle { font-size: 12px; color: var(--texto-sec); }
+
+.etapa-hecho .etapa-marca { border: 0; color: #0A1A06; background: var(--acento); }
+.etapa-hecho .etapa-nombre { color: var(--texto); }
+.etapa-hecho .etapa-detalle { color: #B5C5B9; opacity: 1; }
+
+.etapa-actual .etapa-marca { border: 2px solid var(--ambar); color: var(--ambar); background: rgba(255, 180, 84, 0.12); box-shadow: 0 0 0 4px rgba(255, 180, 84, 0.12); }
+.etapa-actual .etapa-nombre { color: var(--ambar); }
+.etapa-actual .etapa-detalle { color: var(--ambar); opacity: 1; }
+
+.etapa-fallo .etapa-marca { border: 0; color: #1A0603; background: var(--rojo); }
+.etapa-fallo .etapa-nombre, .etapa-fallo .etapa-detalle { color: var(--rojo); opacity: 1; }
+
+@media (max-width: 719px) {
+  .encargo-etapas { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .etapa { flex-direction: row; align-items: center; padding: 0; }
+  .etapa:not(:last-child)::after { top: 30px; left: 13px; right: auto; width: 2px; height: 12px; }
+}
 
 .encargo-frase { margin: 0 0 14px; font-size: 15px; line-height: 1.55; color: #D5E1D8; }
 
@@ -640,7 +663,6 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 
 @media (max-width: 719px) {
   .encargo-columnas { grid-template-columns: minmax(0, 1fr); }
-  .etapa + .etapa::before { width: 12px; margin: 0 6px; }
 }
 
 /* Continuar un encargo en Claude */

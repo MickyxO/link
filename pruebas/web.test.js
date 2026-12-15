@@ -574,3 +574,13 @@ describe('consumo y encargos: resumen y grupos', async () => {
     assert.equal(proveedorDeModelo('claude-opus-5-5'), 'claude');
   });
 });
+
+describe('inicio: recorrido del encargo', async () => {
+  const { resumirUltimoEncargo } = await import('../panel/web/mando.js');
+  it('explica cada etapa y cuenta las completas', () => {
+    const r = resumirUltimoEncargo({ estado: 'aprobado', correcciones: 0, ejecuciones: [{ segundos: 77 }],
+      revisiones: [{ verificaciones: [{ nombre: 'pruebas', ok: true }, { nombre: 'sintaxis', ok: true }] }] });
+    assert.equal(r.hechas, 3);
+    assert.deepEqual(r.etapas.map((e) => e.detalle), ['Pedido listo', 'Tardó 1 min 17 s', '2 comprobaciones', 'Espera tu sí', 'Pendiente']);
+  });
+});
