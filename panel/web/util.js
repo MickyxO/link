@@ -1,0 +1,817 @@
+// Funciones puras para el panel de Link: formato, colores, series, diff y Markdown.
+// Sin efectos secundarios ni dependencia del DOM para poder probarlas en Node.
+
+export const COLORES_MODELO = [
+  '#1FA8C9',
+  '#E0782F',
+  '#8F7BEF',
+  '#2FA36B',
+  '#B8912A',
+  '#D9579B',
+];
+
+export const COLOR_OTROS = '#6B8794';
+export const ETIQUETA_OTROS = 'Otros';
+
+export const MEDIDAS_CONSUMO = [
+  { id: 'salida', etiqueta: 'Salida' },
+  { id: 'entrada', etiqueta: 'Entrada' },
+  { id: 'cacheLeida', etiqueta: 'Caché leída' },
+  { id: 'cacheEscrita', etiqueta: 'Caché escrita' },
+];
+
+export const PERIODOS_CONSUMO = [
+  { id: '7d', etiqueta: '7 días' },
+  { id: '30d', etiqueta: '30 días' },
+  { id: 'todo', etiqueta: 'Todo' },
+];
+
+export const TEXTOS_ESPERA = Object.freeze({
+  integrar: 'Aprobado. Dile a Claude si lo integra.',
+  revisar: 'Claude debe revisarlo.',
+  continuar: 'Se interrumpió. Pide a Claude que lo continúe.',
+  claude: 'Gemini agotó sus correcciones; Claude lo está resolviendo.',
+});
+
+export function textoEspera(espera) {
+  if (!espera || typeof espera !== 'string') return null;
+  return Object.hasOwn(TEXTOS_ESPERA, espera) ? TEXTOS_ESPERA[espera] : null;
+}
+
+const VERBOS_HERRAMIENTA = Object.freeze({
+  read_file: 'Leyó',
+  edit_file: 'Editó',
+  write_file: 'Creó',
+  run_command: 'Ejecutó',
+});
+
+export function verboHerramienta(nombre) {
+  if (!nombre) return '';
+  return Object.hasOwn(VERBOS_HERRAMIENTA, nombre) ? VERBOS_HERRAMIENTA[nombre] : String(nombre);
+}
+
+const ESTADOS_META = Object.freeze({
+  preparando: { etiqueta: 'Preparando', tono: 'activo', icono: 'pulso', color: '#39D5F5' },
+  'por-revisar': { etiqueta: 'Por revisar', tono: 'espera', icono: 'ojo', color: '#FFB454' },
+  revisado: { etiqueta: 'Revisado', tono: 'espera', icono: 'reloj', color: '#FFB454' },
+  aprobado: { etiqueta: 'Aprobado', tono: 'ok', icono: 'check', color: '#5FD6A0' },
+  integrado: { etiqueta: 'Integrado', tono: 'ok', icono: 'check', color: '#5FD6A0' },
+  interrumpido: { etiqueta: 'Interrumpido', tono: 'espera', icono: 'pausa', color: '#FFB454' },
+  claude: { etiqueta: 'Con Claude', tono: 'espera', icono: 'relevo', color: '#FFB454' },
+  descartado: { etiqueta: 'Descartado', tono: 'neutro', icono: 'cruz', color: '#86A9B8' },
+  'fallo-preparacion': { etiqueta: 'Fallo al preparar', tono: 'error', icono: 'alerta', color: '#FF6B6B' },
+});
+
+export function infoEstado(estado, vivo = false) {
+  if (estado === 'trabajando') {
+    return vivo
+      ? { etiqueta: 'Trabajando', tono: 'activo', icono: 'pulso', color: '#39D5F5' }
+      : { etiqueta: 'Interrumpido', tono: 'espera', icono: 'pausa', color: '#FFB454' };
+  }
+  if (estado && Object.hasOwn(ESTADOS_META, estado)) {
+    return ESTADOS_META[estado];
+  }
+  return { etiqueta: String(estado || 'Desconocido'), tono: 'neutro', icono: 'punto', color: '#86A9B8' };
+}
+
+export function formatearEntero(valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return '0';
+  return Math.round(n).toLocaleString('es-MX');
+}
+
+function quitarCeroDecimal(texto) {
+  return texto.endsWith('.0') ? texto.slice(0, -2) : texto;
+}
+
+export function formatearCompacto(valor) {
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n === 0) return '0';
+  const signo = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+
+  if (abs < 1000) {
+    return `${signo}${Math.round(abs)}`;
+  }
+
+  if (abs < 1_000_000) {
+    const miles = abs / 1000;
+    if (miles >= 999.5) return `${signo}1 M`;
+    if (miles >= 100) return `${signo}${Math.round(miles)} k`;
+    return `${signo}${quitarCeroDecimal(miles.toFixed(1))} k`;
+  }
+
+  if (abs < 1_000_000_000) {
+    const millones = abs / 1_000_000;
+    if (millones >= 999.5) return `${signo}1 G`;
+    if (millones >= 100) return `${signo}${Math.round(millones)} M`;
+    return `${signo}${quitarCeroDecimal(millones.toFixed(1))} M`;
+  }
+
+  const gigas = abs / 1_000_000_000;
+  if (gigas >= 100) return `${signo}${Math.round(gigas)} G`;
+  return `${signo}${quitarCeroDecimal(gigas.toFixed(1))} G`;
+}
+
+export function formatearSegundos(segundos) {
+  const s = Math.max(0, Math.round(Number(segundos) || 0));
+  if (s < 60) return `${s} s`;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  return `${m}m ${String(r).padStart(2, '0')}s`;
+}
+
+export function formatearCronometro(segundos) {
+  const s = Math.max(0, Math.floor(Number(segundos) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+export function fechaLocalIso(entrada = new Date()) {
+  const d = entrada instanceof Date ? entrada : new Date(entrada);
+  if (Number.isNaN(d.getTime())) return null;
+  const a = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${a}-${m}-${dia}`;
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+export function esFechaValida(fecha) {
+  return typeof fecha === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fecha);
+}
+
+export function sumarDias(fechaIso, delta) {
+  const [a, m, d] = fechaIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(a, m - 1, d + delta));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function formatearDiaCorto(fechaIso) {
+  if (!esFechaValida(fechaIso)) return 'Sin fecha';
+  const [, m, d] = fechaIso.split('-').map(Number);
+  return `${d} ${MESES_CORTOS[m - 1]}`;
+}
+
+export function formatearDiaLargo(fechaIso) {
+  if (!esFechaValida(fechaIso)) return 'Sin fecha';
+  const [a, m, d] = fechaIso.split('-').map(Number);
+  return `${d} ${MESES_CORTOS[m - 1]} ${a}`;
+}
+
+export function formatearFechaHora(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const dia = d.getDate();
+  const mes = MESES_CORTOS[d.getMonth()];
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${dia} ${mes}, ${hh}:${mm}`;
+}
+
+export function formatearHora(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function formatearRelativo(iso, ahoraMs = Date.now()) {
+  if (!iso) return 'Sin actividad';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return 'Sin actividad';
+  const diffSeg = Math.round((ahoraMs - ts) / 1000);
+  if (diffSeg < 0) return formatearFechaHora(iso);
+  if (diffSeg < 60) return 'Hace un momento';
+  const min = Math.floor(diffSeg / 60);
+  if (min < 60) return `Hace ${min} min`;
+  const horas = Math.floor(min / 60);
+  if (horas < 24) return `Hace ${horas} h`;
+  const dias = Math.floor(horas / 24);
+  if (dias < 7) return `Hace ${dias} d`;
+  return formatearFechaHora(iso);
+}
+
+// Asigna colores estables por modelo según su primer uso cronológico en TODO el historial.
+// Los primeros 6 modelos reciben COLORES_MODELO; del 7.º en adelante se agrupan en "Otros" (#6B8794).
+export function asignarColoresModelos(consumoTotal) {
+  const filas = Array.isArray(consumoTotal) ? [...consumoTotal] : [];
+  filas.sort((a, b) => {
+    const fa = esFechaValida(a?.fecha) ? a.fecha : '9999-99-99';
+    const fb = esFechaValida(b?.fecha) ? b.fecha : '9999-99-99';
+    if (fa !== fb) return fa.localeCompare(fb);
+    return String(a?.modelo || '').localeCompare(String(b?.modelo || ''));
+  });
+
+  const mapa = new Map();
+  const series = [];
+  let hayOtros = false;
+
+  for (const fila of filas) {
+    const modelo = String(fila?.modelo || '').trim();
+    if (!modelo || mapa.has(modelo)) continue;
+    const indice = mapa.size;
+    if (indice < COLORES_MODELO.length) {
+      const color = COLORES_MODELO[indice];
+      mapa.set(modelo, { serie: modelo, color, orden: indice });
+      series.push({ nombre: modelo, color });
+    } else {
+      mapa.set(modelo, { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: COLORES_MODELO.length });
+      hayOtros = true;
+    }
+  }
+
+  if (hayOtros) {
+    series.push({ nombre: ETIQUETA_OTROS, color: COLOR_OTROS });
+  }
+
+  return {
+    mapa,
+    series,
+    resolver(modelo) {
+      const m = String(modelo || '').trim();
+      const encontrado = mapa.get(m);
+      if (encontrado) return encontrado;
+      return { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: COLORES_MODELO.length };
+    },
+  };
+}
+
+// Filtra filas de consumo por periodo y proyecto.
+// Las filas "sin-fecha" solo entran en "todo".
+export function filtrarConsumo(filas, { periodo = '7d', proyecto = 'todos', hoy = fechaLocalIso() } = {}) {
+  const lista = Array.isArray(filas) ? filas : [];
+  const porProyecto = proyecto && proyecto !== 'todos'
+    ? lista.filter((f) => f?.proyecto === proyecto)
+    : lista;
+
+  const tieneSinFechaEnProyecto = porProyecto.some((f) => !esFechaValida(f?.fecha));
+  const fechaFin = esFechaValida(hoy) ? hoy : fechaLocalIso();
+  const fechaInicio = periodo === '7d'
+    ? sumarDias(fechaFin, -6)
+    : periodo === '30d'
+      ? sumarDias(fechaFin, -29)
+      : null;
+
+  const filasFiltradas = [];
+  const filasConFecha = [];
+  const filasSinFecha = [];
+
+  for (const f of porProyecto) {
+    const conFecha = esFechaValida(f?.fecha);
+    if (!conFecha) {
+      if (periodo === 'todo') {
+        filasFiltradas.push(f);
+        filasSinFecha.push(f);
+      }
+      continue;
+    }
+    if (fechaInicio && (f.fecha < fechaInicio || f.fecha > fechaFin)) continue;
+    filasFiltradas.push(f);
+    filasConFecha.push(f);
+  }
+
+  return {
+    filasFiltradas,
+    filasConFecha,
+    filasSinFecha,
+    tieneSinFechaEnProyecto,
+    rangoInicio: fechaInicio,
+    rangoFin: fechaFin,
+  };
+}
+
+// Construye la serie diaria sin omitir días sin uso (los huecos quedan con total 0).
+export function construirSerieDiaria(filasConFecha, { periodo = '7d', medida = 'salida', colores, hoy = fechaLocalIso() } = {}) {
+  const lista = Array.isArray(filasConFecha) ? filasConFecha.filter((f) => esFechaValida(f?.fecha)) : [];
+  const paleta = colores || asignarColoresModelos(lista);
+  const fechaFinHoy = esFechaValida(hoy) ? hoy : fechaLocalIso();
+
+  let inicio = null;
+  let fin = null;
+  if (periodo === '7d') {
+    inicio = sumarDias(fechaFinHoy, -6);
+    fin = fechaFinHoy;
+  } else if (periodo === '30d') {
+    inicio = sumarDias(fechaFinHoy, -29);
+    fin = fechaFinHoy;
+  } else if (lista.length > 0) {
+    const fechas = lista.map((f) => f.fecha).sort();
+    inicio = fechas[0];
+    fin = fechas[fechas.length - 1];
+  }
+
+  if (!inicio || !fin) {
+    return { dias: [], seriesActivas: [], maxTotal: 0 };
+  }
+
+  // Mapa fecha -> Map(serie -> valor)
+  const acumulado = new Map();
+  const seriesUsadas = new Set();
+
+  for (const fila of lista) {
+    const valor = Number(fila?.[medida]) || 0;
+    if (valor <= 0) continue;
+    const { serie } = paleta.resolver(fila.modelo);
+    seriesUsadas.add(serie);
+    let mapaDia = acumulado.get(fila.fecha);
+    if (!mapaDia) {
+      mapaDia = new Map();
+      acumulado.set(fila.fecha, mapaDia);
+    }
+    mapaDia.set(serie, (mapaDia.get(serie) || 0) + valor);
+  }
+
+  // Orden estable de series activas según el orden global de la paleta.
+  const seriesActivas = [];
+  for (const s of paleta.series) {
+    if (seriesUsadas.has(s.nombre)) seriesActivas.push(s);
+  }
+  if (seriesUsadas.has(ETIQUETA_OTROS) && !seriesActivas.some((s) => s.nombre === ETIQUETA_OTROS)) {
+    seriesActivas.push({ nombre: ETIQUETA_OTROS, color: COLOR_OTROS });
+  }
+
+  const dias = [];
+  let maxTotal = 0;
+  let actual = inicio;
+  // Tope de seguridad por si llegara una fecha anómala con siglos de distancia.
+  for (let paso = 0; paso < 2000 && actual <= fin; paso++) {
+    const mapaDia = acumulado.get(actual);
+    const segmentos = [];
+    let total = 0;
+    if (mapaDia) {
+      for (const s of seriesActivas) {
+        const valor = mapaDia.get(s.nombre) || 0;
+        if (valor > 0) {
+          segmentos.push({ serie: s.nombre, color: s.color, valor });
+          total += valor;
+        }
+      }
+    }
+    if (total > maxTotal) maxTotal = total;
+    dias.push({ fecha: actual, total, segmentos });
+    actual = sumarDias(actual, 1);
+  }
+
+  return { dias, seriesActivas, maxTotal };
+}
+
+export function agruparConsumoPorProyecto(filas, medida = 'salida') {
+  const mapa = new Map();
+  for (const f of Array.isArray(filas) ? filas : []) {
+    const valor = Number(f?.[medida]) || 0;
+    if (valor <= 0) continue;
+    const id = String(f?.proyecto || '(sin proyecto)');
+    mapa.set(id, (mapa.get(id) || 0) + valor);
+  }
+  return [...mapa.entries()]
+    .map(([etiqueta, valor]) => ({ etiqueta, valor }))
+    .sort((a, b) => b.valor - a.valor || a.etiqueta.localeCompare(b.etiqueta));
+}
+
+export function agruparConsumoPorModelo(filas, medida = 'salida', colores) {
+  const paleta = colores || asignarColoresModelos(filas);
+  const mapa = new Map();
+  for (const f of Array.isArray(filas) ? filas : []) {
+    const valor = Number(f?.[medida]) || 0;
+    if (valor <= 0) continue;
+    const { serie, color } = paleta.resolver(f?.modelo);
+    const previo = mapa.get(serie);
+    if (previo) previo.valor += valor;
+    else mapa.set(serie, { etiqueta: serie, color, valor });
+  }
+  return [...mapa.values()]
+    .sort((a, b) => b.valor - a.valor || a.etiqueta.localeCompare(b.etiqueta));
+}
+
+export function extraerCuotaGemini(cuota) {
+  if (!cuota || !cuota.disponible || !Array.isArray(cuota.limites)) {
+    return { disponible: false, actualizada: cuota?.actualizada || null, semanal: null, cincoHoras: null };
+  }
+  const deGemini = cuota.limites.filter((l) => /gemini/i.test(String(l?.grupo || '')));
+  const normalizar = (item) => {
+    if (!item || typeof item.restante !== 'number' || Number.isNaN(item.restante)) return null;
+    return {
+      nombre: item.nombre,
+      restante: Math.max(0, Math.min(100, Math.round(item.restante * 10) / 10)),
+      reinicia: item.reinicia || null,
+    };
+  };
+  const semanal = normalizar(deGemini.find((l) => /weekly|semanal/i.test(String(l?.nombre || ''))));
+  const cincoHoras = normalizar(deGemini.find((l) => /five\s*hour|5\s*h/i.test(String(l?.nombre || ''))));
+  return {
+    disponible: Boolean(semanal || cincoHoras),
+    actualizada: cuota.actualizada || null,
+    semanal,
+    cincoHoras,
+  };
+}
+
+export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
+  const consumo = Array.isArray(estado?.consumo) ? estado.consumo : [];
+  const modelos = Array.isArray(estado?.modelos) ? estado.modelos : [];
+  const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
+  const inicio7d = sumarDias(hoy, -6);
+
+  let salidaHoy = 0;
+  let salida7d = 0;
+  for (const fila of consumo) {
+    if (!esFechaValida(fila?.fecha)) continue;
+    const s = Number(fila?.salida) || 0;
+    if (fila.fecha === hoy) salidaHoy += s;
+    if (fila.fecha >= inicio7d && fila.fecha <= hoy) salida7d += s;
+  }
+
+  let cerrados = 0;
+  let primera = 0;
+  let claude = 0;
+  if (modelos.length > 0) {
+    for (const m of modelos) {
+      cerrados += Number(m?.n) || 0;
+      primera += Number(m?.primera) || 0;
+      claude += Number(m?.claude) || 0;
+    }
+  } else {
+    for (const e of encargos) {
+      if (!['aprobado', 'integrado'].includes(e?.estado)) continue;
+      cerrados++;
+      if (e.resueltoPor === 'claude') claude++;
+      else if (!e.correcciones) primera++;
+    }
+  }
+
+  return { salidaHoy, salida7d, primera, claude, cerrados };
+}
+
+export function sumarUsoEjecuciones(ejecuciones) {
+  const uso = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0 };
+  let segundos = 0;
+  for (const ej of Array.isArray(ejecuciones) ? ejecuciones : []) {
+    segundos += Number(ej?.segundos) || 0;
+    if (!ej?.uso) continue;
+    uso.input_tokens += Number(ej.uso.input_tokens) || 0;
+    uso.output_tokens += Number(ej.uso.output_tokens) || 0;
+    uso.thinking_tokens += Number(ej.uso.thinking_tokens) || 0;
+    uso.cache_read_tokens += Number(ej.uso.cache_read_tokens) || 0;
+  }
+  return { uso, segundos };
+}
+
+// Lee un unified diff de git y lo separa por archivo con sus hunks y líneas.
+export function parsearDiffPorArchivo(textoDiff) {
+  if (!textoDiff || typeof textoDiff !== 'string' || !textoDiff.trim()) return [];
+
+  const archivos = [];
+  let actual = null;
+  let hunk = null;
+  let numViejo = 0;
+  let numNuevo = 0;
+
+  const abrirArchivo = (nombre) => {
+    actual = {
+      archivo: nombre,
+      estado: 'M',
+      agregadas: 0,
+      quitadas: 0,
+      binario: false,
+      hunks: [],
+    };
+    archivos.push(actual);
+    hunk = null;
+  };
+
+  for (const linea of textoDiff.split(/\r?\n/)) {
+    if (linea.startsWith('diff --git ')) {
+      const m = /^diff --git a\/(.+?) b\/(.+)$/.exec(linea);
+      const nombre = m ? m[2] : linea.slice(11).trim();
+      abrirArchivo(nombre);
+      continue;
+    }
+
+    if (!actual) {
+      if (linea.startsWith('+++ ')) {
+        abrirArchivo(linea.slice(4).replace(/^b\//, '').trim());
+      }
+      continue;
+    }
+
+    if (!hunk) {
+      if (linea.startsWith('new file mode')) { actual.estado = 'A'; continue; }
+      if (linea.startsWith('deleted file mode')) { actual.estado = 'D'; continue; }
+      if (linea.startsWith('rename to ')) { actual.estado = 'R'; actual.archivo = linea.slice(10).trim(); continue; }
+      if (linea.startsWith('Binary files ') || linea === 'GIT binary patch') { actual.binario = true; continue; }
+      if (linea.startsWith('+++ ')) {
+        const ruta = linea.slice(4).trim();
+        if (ruta !== '/dev/null') actual.archivo = ruta.replace(/^b\//, '');
+        continue;
+      }
+      if (linea.startsWith('--- ') || linea.startsWith('index ') || linea.startsWith('old mode') || linea.startsWith('new mode') || linea.startsWith('similarity index') || linea.startsWith('rename from ')) {
+        continue;
+      }
+    }
+
+    const mHunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(linea);
+    if (mHunk) {
+      numViejo = Number(mHunk[1]);
+      numNuevo = Number(mHunk[2]);
+      hunk = { encabezado: linea, lineas: [] };
+      actual.hunks.push(hunk);
+      continue;
+    }
+
+    if (!hunk) continue;
+
+    if (linea.startsWith('+')) {
+      actual.agregadas++;
+      hunk.lineas.push({ tipo: 'add', texto: linea.slice(1), numViejo: null, numNuevo: numNuevo++ });
+    } else if (linea.startsWith('-')) {
+      actual.quitadas++;
+      hunk.lineas.push({ tipo: 'del', texto: linea.slice(1), numViejo: numViejo++, numNuevo: null });
+    } else if (linea.startsWith('\\')) {
+      hunk.lineas.push({ tipo: 'meta', texto: linea, numViejo: null, numNuevo: null });
+    } else if (linea.startsWith(' ')) {
+      hunk.lineas.push({ tipo: 'ctx', texto: linea.slice(1), numViejo: numViejo++, numNuevo: numNuevo++ });
+    }
+  }
+
+  return archivos;
+}
+
+// Lector mínimo y seguro de Markdown a una estructura intermedia (AST).
+// Soporta títulos, párrafos, listas (con etiquetas [error]/[acierto]), negritas, código, bloques de código, tablas y citas.
+// Los enlaces [texto](url) se convierten siempre a texto plano.
+export function parsearInlineMarkdown(texto) {
+  const s = String(texto || '');
+  const nodos = [];
+  const agregarTexto = (t) => {
+    if (!t) return;
+    if (nodos.length > 0 && nodos[nodos.length - 1].tipo === 'texto') {
+      nodos[nodos.length - 1].texto += t;
+    } else {
+      nodos.push({ tipo: 'texto', texto: t });
+    }
+  };
+
+  let i = 0;
+  while (i < s.length) {
+    // Código en línea: `...`
+    if (s[i] === '`') {
+      const fin = s.indexOf('`', i + 1);
+      if (fin > i + 1) {
+        nodos.push({ tipo: 'codigo', texto: s.slice(i + 1, fin) });
+        i = fin + 1;
+        continue;
+      }
+    }
+
+    // Enlace [texto](url) -> solo texto plano (nunca enlace navegable).
+    if (s[i] === '[') {
+      const cierreTexto = s.indexOf(']', i + 1);
+      if (cierreTexto > i + 1 && s[cierreTexto + 1] === '(') {
+        const cierreUrl = s.indexOf(')', cierreTexto + 2);
+        if (cierreUrl > cierreTexto + 2) {
+          const etiqueta = s.slice(i + 1, cierreTexto);
+          agregarTexto(etiqueta);
+          i = cierreUrl + 1;
+          continue;
+        }
+      }
+    }
+
+    // Negrita: **...**
+    if (s[i] === '*' && s[i + 1] === '*') {
+      const fin = s.indexOf('**', i + 2);
+      if (fin > i + 2) {
+        nodos.push({ tipo: 'negrita', texto: s.slice(i + 2, fin) });
+        i = fin + 2;
+        continue;
+      }
+    }
+
+    agregarTexto(s[i]);
+    i++;
+  }
+
+  return nodos;
+}
+
+function dividirFilaTabla(linea) {
+  const limpia = linea.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return limpia.split('|').map((c) => c.trim());
+}
+
+function esSeparadorTabla(linea) {
+  const limpia = linea.trim();
+  if (!limpia.includes('|')) return false;
+  const celdas = dividirFilaTabla(limpia);
+  return celdas.length > 0 && celdas.every((c) => /^:?-{3,}:?$/.test(c));
+}
+
+export function parsearMarkdown(texto) {
+  if (!texto || typeof texto !== 'string') return [];
+
+  // Elimina comentarios HTML como <!-- medido:inicio --> sin alterar el texto visible.
+  const limpio = texto.replace(/<!--[\s\S]*?-->/g, '');
+  const lineas = limpio.split(/\r?\n/);
+  const bloques = [];
+  let i = 0;
+
+  while (i < lineas.length) {
+    const linea = lineas[i];
+    const rec = linea.trim();
+
+    if (!rec) {
+      i++;
+      continue;
+    }
+
+    // Bloque de código con cercas ```
+    const mCerca = /^```(\S*)\s*$/.exec(rec);
+    if (mCerca) {
+      const lenguaje = mCerca[1] || '';
+      const contenido = [];
+      i++;
+      while (i < lineas.length && !/^```\s*$/.test(lineas[i].trim())) {
+        contenido.push(lineas[i]);
+        i++;
+      }
+      if (i < lineas.length) i++;
+      bloques.push({ tipo: 'codigo', lenguaje, texto: contenido.join('\n') });
+      continue;
+    }
+
+    // Separador horizontal
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(rec)) {
+      bloques.push({ tipo: 'separador' });
+      i++;
+      continue;
+    }
+
+    // Encabezado # ... ######
+    const mEnc = /^(#{1,6})\s+(.+?)\s*#*$/.exec(rec);
+    if (mEnc) {
+      bloques.push({ tipo: 'encabezado', nivel: mEnc[1].length, nodos: parsearInlineMarkdown(mEnc[2]) });
+      i++;
+      continue;
+    }
+
+    // Tabla Markdown
+    if (rec.includes('|') && i + 1 < lineas.length && esSeparadorTabla(lineas[i + 1])) {
+      const encabezados = dividirFilaTabla(rec).map((c) => parsearInlineMarkdown(c));
+      i += 2;
+      const filas = [];
+      while (i < lineas.length && lineas[i].trim().includes('|') && lineas[i].trim() !== '') {
+        filas.push(dividirFilaTabla(lineas[i]).map((c) => parsearInlineMarkdown(c)));
+        i++;
+      }
+      bloques.push({ tipo: 'tabla', encabezados, filas });
+      continue;
+    }
+
+    // Cita >
+    if (/^>\s?/.test(rec)) {
+      const partes = [];
+      while (i < lineas.length && /^>\s?/.test(lineas[i].trim())) {
+        partes.push(lineas[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      bloques.push({ tipo: 'cita', nodos: parsearInlineMarkdown(partes.join(' ')) });
+      continue;
+    }
+
+    // Lista sin orden (- o *) o numerada (1.)
+    const mListaNoOrd = /^[-*]\s+(.+)$/.exec(rec);
+    const mListaOrd = /^\d+\.\s+(.+)$/.exec(rec);
+    if (mListaNoOrd || mListaOrd) {
+      const ordenada = Boolean(mListaOrd);
+      const patron = ordenada ? /^\d+\.\s+(.+)$/ : /^[-*]\s+(.+)$/;
+      const items = [];
+      while (i < lineas.length) {
+        const m = patron.exec(lineas[i].trim());
+        if (!m) break;
+        let contenido = m[1].trim();
+        let etiqueta = null;
+        const mTag = /^\[(error|acierto)\]\s*(.*)$/i.exec(contenido);
+        if (mTag) {
+          etiqueta = mTag[1].toLowerCase();
+          contenido = mTag[2];
+        }
+        items.push({ etiqueta, nodos: parsearInlineMarkdown(contenido) });
+        i++;
+      }
+      bloques.push({ tipo: 'lista', ordenada, items });
+      continue;
+    }
+
+    // Párrafo normal
+    const parrafo = [];
+    while (i < lineas.length) {
+      const l = lineas[i].trim();
+      if (!l) break;
+      if (/^(#{1,6}\s+|```|[-*]\s+|\d+\.\s+|>\s?|(-{3,}|\*{3,}|_{3,})$)/.test(l)) break;
+      if (l.includes('|') && i + 1 < lineas.length && esSeparadorTabla(lineas[i + 1])) break;
+      parrafo.push(l);
+      i++;
+    }
+    if (parrafo.length > 0) {
+      bloques.push({ tipo: 'parrafo', nodos: parsearInlineMarkdown(parrafo.join(' ')) });
+    } else {
+      i++;
+    }
+  }
+
+  return bloques;
+}
+
+export function extraerTextoPlanoMarkdown(bloques) {
+  const partes = [];
+  const leerInline = (nodos) => (nodos || []).map((n) => n.texto || '').join('');
+  for (const b of Array.isArray(bloques) ? bloques : []) {
+    if (b.tipo === 'encabezado' || b.tipo === 'parrafo' || b.tipo === 'cita') {
+      partes.push(leerInline(b.nodos));
+    } else if (b.tipo === 'codigo') {
+      partes.push(b.texto || '');
+    } else if (b.tipo === 'lista') {
+      for (const it of b.items || []) {
+        partes.push(`${it.etiqueta ? `[${it.etiqueta}] ` : ''}${leerInline(it.nodos)}`);
+      }
+    } else if (b.tipo === 'tabla') {
+      partes.push((b.encabezados || []).map(leerInline).join(' '));
+      for (const f of b.filas || []) partes.push(f.map(leerInline).join(' '));
+    }
+  }
+  return partes.join('\n');
+}
+
+// Geometría 1:1 en píxeles reales para gráficas SVG (sin escalado por viewBox).
+export function calcularDisenoColumnas(anchoContenedor, numDias, { altoTotal = 260 } = {}) {
+  const padIzq = 56;
+  const padDer = 14;
+  const padArr = 14;
+  const padAba = 32;
+  const alto = Math.max(180, Math.round(Number(altoTotal) || 260));
+  const altoPlot = alto - padArr - padAba;
+
+  const n = Math.max(1, Math.floor(Number(numDias) || 0));
+  const anchoMedido = Math.floor(Number(anchoContenedor) || 0);
+  const anchoBase = anchoMedido > 0 ? Math.max(220, anchoMedido) : 640;
+  const anchoMinimo = padIzq + n * 6 + padDer;
+  const anchoTotal = Math.max(anchoBase, anchoMinimo);
+  const anchoPlot = anchoTotal - padIzq - padDer;
+  const slot = anchoPlot / n;
+  const anchoCol = Math.min(24, Math.max(4, Math.floor(slot - 2)));
+
+  return {
+    anchoTotal,
+    altoTotal: alto,
+    padIzq,
+    padDer,
+    padArr,
+    padAba,
+    anchoPlot,
+    altoPlot,
+    slot,
+    anchoCol,
+    gapSeg: 2,
+  };
+}
+
+export function calcularDisenoBarrasHorizontales(anchoContenedor, numFilas) {
+  const anchoMedido = Math.floor(Number(anchoContenedor) || 0);
+  const anchoTotal = anchoMedido > 0 ? Math.max(220, anchoMedido) : 440;
+  const padIzq = Math.min(168, Math.max(92, Math.round(anchoTotal * 0.36)));
+  const padDer = 56;
+  const padArr = 8;
+  const padAba = 26;
+  const altoFila = 30;
+  const altoBarra = 14;
+  const filas = Math.max(1, Math.floor(Number(numFilas) || 0));
+  const anchoPlot = Math.max(64, anchoTotal - padIzq - padDer);
+  const altoPlot = filas * altoFila;
+  const altoTotal = padArr + altoPlot + padAba;
+  const maxCaracteresEtiqueta = Math.max(10, Math.floor((padIzq - 14) / 7));
+
+  return {
+    anchoTotal,
+    altoTotal,
+    padIzq,
+    padDer,
+    padArr,
+    padAba,
+    altoFila,
+    altoBarra,
+    anchoPlot,
+    altoPlot,
+    maxCaracteresEtiqueta,
+  };
+}

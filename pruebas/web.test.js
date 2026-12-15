@@ -1,0 +1,472 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  COLORES_MODELO,
+  COLOR_OTROS,
+  ETIQUETA_OTROS,
+  formatearCompacto,
+  formatearEntero,
+  formatearSegundos,
+  formatearCronometro,
+  formatearDiaCorto,
+  formatearDiaLargo,
+  formatearFechaHora,
+  formatearHora,
+  formatearRelativo,
+  asignarColoresModelos,
+  filtrarConsumo,
+  construirSerieDiaria,
+  agruparConsumoPorModelo,
+  parsearDiffPorArchivo,
+  parsearMarkdown,
+  textoEspera,
+  verboHerramienta,
+  infoEstado,
+  extraerCuotaGemini,
+  calcularResumenKpis,
+  sumarUsoEjecuciones,
+  calcularDisenoColumnas,
+  calcularDisenoBarrasHorizontales,
+} from '../panel/web/util.js';
+import { anexar, el } from '../panel/web/dom.js';
+
+const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WEB_DIR = path.join(RAIZ, 'panel', 'web');
+
+function listarArchivosRecursivo(dir) {
+  const salida = [];
+  for (const entrada of fs.readdirSync(dir, { withFileTypes: true })) {
+    const ruta = path.join(dir, entrada.name);
+    if (entrada.isDirectory()) salida.push(...listarArchivosRecursivo(ruta));
+    else salida.push(ruta);
+  }
+  return salida;
+}
+
+describe('funciones puras de la interfaz web de Link', () => {
+  it('formatea cifras compactas en español y enteros completos', () => {
+    assert.equal(formatearCompacto(0), '0');
+    assert.equal(formatearCompacto(540), '540');
+    assert.equal(formatearCompacto(1000), '1 k');
+    assert.equal(formatearCompacto(1250), '1.3 k');
+    assert.equal(formatearCompacto(10058), '10.1 k');
+    assert.equal(formatearCompacto(340000), '340 k');
+    assert.equal(formatearCompacto(999600), '1 M');
+    assert.equal(formatearCompacto(1200000), '1.2 M');
+    assert.equal(formatearCompacto(2308840), '2.3 M');
+    assert.equal(formatearCompacto(125000000), '125 M');
+    assert.equal(formatearCompacto(NaN), '0');
+
+    assert.equal(formatearEntero(0), '0');
+    assert.match(formatearEntero(1234567), /^1[.,\s]234[.,\s]567$/);
+  });
+
+  it('asigna colores estables por orden de primer uso y agrupa desde el 7.º en Otros', () => {
+    const historial = [
+      { fecha: '2026-12-10', proyecto: 'p1', modelo: 'm-dos', salida: 10 },
+      { fecha: '2026-12-09', proyecto: 'p1', modelo: 'm-uno', salida: 20 },
+      { fecha: '2026-12-11', proyecto: 'p1', modelo: 'm-tres', salida: 30 },
+      { fecha: '2026-12-11', proyecto: 'p2', modelo: 'm-cuatro', salida: 40 },
+      { fecha: '2026-12-12', proyecto: 'p2', modelo: 'm-cinco', salida: 50 },
+      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'm-seis', salida: 60 },
+      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'm-siete', salida: 70 },
+      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'm-ocho', salida: 80 },
+    ];
+
+    const paleta = asignarColoresModelos(historial);
+
+    // m-uno apareció el 2026-12-09 antes que m-dos (2026-12-10) aunque venga después en el array.
+    assert.equal(paleta.resolver('m-uno').color, COLORES_MODELO[0]);
+    assert.equal(paleta.resolver('m-dos').color, COLORES_MODELO[1]);
+    // El 2026-12-11 empatan m-cuatro y m-tres: desempate determinista alfabético.
+    assert.equal(paleta.resolver('m-cuatro').color, COLORES_MODELO[2]);
+    assert.equal(paleta.resolver('m-tres').color, COLORES_MODELO[3]);
+    assert.equal(paleta.resolver('m-cinco').color, COLORES_MODELO[4]);
+    assert.equal(paleta.resolver('m-seis').color, COLORES_MODELO[5]);
+
+    // 7.º y 8.º se agrupan en "Otros" con #6B8794.
+    assert.deepEqual(
+      { serie: paleta.resolver('m-siete').serie, color: paleta.resolver('m-siete').color },
+      { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
+    );
+    assert.deepEqual(
+      { serie: paleta.resolver('m-ocho').serie, color: paleta.resolver('m-ocho').color },
+      { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
+    );
+
+    // Al filtrar a solo p2, los colores asignados desde el historial completo se mantienen estables.
+    const soloP2 = historial.filter((f) => f.proyecto === 'p2');
+    const barras = agruparConsumoPorModelo(soloP2, 'salida', paleta);
+    const otros = barras.find((b) => b.etiqueta === ETIQUETA_OTROS);
+    const seis = barras.find((b) => b.etiqueta === 'm-seis');
+    assert.equal(otros.valor, 150);
+    assert.equal(otros.color, COLOR_OTROS);
+    assert.equal(seis.color, COLORES_MODELO[5]);
+  });
+
+  it('filtra por periodo (7d, 30d, todo) y solo incluye sin-fecha en todo', () => {
+    const filas = [
+      { fecha: '2026-11-01', proyecto: 'a', modelo: 'm1', salida: 100 },
+      { fecha: '2026-11-25', proyecto: 'a', modelo: 'm1', salida: 200 },
+      { fecha: '2026-12-08', proyecto: 'a', modelo: 'm1', salida: 300 },
+      { fecha: '2026-12-14', proyecto: 'b', modelo: 'm1', salida: 400 },
+      { fecha: 'sin-fecha', proyecto: 'a', modelo: 'm1', salida: 500 },
+    ];
+
+    const r7 = filtrarConsumo(filas, { periodo: '7d', proyecto: 'todos', hoy: '2026-12-14' });
+    assert.deepEqual(r7.filasFiltradas.map((f) => f.fecha), ['2026-12-08', '2026-12-14']);
+    assert.equal(r7.filasSinFecha.length, 0);
+    assert.equal(r7.tieneSinFechaEnProyecto, true);
+
+    const r30 = filtrarConsumo(filas, { periodo: '30d', proyecto: 'todos', hoy: '2026-12-14' });
+    assert.deepEqual(r30.filasFiltradas.map((f) => f.fecha), ['2026-11-25', '2026-12-08', '2026-12-14']);
+    assert.equal(r30.filasSinFecha.length, 0);
+
+    const rTodo = filtrarConsumo(filas, { periodo: 'todo', proyecto: 'a', hoy: '2026-12-14' });
+    assert.deepEqual(rTodo.filasFiltradas.map((f) => f.fecha), ['2026-11-01', '2026-11-25', '2026-12-08', 'sin-fecha']);
+    assert.equal(rTodo.filasSinFecha.length, 1);
+    assert.equal(rTodo.filasConFecha.length, 3);
+  });
+
+  it('rellena días sin uso como huecos sin omitirlos en 7d, 30d y todo', () => {
+    const filas = [
+      { fecha: '2026-12-10', proyecto: 'a', modelo: 'm1', salida: 50, entrada: 10 },
+      { fecha: '2026-12-14', proyecto: 'a', modelo: 'm2', salida: 80, entrada: 20 },
+      { fecha: 'sin-fecha', proyecto: 'a', modelo: 'm1', salida: 999, entrada: 999 },
+    ];
+    const colores = asignarColoresModelos(filas);
+
+    const s7 = construirSerieDiaria(filas, { periodo: '7d', medida: 'salida', colores, hoy: '2026-12-14' });
+    assert.equal(s7.dias.length, 7);
+    assert.equal(s7.dias[0].fecha, '2026-12-08');
+    assert.equal(s7.dias[6].fecha, '2026-12-14');
+    // Días 11, 12, 13 aparecen como hueco (total 0).
+    assert.equal(s7.dias.find((d) => d.fecha === '2026-12-11').total, 0);
+    assert.equal(s7.dias.find((d) => d.fecha === '2026-12-12').total, 0);
+    assert.equal(s7.dias.find((d) => d.fecha === '2026-12-13').total, 0);
+    assert.equal(s7.maxTotal, 80); // sin-fecha nunca contamina la serie diaria.
+
+    const s30 = construirSerieDiaria(filas, { periodo: '30d', medida: 'salida', colores, hoy: '2026-12-14' });
+    assert.equal(s30.dias.length, 30);
+
+    const sTodo = construirSerieDiaria(filas, { periodo: 'todo', medida: 'salida', colores, hoy: '2026-12-14' });
+    assert.deepEqual(
+      sTodo.dias.map((d) => [d.fecha, d.total]),
+      [
+        ['2026-12-10', 50],
+        ['2026-12-11', 0],
+        ['2026-12-12', 0],
+        ['2026-12-13', 0],
+        ['2026-12-14', 80],
+      ],
+    );
+  });
+
+  it('separa un unified diff por archivo con conteo de líneas y estado', () => {
+    const diff = [
+      'diff --git a/src/nuevo.js b/src/nuevo.js',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/nuevo.js',
+      '@@ -0,0 +1,2 @@',
+      '+export const a = 1;',
+      '+export const b = 2;',
+      'diff --git a/src/viejo.js b/src/viejo.js',
+      '--- a/src/viejo.js',
+      '+++ b/src/viejo.js',
+      '@@ -10,3 +10,3 @@ function f() {',
+      ' const x = 1;',
+      '-const y = 2;',
+      '+const y = 3;',
+      ' return x + y;',
+    ].join('\n');
+
+    const archivos = parsearDiffPorArchivo(diff);
+    assert.equal(archivos.length, 2);
+
+    assert.equal(archivos[0].archivo, 'src/nuevo.js');
+    assert.equal(archivos[0].estado, 'A');
+    assert.equal(archivos[0].agregadas, 2);
+    assert.equal(archivos[0].quitadas, 0);
+    assert.equal(archivos[0].hunks[0].lineas[0].numNuevo, 1);
+
+    assert.equal(archivos[1].archivo, 'src/viejo.js');
+    assert.equal(archivos[1].estado, 'M');
+    assert.equal(archivos[1].agregadas, 1);
+    assert.equal(archivos[1].quitadas, 1);
+    assert.deepEqual(
+      archivos[1].hunks[0].lineas.map((l) => [l.tipo, l.numViejo, l.numNuevo]),
+      [
+        ['ctx', 10, 10],
+        ['del', 11, null],
+        ['add', null, 11],
+        ['ctx', 12, 12],
+      ],
+    );
+
+    assert.deepEqual(parsearDiffPorArchivo(''), []);
+  });
+
+  it('convierte Markdown a estructura intermedia segura (enlaces como texto y etiquetas error/acierto)', () => {
+    const md = [
+      '<!-- medido:inicio -->',
+      '# Título principal',
+      '',
+      'Texto con **negrita**, `codigo()` y [un enlace](https://ejemplo.com/peligro).',
+      '',
+      '- [error] No suponer campos sin leer `servidor.mjs`',
+      '- [acierto] Usar **SVG** a mano',
+      '',
+      '| Modelo | Salida |',
+      '|---|---|',
+      '| gemini | 100 |',
+      '',
+      '```js',
+      'const x = "<script>alert(1)</script>";',
+      '```',
+    ].join('\n');
+
+    const bloques = parsearMarkdown(md);
+    assert.equal(bloques[0].tipo, 'encabezado');
+    assert.equal(bloques[0].nivel, 1);
+    assert.deepEqual(bloques[0].nodos, [{ tipo: 'texto', texto: 'Título principal' }]);
+
+    assert.equal(bloques[1].tipo, 'parrafo');
+    // El enlace se conserva únicamente como texto plano, sin nodo link ni URL ejecutable.
+    assert.deepEqual(bloques[1].nodos, [
+      { tipo: 'texto', texto: 'Texto con ' },
+      { tipo: 'negrita', texto: 'negrita' },
+      { tipo: 'texto', texto: ', ' },
+      { tipo: 'codigo', texto: 'codigo()' },
+      { tipo: 'texto', texto: ' y un enlace.' },
+    ]);
+
+    assert.equal(bloques[2].tipo, 'lista');
+    assert.equal(bloques[2].items[0].etiqueta, 'error');
+    assert.equal(bloques[2].items[1].etiqueta, 'acierto');
+
+    assert.equal(bloques[3].tipo, 'tabla');
+    assert.equal(bloques[3].encabezados.length, 2);
+    assert.equal(bloques[3].filas.length, 1);
+
+    assert.equal(bloques[4].tipo, 'codigo');
+    assert.equal(bloques[4].lenguaje, 'js');
+    assert.equal(bloques[4].texto, 'const x = "<script>alert(1)</script>";');
+  });
+
+  it('devuelve los textos exactos de espera, verbos de herramientas y cuota Gemini', () => {
+    assert.equal(textoEspera('integrar'), 'Aprobado. Dile a Claude si lo integra.');
+    assert.equal(textoEspera('revisar'), 'Claude debe revisarlo.');
+    assert.equal(textoEspera('continuar'), 'Se interrumpió. Pide a Claude que lo continúe.');
+    assert.equal(textoEspera('claude'), 'Gemini agotó sus correcciones; Claude lo está resolviendo.');
+    assert.equal(textoEspera(null), null);
+    assert.equal(textoEspera('otro'), null);
+
+    assert.equal(verboHerramienta('read_file'), 'Leyó');
+    assert.equal(verboHerramienta('edit_file'), 'Editó');
+    assert.equal(verboHerramienta('write_file'), 'Creó');
+    assert.equal(verboHerramienta('run_command'), 'Ejecutó');
+    assert.equal(verboHerramienta('search_web'), 'search_web');
+
+    const cuota = extraerCuotaGemini({
+      disponible: true,
+      actualizada: '2026-12-14T23:53:17.017Z',
+      limites: [
+        { grupo: 'Gemini Models', nombre: 'Weekly Limit Remaining', restante: 93, reinicia: '2026-12-18T21:57:21Z' },
+        { grupo: 'Gemini Models', nombre: 'Five Hour Limit Remaining', restante: 90, reinicia: '2026-12-15T04:19:39Z' },
+      ],
+    });
+    assert.equal(cuota.disponible, true);
+    assert.equal(cuota.semanal.restante, 93);
+    assert.equal(cuota.cincoHoras.restante, 90);
+
+    const sinCuota = extraerCuotaGemini({ disponible: false, actualizada: null, limites: [] });
+    assert.equal(sinCuota.disponible, false);
+    assert.equal(sinCuota.semanal, null);
+  });
+
+  it('ningún archivo de panel/web usa innerHTML, insertAdjacentHTML ni document.write ni scripts en línea', () => {
+    const archivos = listarArchivosRecursivo(WEB_DIR);
+    assert.ok(archivos.length > 0, 'panel/web debe tener archivos');
+
+    const prohibidos = [
+      /\binnerHTML\b/,
+      /\binsertAdjacentHTML\b/,
+      /\bdocument\.write\b/,
+    ];
+
+    for (const archivo of archivos) {
+      const contenido = fs.readFileSync(archivo, 'utf8');
+      const rel = path.relative(RAIZ, archivo);
+      for (const re of prohibidos) {
+        assert.equal(re.test(contenido), false, `${rel} no debe usar ${re}`);
+      }
+      if (archivo.endsWith('.html')) {
+        // Sin scripts en línea (todo <script> debe tener src y cuerpo vacío) ni enlaces externos http(s).
+        const scripts = [...contenido.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+        for (const [, attrs, cuerpo] of scripts) {
+          assert.match(attrs, /\bsrc=/i, `${rel} no debe tener <script> en línea`);
+          assert.equal(cuerpo.trim(), '', `${rel} no debe tener código dentro de <script>`);
+        }
+        assert.equal(/https?:\/\//i.test(contenido), false, `${rel} no debe cargar recursos externos`);
+      }
+      if (archivo.endsWith('.js')) {
+        const rev = spawnSync(process.execPath, ['--check', archivo], { encoding: 'utf8', windowsHide: true });
+        assert.equal(rev.status, 0, `sintaxis inválida en ${rel}: ${rev.stderr}`);
+        for (const m of contenido.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+          const destino = path.resolve(path.dirname(archivo), m[1]);
+          assert.equal(fs.existsSync(destino), true, `${rel} importa archivo inexistente: ${m[1]}`);
+        }
+      }
+    }
+  });
+
+  it('calcula KPIs de Mando y suma uso desde ejecuciones sin depender de usoAcumulado', () => {
+    const kpis = calcularResumenKpis({
+      consumo: [
+        { fecha: '2026-12-14', salida: 1000 },
+        { fecha: '2026-12-10', salida: 2500 },
+        { fecha: '2026-12-01', salida: 9000 },
+        { fecha: 'sin-fecha', salida: 50000 },
+      ],
+      modelos: [
+        { n: 3, primera: 2, claude: 1 },
+        { n: 2, primera: 1, claude: 0 },
+      ],
+    }, '2026-12-14');
+    assert.deepEqual(kpis, { salidaHoy: 1000, salida7d: 3500, primera: 3, claude: 1, cerrados: 5 });
+
+    const suma = sumarUsoEjecuciones([
+      { segundos: 12, uso: { input_tokens: 100, output_tokens: 40, thinking_tokens: 10, cache_read_tokens: 200 } },
+      { segundos: 8, uso: null },
+      { segundos: 20, uso: { input_tokens: 50, output_tokens: 60, thinking_tokens: 5, cache_read_tokens: 300 } },
+    ]);
+    assert.equal(suma.segundos, 40);
+    assert.deepEqual(suma.uso, { input_tokens: 150, output_tokens: 100, thinking_tokens: 15, cache_read_tokens: 500 });
+  });
+
+  it('las funciones de formato nunca devuelven null, undefined ni NaN con valores vacíos o nulos', () => {
+    const vacios = [null, undefined, NaN, ''];
+    const prohibido = /\b(null|undefined|NaN)\b/;
+
+    for (const v of vacios) {
+      for (const salida of [
+        formatearCompacto(v),
+        formatearEntero(v),
+        formatearSegundos(v),
+        formatearCronometro(v),
+        formatearDiaCorto(v),
+        formatearDiaLargo(v),
+        formatearFechaHora(v),
+        formatearHora(v),
+        formatearRelativo(v),
+        verboHerramienta(v),
+        infoEstado(v).etiqueta,
+      ]) {
+        assert.equal(typeof salida, 'string');
+        assert.equal(prohibido.test(salida), false, `no debe devolver "${salida}" para ${String(v)}`);
+      }
+      assert.equal(textoEspera(v), null);
+    }
+
+    assert.equal(formatearDiaCorto('sin-fecha'), 'Sin fecha');
+    assert.equal(formatearDiaLargo('sin-fecha'), 'Sin fecha');
+  });
+
+  it('anexar y el omiten null, undefined, false y NaN sin crear nodos de texto', () => {
+    const docPrevio = globalThis.document;
+    const crearNodoFake = (tag) => {
+      const n = {
+        tag,
+        className: '',
+        textContent: '',
+        dataset: {},
+        attrs: {},
+        children: [],
+        setAttribute(k, v) { this.attrs[k] = v; },
+        append(...items) { this.children.push(...items); },
+      };
+      return n;
+    };
+    globalThis.document = {
+      createElement: crearNodoFake,
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+    };
+
+    try {
+      const padre = el('div', { className: 'linea', text: null },
+        el('span', { text: 'Leyó' }),
+        null,
+        undefined,
+        false,
+        NaN,
+        el('span', { text: './a.js' }),
+      );
+      anexar(padre, null, undefined, false, NaN);
+      assert.equal(padre.textContent, '');
+      assert.equal(padre.children.length, 2);
+      assert.deepEqual(padre.children.map((c) => c.textContent), ['Leyó', './a.js']);
+    } finally {
+      globalThis.document = docPrevio;
+    }
+  });
+
+  it('calcula dimensiones 1:1 de gráficas con columnas <= 24 px, alto ~260 px y ajuste a 375 px', () => {
+    // Escritorio ancho (1351 px): columnas nunca superan 24 px y alto fijo de 260 px.
+    const d1440 = calcularDisenoColumnas(1351, 7, { altoTotal: 260 });
+    assert.equal(d1440.anchoTotal, 1351);
+    assert.equal(d1440.altoTotal, 260);
+    assert.ok(d1440.anchoCol <= 24, `anchoCol=${d1440.anchoCol} debe ser <= 24`);
+    assert.ok(d1440.slot - d1440.anchoCol >= 2);
+
+    // Móvil 375 px (ancho interior de panel ~325 px): cabe sin recortar en 7d y 30d.
+    const d375_7 = calcularDisenoColumnas(325, 7, { altoTotal: 260 });
+    assert.equal(d375_7.anchoTotal, 325);
+    assert.equal(d375_7.altoTotal, 260);
+    assert.ok(d375_7.anchoCol <= 24 && d375_7.anchoCol >= 4);
+
+    const d375_30 = calcularDisenoColumnas(325, 30, { altoTotal: 260 });
+    assert.equal(d375_30.anchoTotal, 325);
+    assert.ok(d375_30.anchoCol >= 4 && d375_30.slot - d375_30.anchoCol >= 2);
+
+    // Barras horizontales: 1:1 al ancho real tanto en escritorio como en 375 px.
+    const b1440 = calcularDisenoBarrasHorizontales(640, 3);
+    assert.equal(b1440.anchoTotal, 640);
+    assert.ok(b1440.anchoPlot > 300);
+
+    const b375 = calcularDisenoBarrasHorizontales(325, 3);
+    assert.equal(b375.anchoTotal, 325);
+    assert.ok(b375.padIzq + b375.anchoPlot + b375.padDer <= 325);
+  });
+
+  it('evita patrones regresivos en panel/web (append con null, viewBox estirado y arranque repetido)', () => {
+    const archivos = listarArchivosRecursivo(WEB_DIR);
+    for (const archivo of archivos) {
+      const contenido = fs.readFileSync(archivo, 'utf8');
+      const rel = path.relative(RAIZ, archivo);
+      if (archivo.endsWith('.js')) {
+        // Ningún .append(...) nativo debe recibir ": null" directo.
+        assert.equal(/\.append\([^;]*:\s*null\b/.test(contenido), false, `${rel} no debe pasar null directo a .append()`);
+      }
+    }
+
+    const css = fs.readFileSync(path.join(WEB_DIR, 'estilos.css'), 'utf8');
+    // Las gráficas SVG deben dibujarse en píxeles reales, sin estirarse con width: 100% / height: auto.
+    const bloqueGraficaSvg = /\.grafica-svg\s*\{([^}]*)\}/.exec(css);
+    assert.ok(bloqueGraficaSvg, 'estilos.css debe definir .grafica-svg');
+    assert.equal(/\bwidth:\s*100%/.test(bloqueGraficaSvg[1]), false, '.grafica-svg no debe escalar con width: 100%');
+    assert.equal(/\bheight:\s*auto/.test(bloqueGraficaSvg[1]), false, '.grafica-svg no debe escalar con height: auto');
+
+    // En móvil las 4 vistas se organizan en rejilla y los contenedores permiten encogerse con min-width: 0.
+    assert.match(css, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(css, /min-width:\s*0/);
+
+    // El núcleo retira nucleo-arranque al terminar para no repetir el encendido al cambiar de vista.
+    const nucleoJs = fs.readFileSync(path.join(WEB_DIR, 'nucleo.js'), 'utf8');
+    assert.match(nucleoJs, /classList\.remove\(['"]nucleo-arranque['"]\)/);
+  });
+});
