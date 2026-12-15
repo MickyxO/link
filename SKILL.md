@@ -15,6 +15,7 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 - **"Registra este proyecto":** sigue [references/registrar.md](references/registrar.md).
 - **Proyecto sin registrar:** ofrece registrarlo; sin registro no hay pruebas ni memoria.
 - **Consumo o avance:** `resumen [--proyecto id]`. Explica lo importante, no pegues la tabla cruda. Los tokens de caché leída cuestan mucho menos que los demás: no los sumes juntos. Orchestrator mezcla modelos y agy solo da el total.
+- **Panel:** si el usuario pide ver el panel, el tablero o "Link en pantalla", ejecuta `panel` y dale la URL `http://127.0.0.1:4777`. Es local y de solo lectura: aprobar, integrar y descartar se hacen por chat. `panel --detener` lo apaga.
 
 ## Flujo
 

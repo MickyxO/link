@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude } from './datos.mjs';
+import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
 const MAX_CORRECCIONES = 2;
@@ -341,35 +342,6 @@ async function continuar(o) {
 }
 
 // ---------- revisión ----------
-const CLAVES = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'clave privada'],
-  [/\bAIza[0-9A-Za-z_-]{35}/, 'clave de Google'],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/, 'clave de AWS'],
-  [/\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{40,}/, 'token de GitHub'],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/, 'token de GitLab'],
-  [/\bsk-[A-Za-z0-9_-]{20,}/, 'clave de API'],
-  [/\b[sr]k_live_[A-Za-z0-9]{16,}/, 'clave de Stripe'],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, 'JWT'],
-  [/\b[a-z][a-z0-9+]*:\/\/[^\s:/@'"`$]+:[^\s@'"`$<{]{4,}@/i, 'URL con contraseña'],
-  [/(?:password|passwd|secret|api_?key|token|contrase(?:ñ|n)a|clave)["']?\s*[:=]\s*["'][^"'\s$<{]{8,}["']/i, 'posible clave escrita en el código'],
-];
-const ARCHIVO_SENSIBLE = /(^|\/)(\.env(\.(?!example|sample)[^/]*)?|.*\.(pem|key|pfx|p12)|credentials\.json|id_rsa)$/i;
-
-function buscarClaves(diff, archivos) {
-  const h = archivos.filter((a) => ARCHIVO_SENSIBLE.test(a)).map((a) => `${a}: archivo sensible`);
-  let archivo = '', n = 0;
-  for (const l of diff.split('\n')) {
-    if (l.startsWith('+++ ')) { archivo = l.slice(4).replace(/^b\//, '').trim(); continue; }
-    const m = /^@@ -\S+ \+(\d+)/.exec(l);
-    if (m) { n = Number(m[1]); continue; }
-    if (l.startsWith('+')) {
-      // No se imprime el valor: este texto acaba en registros.
-      for (const [re, q] of CLAVES) if (re.test(l)) { h.push(`${archivo}:${n}: ${q}`); break; }
-      n++;
-    } else if (l.startsWith(' ')) n++;
-  }
-  return h;
-}
 
 // git add falla si se nombra una ruta ya ignorada, así que solo se excluye lo que git vería.
 function exclusiones(p, copia) {
