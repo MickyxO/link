@@ -235,6 +235,40 @@ describe('medición incremental de Claude y consumo por día', () => {
     assert.deepEqual(usoClaude()['mi-app|claude-opus-4-6'], [75, 13, 0, 0]);
   });
 
+  it('reparte una sesión de otra carpeta entre los proyectos de sus encargos', () => {
+    const SES = '11111111-2222-3333-4444-555555555555';
+    const hora = (h) => new Date(2026, 4, 13, h, 0, 0).toISOString();
+    const otra = path.join(env.base, 'otra');
+    const repo2 = path.join(env.base, 'repos', 'web');
+    guardarJson(path.join(env.home, 'proyectos', 'web', 'proyecto.json'), { id: 'web', nombre: 'Web', ruta: repo2 });
+    const encargo = (pid, n, h) => guardarJson(path.join(env.home, 'proyectos', pid, 'encargos', `${pid}-${n}`, 'encargo.json'), {
+      id: `${pid}-${n}`, proyecto: pid, creado: hora(h), sesion: { id: SES, fecha: hora(h) },
+    });
+    const sub = path.join(env.claude, 'x', SES, 'subagents');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(env.claude, 'x', `${SES}.jsonl`), [
+      lineaUso({ id: 'r1', cwd: otra, timestamp: hora(8), salida: 1 }),
+      lineaUso({ id: 'r2', cwd: otra, timestamp: hora(10), salida: 10 }),
+      lineaUso({ id: 'r3', cwd: otra, timestamp: hora(12), salida: 100 }),
+      lineaUso({ id: 'r4', cwd: env.repo, timestamp: hora(13), salida: 1000 }),
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(sub, 'agent-a.jsonl'), lineaUso({ id: 's1', cwd: otra, timestamp: hora(12), salida: 5 }) + '\n');
+    fs.writeFileSync(path.join(env.claude, 'x', 'ajena.jsonl'), lineaUso({ id: 'z1', cwd: otra, timestamp: hora(12), salida: 7 }) + '\n');
+
+    const M = 'claude-opus-4-6';
+    const salidas = () => Object.fromEntries(Object.entries(usoClaude()).map(([k, v]) => [k.replace(`|${M}`, ''), v[1]]));
+    assert.deepEqual(salidas(), { '(no registrados)': 123, 'mi-app': 1000 });
+
+    // Al aparecer encargos se vuelve a repartir aunque el historial no haya cambiado.
+    encargo('mi-app', '001', 9);
+    encargo('web', '001', 11);
+    assert.equal(medirUsoClaude().leidos, 2);
+    assert.equal(medirUsoClaude().leidos, 0);
+    // Antes del primer encargo queda fuera, y la carpeta de un proyecto manda sobre el encargo.
+    assert.deepEqual(salidas(), { '(no registrados)': 8, 'mi-app': 1010, web: 105 });
+    assert.equal(consumoPorDia().find((f) => f.proyecto === 'web').salida, 105);
+  });
+
   it('conserva lo medido de un archivo borrado y mantiene sus dueños de id', () => {
     const ts = new Date(2026, 4, 14, 15, 0, 0).toISOString();
     const fViejo = path.join(env.claude, 'viejo.jsonl');

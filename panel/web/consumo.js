@@ -102,7 +102,7 @@ export function crearVistaConsumo() {
   // Nota fija obligatoria
   const notaFija = el('p', { className: 'nota-consumo' },
     crearIcono('info'),
-    el('span', { text: 'De dónde salen estos datos: Claude se mide por las sesiones abiertas en la carpeta de cada proyecto; Gemini, por cada encargo. «(no registrados)» son sesiones de Claude fuera de un proyecto registrado.' }),
+    el('span', { text: 'De dónde salen estos datos: Gemini se mide por cada encargo. Claude, por la carpeta donde se abrió la sesión; si no es la de un proyecto, cuenta para el último encargo creado en esa sesión, así que el reparto es aproximado. «(no registrados)» es lo que no se pudo ubicar.' }),
   );
 
   // Nota condicional para filas sin-fecha
@@ -190,8 +190,8 @@ export function crearVistaConsumo() {
     contUsoProyecto.append(...filas.map((f) => {
       const registrado = !f.etiqueta.startsWith('(');
       const ayuda = !registrado
-        ? 'Sesiones de Claude abiertas en otras carpetas.'
-        : f.claude === 0 ? 'Claude sale en 0 porque ninguna de sus sesiones se abrió en la carpeta de este proyecto.' : '';
+        ? 'Trabajo de Claude en otras carpetas, sin un encargo de Link que diga de qué proyecto era.'
+        : f.claude === 0 ? 'Claude sale en 0 porque no abrió sesiones en esta carpeta ni creó encargos para este proyecto en este periodo.' : '';
       return el('article', { className: 'uso-proyecto' },
         el('header', {},
           el('h3', { text: registrado ? nombres.get(f.etiqueta) || f.etiqueta : 'Fuera de tus proyectos registrados' }),

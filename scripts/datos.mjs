@@ -103,10 +103,17 @@ const dentro = (c, r) => {
   return x === '' || (!x.startsWith('..') && !path.isAbsolute(x));
 };
 
-function proyectoDeCwd(cwd, ps, dirTrabajo) {
-  if (!cwd) return '(no registrados)';
+// La carpeta puede llevar al final el proyecto del encargo en curso: «C:\\otra<link:mi-app>».
+const MARCA_ENCARGO = /<link:([a-z0-9-]+)>$/;
+
+// Manda la carpeta; si no es de ningún proyecto, decide el encargo en que trabajaba la sesión.
+function proyectoDeCwd(carpeta, ps, dirTrabajo) {
+  const porEncargo = MARCA_ENCARGO.exec(carpeta)?.[1];
+  const cwd = carpeta.replace(MARCA_ENCARGO, '');
+  const respaldo = ps.some((y) => y.id === porEncargo) ? porEncargo : '(no registrados)';
+  if (!cwd) return respaldo;
   const p = ps.find((y) => dentro(cwd, y.ruta) || (dentro(cwd, dirTrabajo) && path.relative(dirTrabajo.toLowerCase(), cwd.toLowerCase()).startsWith(`${y.id}-`)));
-  return p ? p.id : '(no registrados)';
+  return p ? p.id : respaldo;
 }
 
 function esFormatoV2(o) {
@@ -124,6 +131,21 @@ function separarClaveV2(k) {
 function separarClaveV1(k) {
   const i = k.lastIndexOf('|');
   return { cwd: k.slice(0, i), modelo: k.slice(i + 1), fecha: 'sin-fecha' };
+}
+
+// Encargos creados en cada sesión de Claude, del más viejo al más nuevo.
+function encargosPorSesion() {
+  const sesiones = new Map();
+  for (const id of idsProyectos()) {
+    for (const e of encargosDe(id)) {
+      const desde = Date.parse(e.creado);
+      if (!e.sesion?.id || Number.isNaN(desde)) continue;
+      if (!sesiones.has(e.sesion.id)) sesiones.set(e.sesion.id, []);
+      sesiones.get(e.sesion.id).push({ desde, id });
+    }
+  }
+  for (const lista of sesiones.values()) lista.sort((a, b) => a.desde - b.desde);
+  return sesiones;
 }
 
 // Mide los historiales de Claude Code de forma incremental y actualiza uso-claude.json y uso-claude-ids.json.
@@ -164,14 +186,18 @@ export function medirUsoClaude() {
     }
   }
 
+  const sesiones = encargosPorSesion();
   let leidos = 0;
   for (const a of archivos) {
+    // El id de la sesión está en la ruta, también en la de sus subagentes.
+    const tramos = [...sesiones].find(([id]) => a.includes(id))?.[1] || [];
+    const reparto = tramos.map((t) => `${t.desde}:${t.id}`).join(' ');
     const ruta = path.join(raiz, a);
     let st;
     try { st = fs.statSync(ruta); } catch { continue; }
     const mtime = Math.trunc(st.mtimeMs);
     const registro = datos.archivos[a];
-    if (registro && registro.tam === st.size && registro.mtime === mtime) continue;
+    if (registro && registro.tam === st.size && registro.mtime === mtime && (registro.reparto || '') === reparto) continue;
 
     let texto;
     try { texto = fs.readFileSync(ruta, 'utf8'); } catch { continue; }
@@ -186,14 +212,17 @@ export function medirUsoClaude() {
       if (!m?.usage || !m.id || m.model === '<synthetic>') continue;
       if (ids[m.id] !== undefined && ids[m.id] !== a) continue;
       ids[m.id] = a;
-      mensajes.set(m.id, { cwd: j.cwd || '', modelo: m.model, fecha: fechaLocal(j.timestamp), u: m.usage });
+      const hora = Date.parse(j.timestamp);
+      const tramo = tramos.findLast((t) => t.desde <= hora);
+      const cwd = `${j.cwd || ''}${tramo ? `<link:${tramo.id}>` : ''}`;
+      mensajes.set(m.id, { cwd, modelo: m.model, fecha: fechaLocal(j.timestamp), u: m.usage });
     }
     const uso = {};
     for (const { cwd, modelo, fecha, u } of mensajes.values()) {
       const s = (uso[`${cwd}|${modelo}|${fecha}`] ||= [0, 0, 0, 0]);
       [u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].forEach((v, i) => { s[i] += v || 0; });
     }
-    datos.archivos[a] = { tam: st.size, mtime, uso };
+    datos.archivos[a] = { tam: st.size, mtime, ...(reparto && { reparto }), uso };
   }
 
   if (cambio || !fs.existsSync(fUso) || !fs.existsSync(fIds)) {
