@@ -88,8 +88,8 @@ export function crearVistaConsumo() {
       el('span', { className: 'franja-detalle', text: rol }),
     ) };
   };
-  const lClaude = leyenda('franja-claude', 'Claude', 'Planea los encargos y revisa');
-  const lGemini = leyenda('franja-gemini', 'Gemini', 'Programa los encargos');
+  const lClaude = leyenda('franja-claude', 'Claude', 'Planea los jobs y revisa');
+  const lGemini = leyenda('franja-gemini', 'Gemini', 'Programa los jobs');
   const tituloReparto = el('span', { className: 'franja-etiqueta', text: 'Quién los escribió' });
   const reparto = el('div', { className: 'franja-cifra franja-reparto' },
     tituloReparto,
@@ -102,7 +102,7 @@ export function crearVistaConsumo() {
   // Nota fija obligatoria
   const notaFija = el('p', { className: 'nota-consumo' },
     crearIcono('info'),
-    el('span', { text: 'De dónde salen estos datos: Gemini se mide por cada encargo. Claude, por la carpeta donde se abrió la sesión; si no es la de un proyecto, cuenta para el último encargo creado en esa sesión, así que el reparto es aproximado. «(no registrados)» es lo que no se pudo ubicar.' }),
+    el('span', { text: 'De dónde salen estos datos: Gemini se mide por cada job. Claude, por la carpeta donde se abrió la sesión; si no es la de un proyecto, cuenta para el último job creado en esa sesión, así que el reparto es aproximado. «(no registrados)» es lo que no se pudo ubicar.' }),
   );
 
   // Nota condicional para filas sin-fecha
@@ -156,8 +156,8 @@ export function crearVistaConsumo() {
   const contTablaModelos = el('div', { className: 'tabla-scroll' });
   const panelModelos = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-modelos' },
     el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-modelos', className: 'panel-titulo', text: 'Modelos en encargos cerrados' }),
-      el('span', { className: 'panel-meta', text: 'Promedios por encargo' }),
+      el('h2', { id: 'tit-consumo-modelos', className: 'panel-titulo', text: 'Modelos en jobs cerrados' }),
+      el('span', { className: 'panel-meta', text: 'Promedios por job' }),
     ),
     contTablaModelos,
   );
@@ -190,8 +190,8 @@ export function crearVistaConsumo() {
     contUsoProyecto.append(...filas.map((f) => {
       const registrado = !f.etiqueta.startsWith('(');
       const ayuda = !registrado
-        ? 'Trabajo de Claude en otras carpetas, sin un encargo de Link que diga de qué proyecto era.'
-        : f.claude === 0 ? 'Claude sale en 0 porque no abrió sesiones en esta carpeta ni creó encargos para este proyecto en este periodo.' : '';
+        ? 'Trabajo de Claude en otras carpetas, sin un job de Link que diga de qué proyecto era.'
+        : f.claude === 0 ? 'Claude sale en 0 porque no abrió sesiones en esta carpeta ni creó jobs para este proyecto en este periodo.' : '';
       return el('article', { className: 'uso-proyecto' },
         el('header', {},
           el('h3', { text: registrado ? nombres.get(f.etiqueta) || f.etiqueta : 'Fuera de tus proyectos registrados' }),
@@ -385,7 +385,7 @@ export function crearVistaConsumo() {
 
     limpiar(contTablaModelos);
     if (modelos.length === 0) {
-      contTablaModelos.append(el('p', { className: 'estado-vacio', text: 'Aún no hay encargos aprobados o integrados para comparar modelos.' }));
+      contTablaModelos.append(el('p', { className: 'estado-vacio', text: 'Aún no hay jobs aprobados o integrados para comparar modelos.' }));
       return;
     }
 
@@ -393,12 +393,12 @@ export function crearVistaConsumo() {
       el('thead', null, el('tr', null,
         el('th', { text: 'Tipo' }),
         el('th', { text: 'Modelo' }),
-        el('th', { className: 'num', text: 'Encargos' }),
+        el('th', { className: 'num', text: 'Jobs' }),
         el('th', { className: 'num', text: 'A la primera' }),
         el('th', { className: 'num', text: 'Correcciones' }),
         el('th', { className: 'num', text: 'Terminó Claude' }),
-        el('th', { className: 'num', text: 'Salida / encargo' }),
-        el('th', { className: 'num', text: 'Seg / encargo' }),
+        el('th', { className: 'num', text: 'Salida / job' }),
+        el('th', { className: 'num', text: 'Seg / job' }),
       )),
       el('tbody', null,
         modelos.map((m) => {
@@ -431,7 +431,7 @@ export function crearVistaConsumo() {
             }),
             el('td', {
               className: 'num cifras',
-              title: `${segPorEncargo} s por encargo (${formatearSegundos(m.segundos)} en total)`,
+              title: `${segPorEncargo} s por job (${formatearSegundos(m.segundos)} en total)`,
               text: `${segPorEncargo} s`,
             }),
           );

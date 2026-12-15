@@ -116,7 +116,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
         : el('span', { text: 'Sin origen anotado' }),
       a.encargo ? nodoEncargo : false,
       fecha ? el('span', { text: fecha }) : false,
-      a.tipos.length ? el('span', { text: `Se usa en encargos de ${a.tipos.map((t) => NOMBRE_TIPO[t] || t).join(' y ')}` }) : false,
+      a.tipos.length ? el('span', { text: `Se usa en jobs de ${a.tipos.map((t) => NOMBRE_TIPO[t] || t).join(' y ')}` }) : false,
       el('span', { text: a.ambito ? `Aplica solo a ${a.ambitoNombre}` : 'Aplica a todos los proyectos' }),
     );
   }
@@ -296,7 +296,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
     const vacio = 'Todavía no hay nada anotado.';
 
     const bErrores = conDatos('errores', errores) && bloque({
-      clave: 'errores', titulo: 'Errores que no hay que repetir', ayuda: 'Qué salió mal y cómo evitarlo en el próximo encargo.',
+      clave: 'errores', titulo: 'Errores que no hay que repetir', ayuda: 'Qué salió mal y cómo evitarlo en el próximo job.',
       icono: 'alerta', tono: 'rojo', apuntes: errores, vacio,
     }, aguja);
     const lateral = [
@@ -338,8 +338,8 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
 
     if (filtro === 'todo' && origen === 'todos') {
       const sueltos = [
-        { id: ':modelos', titulo: 'Qué modelo rinde mejor', ayuda: 'Qué modelo conviene usar en cada tipo de encargo, según los resultados medidos.', texto: m.modelos },
-        { id: ':archivadas', titulo: 'Lecciones archivadas', ayuda: 'Ya no se leen en los encargos: se unieron con otra o dejaron de servir.', texto: m.archivadas },
+        { id: ':modelos', titulo: 'Qué modelo rinde mejor', ayuda: 'Qué modelo conviene usar en cada tipo de job, según los resultados medidos.', texto: m.modelos },
+        { id: ':archivadas', titulo: 'Lecciones archivadas', ayuda: 'Ya no se leen en los jobs: se unieron con otra o dejaron de servir.', texto: m.archivadas },
         { id: ':extra', titulo: 'Otras notas generales', ayuda: 'Texto suelto que no está en forma de lista.', texto: m.extra },
       ].filter((s) => s.texto && normalizarTexto(`${s.titulo} ${s.texto}`).includes(aguja));
       if (sueltos.length) {

@@ -1,13 +1,13 @@
 ---
 name: link
-description: Asistente global que planea con Claude, encarga el código a Antigravity (Gemini), lo revisa con pruebas y aprende de los errores en todos los proyectos. Úsala siempre que el usuario mencione Link o /link, pida registrar un proyecto, pida encargar algo a Gemini o Antigravity, o pregunte por consumo de tokens por proyecto o modelo. Úsala también, aunque no la nombre, para cualquier petición de crear, corregir o cambiar código en un proyecto registrado. [Registrados: CerrajeriaJMG (C:/SoftSmith/CerrajeriaJMG), Link (C:/Users/migue/.claude/skills/link), Roomly (C:/Roomly)]
+description: Asistente global que planea con Claude, encarga el código a Antigravity (Gemini), lo revisa con pruebas y aprende de los errores en todos los proyectos. Úsala siempre que el usuario mencione Link, /link o un job o jobs de Link, pida registrar un proyecto, pida encargar algo a Gemini o Antigravity, o pregunte por consumo de tokens por proyecto o modelo. Úsala también, aunque no la nombre, para cualquier petición de crear, corregir o cambiar código en un proyecto registrado. [Registrados: CerrajeriaJMG (C:/SoftSmith/CerrajeriaJMG), Link (C:/Users/migue/.claude/skills/link), Roomly (C:/Roomly)]
 ---
 
 # Link
 
 Claude planea, encarga, revisa y aprende. **Gemini escribe el código.** El usuario decidió que todo cambio de código se delega primero, sea del tamaño que sea; no evalúes si "conviene" ni lo hagas tú por ser pequeño. Claude solo programa cuando Gemini falló el encargo y sus 2 correcciones. Preguntas, análisis y explicaciones no son encargos: respóndelas directo.
 
-Habla con el usuario en español y en lenguaje claro.
+Habla con el usuario en español y en lenguaje claro. Al usuario se le habla de "job" y "jobs"; "encargo" queda solo como nombre interno de comandos y archivos.
 
 El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<carpeta de esta skill>/scripts/link.mjs" <comando>`; sin comando muestra la ayuda. Los datos viven en `~/Link` (`C:\Users\migue\Link`).
 
@@ -15,7 +15,7 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 - **"Registra este proyecto":** sigue [references/registrar.md](references/registrar.md).
 - **Proyecto sin registrar:** ofrece registrarlo; sin registro no hay pruebas ni memoria.
 - **Consumo o avance:** `resumen [--proyecto id]`. Explica lo importante, no pegues la tabla cruda. Los tokens de caché leída cuestan mucho menos que los demás: no los sumes juntos. Orchestrator mezcla modelos y agy solo da el total.
-- **Panel:** si el usuario pide ver el panel, el tablero o "Link en pantalla", ejecuta `panel` y dale la URL `http://127.0.0.1:4777`. Es local; sus acciones son abrir Claude en una terminal para continuar un encargo, retomar una sesión o empezar una nueva (aprobar, integrar y descartar se hacen por chat). Se instala como app desde el navegador (ícono de instalar en la barra de direcciones). Para que arranque con Windows, el usuario ejecuta en su propia terminal `node <carpeta de la skill>/scripts/link.mjs panel --al-iniciar` (`--quitar-inicio` lo revierte). `panel --detener` lo apaga.
+- **Panel:** si el usuario pide ver el panel, el tablero o "Link en pantalla", ejecuta `panel` y dale la URL `http://127.0.0.1:4777`. Es local; sus acciones son actualizar a mano los límites de Claude y abrir Claude en una terminal para continuar un encargo, retomar una sesión o empezar una nueva (aprobar, integrar y descartar se hacen por chat). Se instala como app desde el navegador (ícono de instalar en la barra de direcciones). Para que arranque con Windows, el usuario ejecuta en su propia terminal `node <carpeta de la skill>/scripts/link.mjs panel --al-iniciar` (`--quitar-inicio` lo revierte). `panel --detener` lo apaga.
 - **Bitácora del panel:** al terminar una sesión de trabajo con Link, deja tu mensaje para el inicio del panel. Si tienes `get_usage`, consulta primero los límites del plan de Claude y copia su `plan` dentro de `claude` (la ventana de 5 horas y la semanal), porque el panel no puede leerlos solo. Escribe un JSON con `mensaje` (2 o 3 frases: dónde quedamos y qué conviene hacer ahora), `enfoque` (proyecto y tema, corto), `pendientes` (lo que quedó a la mitad y no es un encargo: los encargos sin cerrar el panel ya los muestra) y `sugerencias` (máximo 4, útiles y concretas). Después ejecuta `saludo --archivo <json>`. Háblale al usuario de tú y con palabras sencillas.
 
 ## Flujo

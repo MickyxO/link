@@ -82,11 +82,11 @@ export function planContinuar(encargo, rutaProyecto, { ubicar = ubicarSesion } =
       modo: 'retomar',
       cwd: sesion.cwd,
       args: ['--resume', encargo.sesion.id, '--fork-session'],
-      descripcion: 'Retoma en una copia la sesión de Claude que trabajó este encargo.',
+      descripcion: 'Retoma en una copia la sesión de Claude que trabajó este job.',
     };
   }
   // Sin «;» ni comillas: Windows Terminal separa comandos con «;».
-  const pedido = `/link Retoma el encargo ${encargo.id}: revisa en qué estado quedó y dime qué falta`;
+  const pedido = `/link Retoma el job ${encargo.id}: revisa en qué estado quedó y dime qué falta`;
   return {
     modo: 'nueva',
     cwd: rutaProyecto,

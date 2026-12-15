@@ -50,7 +50,7 @@ function crearLineaEvento(ev) {
   );
 }
 
-export function crearConsolaActividad({ etiqueta = 'Actividad del encargo' } = {}) {
+export function crearConsolaActividad({ etiqueta = 'Actividad del job' } = {}) {
   const cuerpo = el('div', {
     className: 'consola-cuerpo mono',
     tabindex: '0',
@@ -96,7 +96,7 @@ export function crearConsolaActividad({ etiqueta = 'Actividad del encargo' } = {
 
   function agregarRegistro(encargoId, datos) {
     if (!encargoId) {
-      reiniciar(null, 'Sin encargos recientes.');
+      reiniciar(null, 'Sin jobs recientes.');
       return;
     }
     if (encargoId !== encargoActualId) {

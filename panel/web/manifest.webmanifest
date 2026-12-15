@@ -1,7 +1,7 @@
 {
   "name": "Link — Claude planea, Gemini construye",
   "short_name": "Link",
-  "description": "Panel local de Link: límites de Claude y Gemini, encargos, consumo y memoria.",
+  "description": "Panel local de Link: límites de Claude y Gemini, jobs, consumo y memoria.",
   "id": "/",
   "start_url": "/#/mando",
   "scope": "/",

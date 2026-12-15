@@ -254,11 +254,17 @@ async function trabajar(x, clase, modelo, mensaje) {
   let r;
   try {
     for (let i = 0; ; i++) {
+      const claseIntento = i ? 'continuacion' : clase;
       console.log(`Antigravity trabajando: ${modelo} (${i ? 'continuación' : clase})`);
-      e.estado = 'trabajando'; e.pid = process.pid; guardar();
+      e.estado = 'trabajando';
+      e.pid = process.pid;
+      e.enCurso = { n: e.ejecuciones.length + 1, inicio: ahora(), modelo, clase: claseIntento };
+      guardar();
+      r = null;
       r = await lanzarAgy({ e, p, d, modelo, mensaje });
-      r.clase = i ? 'continuacion' : clase;
+      r.clase = claseIntento;
       e.ejecuciones.push(r);
+      delete e.enCurso;
       registrarEvento({ evento: 'ejecucion', proyecto: p.id, encargo: e.id, tipo: e.tipo, clase: r.clase, modelo, uso: r.uso, segundos: r.segundos, ok: r.ok });
       guardar();
       // Un permiso denegado corta el turno de agy a medias: se le pide seguir, sin gastar una corrección.
@@ -267,6 +273,7 @@ async function trabajar(x, clase, modelo, mensaje) {
     }
   } finally {
     delete e.pid;
+    delete e.enCurso;
     if (!r) guardar();
   }
   const interrumpido = !r.ok || (r.denegados.length && !r.respuesta.trim());

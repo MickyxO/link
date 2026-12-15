@@ -56,12 +56,12 @@ export function resultadoAperturaNueva(ok, datos) {
 function textoEncargosProyecto(enc) {
   const abiertos = Number(enc?.abiertos) || 0;
   const total = Number(enc?.total) || 0;
-  if (total === 0) return { texto: 'Sin encargos', alerta: false };
+  if (total === 0) return { texto: 'Sin jobs', alerta: false };
   if (abiertos > 0) {
     const ab = `${abiertos} ${abiertos === 1 ? 'abierto' : 'abiertos'}`;
     return { texto: `${ab} · ${total} total`, alerta: true };
   }
-  return { texto: `${total} ${total === 1 ? 'encargo' : 'encargos'}`, alerta: false };
+  return { texto: `${total} ${total === 1 ? 'job' : 'jobs'}`, alerta: false };
 }
 
 // ---------- Vista ----------
@@ -112,7 +112,7 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
   const btnVerEncargos = el('button', {
     type: 'button',
     className: 'boton-secundario proyectos-ver-encargos',
-    text: 'Ver encargos',
+    text: 'Ver jobs',
     onClick: () => { if (proyectoElegidoId) abrirProyectoEnEncargos(proyectoElegidoId); },
   });
   const tarjetaCabecera = el('article', { className: 'tarjeta proyectos-cabecera' },
@@ -468,8 +468,8 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
           ? el('button', {
             type: 'button',
             className: 'proyectos-sesion-encargos',
-            text: encargos.length === 1 ? '1 encargo' : `${encargos.length} encargos`,
-            title: `Abrir el último encargo (${ultimoEncargo})`,
+            text: encargos.length === 1 ? '1 job' : `${encargos.length} jobs`,
+            title: `Abrir el último job (${ultimoEncargo})`,
             onClick: () => abrirEncargo(ultimoEncargo),
           })
           : false,

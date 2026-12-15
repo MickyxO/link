@@ -118,6 +118,10 @@ const FORMAS_ICONO = {
     { tag: 'line', x1: '7', y1: '6.3', x2: '7', y2: '10' },
     { tag: 'circle', cx: '7', cy: '4.4', r: '0.6', fill: 'currentColor' },
   ],
+  refrescar: [
+    { tag: 'path', d: 'M11.6 7 A4.6 4.6 0 1 1 10.3 3.7' },
+    { tag: 'polyline', points: '10.9,1.8 10.7,4.2 8.3,4.1' },
+  ],
 };
 
 export function crearIcono(nombre, clase = '') {

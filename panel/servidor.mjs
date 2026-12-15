@@ -11,6 +11,7 @@ import {
   rutaCasa,
   rutaAgy,
   leerJson,
+  guardarJson,
   dirProyecto,
   idsProyectos,
   proyecto,
@@ -28,6 +29,7 @@ import {
   lanzarTerminal,
 } from './continuar.mjs';
 import { sesionesDeProyecto } from './sesiones.mjs';
+import { consultarLimitesClaude } from './limites.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(DIR_PANEL, 'web');
@@ -83,16 +85,184 @@ export function parsearCuota(texto) {
   return limites;
 }
 
-export function resumirEncargo(e) {
+const cacheAvance = new Map();
+
+function archivoRelativoDeCopia(rutaCruda, copia) {
+  const limpio = limpiarObjetivo(rutaCruda, copia);
+  if (!limpio) return null;
+  const norm = limpio.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (!norm || norm === '.' || norm === '.link' || norm.startsWith('.link/')) return null;
+  return norm;
+}
+
+function procesarLineaAvance(entry, linea, copia) {
+  if (!linea.trim()) return;
+  let j;
+  try { j = JSON.parse(linea); } catch { return; }
+
+  if (j.event === 'init') {
+    if (j.init?.model) entry.modeloInit = j.init.model;
+    return;
+  }
+  if (j.event === 'result') {
+    // El usage de result es el acumulado de la conversación: no se suma aquí.
+    entry.activos.clear();
+    return;
+  }
+  if (j.event !== 'step_update') return;
+  const s = j.step_update;
+  if (!s || typeof s !== 'object') return;
+
+  if (s.usage && typeof s.usage === 'object' && s.state !== 'ACTIVE') {
+    entry.uso.input_tokens += Number(s.usage.input_tokens) || 0;
+    entry.uso.output_tokens += Number(s.usage.output_tokens) || 0;
+    entry.uso.thinking_tokens += Number(s.usage.thinking_tokens) || 0;
+    entry.uso.cache_read_tokens += Number(s.usage.cache_read_tokens) || 0;
+  }
+
+  if (!s.tool_name) return;
+  const q = s.tool_info?.parameters || {};
+  const objetivo = limpiarObjetivo(q.CommandLine || q.Path || '', copia);
+
+  if (s.step_index !== undefined && s.step_index !== null) {
+    if (s.state === 'ACTIVE') {
+      entry.activos.delete(s.step_index);
+      entry.activos.set(s.step_index, { herramienta: s.tool_name, objetivo });
+    } else if (s.state === 'DONE' || s.state === 'ERROR') {
+      entry.activos.delete(s.step_index);
+    }
+  }
+
+  if (s.state === 'DONE' || s.state === 'ERROR') {
+    entry.acciones += 1;
+  }
+  if (s.state === 'DONE' && (s.tool_name === 'edit_file' || s.tool_name === 'write_file')) {
+    const rutaRel = archivoRelativoDeCopia(q.Path || q.path || '', copia);
+    if (rutaRel && !entry.archivos.has(rutaRel)) {
+      entry.archivos.set(rutaRel, s.tool_name === 'write_file' ? 'nuevo' : 'modificado');
+    }
+  }
+}
+
+export function avanceEnVivo(d, e, ahoraMs = Date.now()) {
+  const clave = d ? path.resolve(String(d)) : '';
+  const vivo = Boolean(e && e.estado === 'trabajando' && procesoVivo(e.pid));
+  if (!vivo) {
+    if (clave) cacheAvance.delete(clave);
+    return null;
+  }
+
+  const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+  const n = Number.isInteger(e.enCurso?.n) && e.enCurso.n > 0 ? e.enCurso.n : ejecuciones.length + 1;
+  // Evita contar dos veces si el intento ya se guardó en ejecuciones.
+  if (ejecuciones.some((r) => r?.n === n)) {
+    if (clave) cacheAvance.delete(clave);
+    return null;
+  }
+
+  const rutaLog = d ? path.join(d, `agy-${n}.jsonl`) : null;
+  let st = null;
+  if (rutaLog) {
+    try { st = fs.statSync(rutaLog); } catch { st = null; }
+  }
+
+  let entry = clave ? cacheAvance.get(clave) : null;
+  const reiniciar = !entry
+    || entry.n !== n
+    || entry.archivo !== rutaLog
+    || !st
+    || st.size < entry.offset;
+
+  if (reiniciar) {
+    entry = {
+      n,
+      archivo: rutaLog,
+      offset: 0,
+      restoBytes: Buffer.alloc(0),
+      modeloInit: null,
+      uso: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0 },
+      acciones: 0,
+      archivos: new Map(),
+      activos: new Map(),
+    };
+    if (clave) cacheAvance.set(clave, entry);
+  }
+
+  if (st && rutaLog && st.size > entry.offset) {
+    const porLeer = st.size - entry.offset;
+    const buf = Buffer.alloc(porLeer);
+    let totalLeido = 0;
+    const fd = fs.openSync(rutaLog, 'r');
+    try {
+      while (totalLeido < porLeer) {
+        const leido = fs.readSync(fd, buf, totalLeido, porLeer - totalLeido, entry.offset + totalLeido);
+        if (leido <= 0) break;
+        totalLeido += leido;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    entry.offset += totalLeido;
+    if (totalLeido > 0) {
+      const bloque = entry.restoBytes.length
+        ? Buffer.concat([entry.restoBytes, buf.subarray(0, totalLeido)])
+        : buf.subarray(0, totalLeido);
+      // En UTF-8 el byte 0x0A (\n) nunca forma parte de un carácter multibyte:
+      // cortar en el último \n protege tanto líneas incompletas como UTF-8 partido.
+      const ultimoNl = bloque.lastIndexOf(0x0a);
+      if (ultimoNl === -1) {
+        entry.restoBytes = Buffer.from(bloque);
+      } else {
+        const completo = bloque.subarray(0, ultimoNl).toString('utf8');
+        entry.restoBytes = Buffer.from(bloque.subarray(ultimoNl + 1));
+        for (const linea of completo.split(/\r?\n/)) {
+          procesarLineaAvance(entry, linea, e.copia);
+        }
+      }
+    }
+  }
+
+  let inicio = null;
+  if (msDeFecha(e.enCurso?.inicio) !== null) {
+    inicio = e.enCurso.inicio;
+  } else if (st) {
+    const ms = st.birthtimeMs > 0 ? st.birthtimeMs : st.mtimeMs;
+    inicio = new Date(ms).toISOString();
+  } else if (msDeFecha(e.creado) !== null) {
+    inicio = e.creado;
+  }
+
+  const inicioMs = msDeFecha(inicio);
+  const segundos = inicioMs !== null ? Math.max(0, Math.floor((ahoraMs - inicioMs) / 1000)) : 0;
+  const modelo = e.enCurso?.modelo || entry.modeloInit || ejecuciones.at(-1)?.modelo || e.modeloInicial || null;
+  const clase = e.enCurso?.clase || ((Number(e.correcciones) || 0) > 0 ? `correccion-${e.correcciones}` : 'encargo');
+  const actual = entry.activos.size > 0 ? { ...[...entry.activos.values()].at(-1) } : null;
+
+  return {
+    n,
+    modelo,
+    clase,
+    inicio,
+    segundos,
+    uso: { ...entry.uso },
+    acciones: entry.acciones,
+    archivos: [...entry.archivos.entries()].map(([archivo, cambio]) => ({ archivo, cambio })),
+    actual,
+  };
+}
+
+export function resumirEncargo(e, { dir = null, ahoraMs = Date.now() } = {}) {
   const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
   const vivo = e.estado === 'trabajando' && procesoVivo(e.pid);
+  const d = dir || (e?.proyecto && e?.id ? path.join(dirProyecto(e.proyecto), 'encargos', e.id) : null);
+  const avance = d ? avanceEnVivo(d, e, ahoraMs) : null;
   let espera = null;
   if (e.estado === 'aprobado') espera = 'integrar';
   else if (e.estado === 'por-revisar' || e.estado === 'revisado') espera = 'revisar';
   else if (e.estado === 'interrumpido' || (e.estado === 'trabajando' && !vivo)) espera = 'continuar';
   else if (e.estado === 'claude') espera = 'claude';
 
-  // Suma cada ejecución; nunca usa usoAcumulado.
+  // Suma cada ejecución terminada y, si hay intento en curso, su avance en vivo; nunca usa usoAcumulado.
   const uso = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0 };
   let segundos = 0;
   for (const r of ejecuciones) {
@@ -103,6 +273,15 @@ export function resumirEncargo(e) {
     uso.thinking_tokens += r.uso.thinking_tokens || 0;
     uso.cache_read_tokens += r.uso.cache_read_tokens || 0;
   }
+  if (avance) {
+    segundos += avance.segundos || 0;
+    if (avance.uso) {
+      uso.input_tokens += avance.uso.input_tokens || 0;
+      uso.output_tokens += avance.uso.output_tokens || 0;
+      uso.thinking_tokens += avance.uso.thinking_tokens || 0;
+      uso.cache_read_tokens += avance.uso.cache_read_tokens || 0;
+    }
+  }
 
   return {
     id: e.id,
@@ -110,7 +289,7 @@ export function resumirEncargo(e) {
     titulo: e.titulo,
     tipo: e.tipo,
     modeloInicial: e.modeloInicial,
-    modeloActual: ejecuciones.at(-1)?.modelo || e.modeloInicial,
+    modeloActual: avance?.modelo || ejecuciones.at(-1)?.modelo || e.modeloInicial,
     creado: e.creado || null,
     cerrado: e.cerrado || null,
     estado: e.estado,
@@ -120,6 +299,7 @@ export function resumirEncargo(e) {
     segundos,
     uso,
     espera,
+    avance,
   };
 }
 
@@ -291,9 +471,11 @@ function responderJson(req, res, codigo, datos, extras = {}) {
 }
 
 function construirEstado(estadoFondo) {
+  const ahoraMs = Date.now();
   const proyectos = [];
   const encargos = [];
   const encargosCrudos = [];
+  const vivosDirs = new Set();
 
   for (const id of idsProyectos()) {
     let p;
@@ -310,7 +492,9 @@ function construirEstado(estadoFondo) {
       if (e.estado === 'descartado') descartados++;
       const marca = e.integrado || e.cerrado || e.creado || null;
       if (marca && (!ultimo || marca > ultimo)) ultimo = marca;
-      const resumen = resumirEncargo(e);
+      const dEnc = path.join(dirProyecto(id), 'encargos', e.id);
+      const resumen = resumirEncargo(e, { dir: dEnc, ahoraMs });
+      if (resumen.vivo) vivosDirs.add(path.resolve(dEnc));
       encargos.push(resumen);
       encargosCrudos.push({ crudo: e, vivo: resumen.vivo });
     }
@@ -325,8 +509,12 @@ function construirEstado(estadoFondo) {
     });
   }
 
+  // Olvida jobs que ya no están vivos o dejaron de existir.
+  for (const clave of cacheAvance.keys()) {
+    if (!vivosDirs.has(clave)) cacheAvance.delete(clave);
+  }
+
   encargos.sort((a, b) => (b.creado || '').localeCompare(a.creado || '') || b.id.localeCompare(a.id));
-  const ahoraMs = Date.now();
   const bitacora = leerJson(path.join(rutaCasa(), 'saludo.json'), null);
 
   return {
@@ -353,7 +541,7 @@ function msDeFecha(fecha) {
 }
 
 function fechaEnMarcha(e) {
-  const candidatas = [e.creado];
+  const candidatas = [e.creado, e.enCurso?.inicio];
   if (Array.isArray(e.ejecuciones)) {
     for (const r of e.ejecuciones) candidatas.push(r?.fecha);
   }
@@ -394,7 +582,7 @@ function textoDeEncargo(e, vivo, proyectos) {
   const titulo = e.titulo;
   const proyectoNombre = proyectos.find((p) => p?.id === e.proyecto)?.nombre || e.proyecto;
   const ejecuciones = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
-  const modelo = ejecuciones.at(-1)?.modelo || e.modeloInicial;
+  const modelo = e.enCurso?.modelo || ejecuciones.at(-1)?.modelo || e.modeloInicial;
   const correcciones = Number(e.correcciones) || 0;
 
   if (vivo) {
@@ -589,7 +777,7 @@ function leerCuerpoJson(req) {
 function continuarEncargo(id, { lanzar = true } = {}) {
   const m = RE_ENCARGO_ID.exec(id);
   const f = m && path.join(dirProyecto(m[1]), 'encargos', id, 'encargo.json');
-  if (!f || !fs.existsSync(f)) return [404, { error: 'Encargo no encontrado' }];
+  if (!f || !fs.existsSync(f)) return [404, { error: 'Job no encontrado' }];
   const { plan, exe, info } = datosContinuar(leerJson(f));
   if (!plan || !exe) return [409, { error: info.descripcion }];
   const donde = lanzar ? lanzarTerminal(exe, plan) : 'prueba';
@@ -636,11 +824,12 @@ function retomarSesionProyecto(idProyecto, uuid, { lanzar = true } = {}) {
 
 function leerDetalleEncargo(id) {
   const m = RE_ENCARGO_ID.exec(id);
-  if (!m) return { codigo: 400, datos: { error: 'Id de encargo inválido' } };
+  if (!m) return { codigo: 400, datos: { error: 'Id de job inválido' } };
   const d = path.join(dirProyecto(m[1]), 'encargos', id);
   const fEncargo = path.join(d, 'encargo.json');
-  if (!fs.existsSync(fEncargo)) return { codigo: 404, datos: { error: 'Encargo no encontrado' } };
+  if (!fs.existsSync(fEncargo)) return { codigo: 404, datos: { error: 'Job no encontrado' } };
   const encargo = leerJson(fEncargo);
+  const avance = avanceEnVivo(d, encargo);
   const instrucciones = fs.existsSync(path.join(d, 'encargo.md')) ? fs.readFileSync(path.join(d, 'encargo.md'), 'utf8') : '';
   const textosCorreccion = fs.readdirSync(d)
     .map((nombre) => {
@@ -653,7 +842,7 @@ function leerDetalleEncargo(id) {
   const { diff, diffRecortado } = leerDiff(path.join(d, 'cambios.diff'));
   return {
     codigo: 200,
-    datos: { ...encargo, instrucciones, textosCorreccion, diff, diffRecortado, continuar: datosContinuar(encargo).info },
+    datos: { ...encargo, avance, instrucciones, textosCorreccion, diff, diffRecortado, continuar: datosContinuar(encargo).info },
   };
 }
 
@@ -701,7 +890,7 @@ function servirEstatico(req, res, rutaDecodificada) {
   responder(req, res, 200, tipo, fs.readFileSync(realDestino));
 }
 
-export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true, sinLanzar = false } = {}) {
+export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true, sinLanzar = false, consultarLimites = consultarLimitesClaude } = {}) {
   const opcionesServidor = { sinLanzar };
   const estadoFondo = {
     midiendo: false,
@@ -711,10 +900,55 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
 
   let cerrado = false;
   let consultandoCuota = false;
+  let consultaLimitesEnCurso = null;
   let hijoMedir = null;
   let hijoCuota = null;
   let timerMedir = null;
   let timerCuota = null;
+
+  async function actualizarLimitesClaude() {
+    const exe = ubicarClaude();
+    if (!exe) return [409, { error: 'No se encontró Claude Code en esta computadora.' }];
+    if (!consultaLimitesEnCurso) {
+      consultaLimitesEnCurso = (async () => {
+        const res = await consultarLimites(exe);
+        const ventanas = Array.isArray(res) ? res : res?.ventanas;
+        if (!Array.isArray(ventanas) || ventanas.length === 0) {
+          throw new Error('sin-ventanas');
+        }
+        const visto = typeof res?.visto === 'string' && !Number.isNaN(Date.parse(res.visto))
+          ? res.visto
+          : new Date().toISOString();
+
+        // Relee saludo.json justo antes de escribir y solo actualiza el campo claude.
+        // Si el archivo existe pero no se puede leer o no es un objeto JSON válido, no sobrescribe nada.
+        const fSaludo = path.join(rutaCasa(), 'saludo.json');
+        let base = {};
+        if (fs.existsSync(fSaludo)) {
+          const previo = leerJson(fSaludo, null);
+          if (!previo || typeof previo !== 'object' || Array.isArray(previo)) {
+            throw new Error('saludo-invalido');
+          }
+          base = previo;
+        }
+        const claude = {
+          visto,
+          ...(base.claude?.plan !== undefined ? { plan: base.claude.plan } : {}),
+          ventanas,
+        };
+        guardarJson(fSaludo, { ...base, claude });
+        return claude;
+      })().finally(() => {
+        consultaLimitesEnCurso = null;
+      });
+    }
+    try {
+      const claude = await consultaLimitesEnCurso;
+      return [200, { ok: true, claude }];
+    } catch {
+      return [502, { error: 'No se pudieron consultar los límites de Claude.' }];
+    }
+  }
 
   function lanzarMedicion() {
     if (cerrado || estadoFondo.midiendo) return;
@@ -797,6 +1031,10 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       }
 
       if (req.method === 'POST') {
+        if (ruta === '/api/claude/limites') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...await actualizarLimitesClaude());
+        }
         const mCont = /^\/api\/encargos\/([a-z0-9-]+-\d{3,})\/continuar$/.exec(ruta);
         if (mCont) {
           if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
@@ -846,10 +1084,10 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       if (mReg) {
         const id = mReg[1];
         const m = RE_ENCARGO_ID.exec(id);
-        if (!m) return responderJson(req, res, 400, { error: 'Id de encargo inválido' });
+        if (!m) return responderJson(req, res, 400, { error: 'Id de job inválido' });
         const d = path.join(dirProyecto(m[1]), 'encargos', id);
         const fEncargo = path.join(d, 'encargo.json');
-        if (!fs.existsSync(fEncargo)) return responderJson(req, res, 404, { error: 'Encargo no encontrado' });
+        if (!fs.existsSync(fEncargo)) return responderJson(req, res, 404, { error: 'Job no encontrado' });
         const e = leerJson(fEncargo);
         const desde = Number.parseInt(url.searchParams.get('desde') || '0', 10);
         return responderJson(req, res, 200, leerRegistroEncargo(d, e, desde));

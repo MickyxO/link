@@ -44,6 +44,7 @@ const VERBOS_HERRAMIENTA = Object.freeze({
   edit_file: 'Editó',
   write_file: 'Creó',
   run_command: 'Ejecutó',
+  update_steps: 'Actualizó su plan',
 });
 
 export function verboHerramienta(nombre) {

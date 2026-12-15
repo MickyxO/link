@@ -15,22 +15,25 @@ const RUTAS_NAV = [
   { id: 'mando', hash: '#/mando', etiqueta: 'Inicio' },
   { id: 'proyectos', hash: '#/proyectos', etiqueta: 'Proyectos' },
   { id: 'consumo', hash: '#/consumo', etiqueta: 'Consumo' },
-  { id: 'encargos', hash: '#/encargos', etiqueta: 'Encargos' },
+  { id: 'encargos', hash: '#/jobs', etiqueta: 'Jobs' },
   { id: 'memoria', hash: '#/memoria', etiqueta: 'Memoria' },
 ];
 
-function parsearRuta(hash) {
+export function parsearRuta(hash) {
   const limpio = String(hash || '').replace(/^#/, '').trim();
-  if (!limpio || limpio === '/' || limpio === '/mando') return { vista: 'mando', encargoId: null, proyectoId: null };
-  if (limpio === '/proyectos') return { vista: 'proyectos', encargoId: null, proyectoId: null };
+  if (!limpio || limpio === '/' || limpio === '/mando') return { vista: 'mando', encargoId: null, proyectoId: null, redirigir: null };
+  if (limpio === '/proyectos') return { vista: 'proyectos', encargoId: null, proyectoId: null, redirigir: null };
   const mProy = /^\/proyectos\/([a-z0-9-]+)$/.exec(limpio);
-  if (mProy) return { vista: 'proyectos', encargoId: null, proyectoId: mProy[1] };
-  if (limpio === '/consumo') return { vista: 'consumo', encargoId: null, proyectoId: null };
-  if (limpio === '/memoria') return { vista: 'memoria', encargoId: null, proyectoId: null };
-  if (limpio === '/encargos') return { vista: 'encargos', encargoId: null, proyectoId: null };
-  const m = /^\/encargos\/([a-z0-9-]+-\d{3,})$/.exec(limpio);
-  if (m) return { vista: 'encargos', encargoId: m[1], proyectoId: null };
-  return { vista: 'mando', encargoId: null, proyectoId: null };
+  if (mProy) return { vista: 'proyectos', encargoId: null, proyectoId: mProy[1], redirigir: null };
+  if (limpio === '/consumo') return { vista: 'consumo', encargoId: null, proyectoId: null, redirigir: null };
+  if (limpio === '/memoria') return { vista: 'memoria', encargoId: null, proyectoId: null, redirigir: null };
+  if (limpio === '/jobs') return { vista: 'encargos', encargoId: null, proyectoId: null, redirigir: null };
+  const mJob = /^\/jobs\/([a-z0-9-]+-\d{3,})$/.exec(limpio);
+  if (mJob) return { vista: 'encargos', encargoId: mJob[1], proyectoId: null, redirigir: null };
+  if (limpio === '/encargos') return { vista: 'encargos', encargoId: null, proyectoId: null, redirigir: '#/jobs' };
+  const mViejo = /^\/encargos\/([a-z0-9-]+-\d{3,})$/.exec(limpio);
+  if (mViejo) return { vista: 'encargos', encargoId: mViejo[1], proyectoId: null, redirigir: `#/jobs/${mViejo[1]}` };
+  return { vista: 'mando', encargoId: null, proyectoId: null, redirigir: null };
 }
 
 function crearEmblemaLink() {
@@ -57,7 +60,8 @@ function iniciarApp() {
   let notasCargadas = false;
   let pidiendoEstado = false;
   let pidiendoRegistro = false;
-  let pidiendoDetalle = false;
+  let tokenDetalle = 0;
+  let controladorDetalle = null;
   let pidiendoNotas = false;
   let ultimoDetalleEncargo = null;
   let claveDetalleEstado = '';
@@ -73,7 +77,7 @@ function iniciarApp() {
   }
 
   function abrirEncargo(id) {
-    navegar(`#/encargos/${id}`);
+    navegar(`#/jobs/${id}`);
   }
 
   // ----- Barra superior -----
@@ -115,7 +119,7 @@ function iniciarApp() {
 
   function abrirProyectoEnEncargos(proyectoId) {
     vistaEncargos.fijarFiltroProyecto(proyectoId);
-    navegar('#/encargos');
+    navegar('#/jobs');
   }
 
   // ----- Vistas persistentes -----
@@ -124,6 +128,17 @@ function iniciarApp() {
     abrirEncargo,
     abrirProyecto,
     abrirProyectoEnEncargos,
+    alActualizarClaude(claude) {
+      if (ultimoEstado) {
+        ultimoEstado = {
+          ...ultimoEstado,
+          bitacora: { ...(ultimoEstado.bitacora || {}), claude },
+        };
+        reflejarEstadoEnVistas();
+      } else {
+        cargarEstado();
+      }
+    },
   });
   const vistaProyectos = crearVistaProyectos({
     abrirProyecto,
@@ -133,7 +148,7 @@ function iniciarApp() {
   const vistaConsumo = crearVistaConsumo();
   const vistaEncargos = crearVistaEncargos({
     abrirEncargo,
-    volverALista: () => navegar('#/encargos'),
+    volverALista: () => navegar('#/jobs'),
   });
   const vistaMemoria = crearVistaMemoria({
     abrirEncargo,
@@ -195,11 +210,11 @@ function iniciarApp() {
     vistaEncargos.actualizar(ultimoEstado);
     vistaMemoria.actualizarProyectos(ultimoEstado?.proyectos || [], ultimoEstado?.encargos || []);
 
-    // Si estamos viendo un encargo concreto y su estado/ejecuciones cambiaron, refrescar detalle.
+    // Si estamos viendo un job concreto y su estado/ejecuciones cambiaron, refrescar detalle.
     if (rutaActual.vista === 'encargos' && rutaActual.encargoId && ultimoEstado) {
       const resumen = (ultimoEstado.encargos || []).find((e) => e.id === rutaActual.encargoId) || null;
       const nuevaClave = resumen
-        ? `${resumen.estado}|${resumen.vivo ? 1 : 0}|${resumen.correcciones}|${resumen.segundos}|${resumen.espera || ''}`
+        ? `${resumen.estado}|${resumen.vivo ? 1 : 0}|${resumen.correcciones}|${resumen.espera || ''}|${resumen.vivo ? (resumen.avance?.n || 0) : resumen.segundos}`
         : 'sin-resumen';
       if (nuevaClave !== claveDetalleEstado) {
         claveDetalleEstado = nuevaClave;
@@ -289,37 +304,43 @@ function iniciarApp() {
   }
 
   async function cargarDetalleEncargo(id) {
-    if (pidiendoDetalle || !id) return;
-    pidiendoDetalle = true;
+    if (!id) return;
+    const token = ++tokenDetalle;
+    if (controladorDetalle) controladorDetalle.abort();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    controladorDetalle = ctrl;
     try {
-      const resp = await fetch(`/api/encargos/${encodeURIComponent(id)}`, { cache: 'no-store' });
+      const opciones = ctrl ? { cache: 'no-store', signal: ctrl.signal } : { cache: 'no-store' };
+      const resp = await fetch(`/api/encargos/${encodeURIComponent(id)}`, opciones);
+      if (token !== tokenDetalle || rutaActual.encargoId !== id) return;
       if (!resp.ok) {
-        let msg = `No se pudo cargar el encargo (${resp.status})`;
+        let msg = `No se pudo cargar el job (${resp.status})`;
         try {
           const errJson = await resp.json();
           if (errJson?.error) msg = errJson.error;
         } catch { /* ignorar */ }
-        if (rutaActual.encargoId === id) {
+        if (token === tokenDetalle && rutaActual.encargoId === id) {
           vistaEncargos.renderDetalle(ultimoDetalleEncargo?.id === id ? ultimoDetalleEncargo : null, null, { errorCarga: msg });
         }
         return;
       }
       const detalle = await resp.json();
-      if (rutaActual.encargoId === id) {
+      if (token === tokenDetalle && rutaActual.encargoId === id) {
         ultimoDetalleEncargo = detalle;
         const resumen = (ultimoEstado?.encargos || []).find((e) => e.id === id) || null;
         vistaEncargos.renderDetalle(detalle, resumen);
       }
-    } catch {
+    } catch (err) {
+      if (err?.name === 'AbortError' || token !== tokenDetalle) return;
       if (rutaActual.encargoId === id) {
         vistaEncargos.renderDetalle(
           ultimoDetalleEncargo?.id === id ? ultimoDetalleEncargo : null,
           null,
-          { errorCarga: 'Sin conexión al leer el detalle del encargo.' },
+          { errorCarga: 'Sin conexión al leer el detalle del job.' },
         );
       }
     } finally {
-      pidiendoDetalle = false;
+      if (controladorDetalle === ctrl) controladorDetalle = null;
     }
   }
 
@@ -345,6 +366,8 @@ function iniciarApp() {
 
     if (!location.hash) {
       history.replaceState(null, '', '#/mando');
+    } else if (rutaActual.redirigir) {
+      history.replaceState(null, '', rutaActual.redirigir);
     }
 
     for (const [id, nodo] of Object.entries(vistas)) {
@@ -398,10 +421,11 @@ function iniciarApp() {
     }
   });
 
-  // Reloj local y cronómetro del núcleo (sin llamadas de red).
+  // Reloj local y cronómetro en vivo (sin llamadas de red).
   setInterval(() => {
     relojEl.textContent = horaLocalActual();
     vistaMando.tick();
+    vistaEncargos.tick();
   }, 1000);
 
   actualizarTelemetriaBarra();
@@ -410,9 +434,11 @@ function iniciarApp() {
   programarRegistro();
 }
 
-iniciarApp();
+if (typeof document !== 'undefined') {
+  iniciarApp();
+}
 
 // App de escritorio (PWA): guarda la interfaz para abrir aunque el servidor esté apagado.
-if ('serviceWorker' in navigator && window.isSecureContext) {
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && window.isSecureContext) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 }

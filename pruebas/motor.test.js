@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LINK_MJS = path.join(RAIZ, 'scripts', 'link.mjs');
@@ -163,5 +163,155 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
 
     // El servidor ya no responde.
     await assert.rejects(() => fetch(`http://127.0.0.1:${puerto}/api/salud`));
+  });
+
+  it('encargar guarda enCurso mientras trabaja y lo borra al terminar y al fallar agy', async () => {
+    const repo = path.join(base, 'repo-encargo');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => {
+      const r = spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr || r.stdout);
+    };
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Demo\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+
+    const reg = spawnSync(process.execPath, [LINK_MJS, 'registrar', '--id', 'demo', '--ruta', repo], {
+      env: envHijo,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(reg.status, 0, reg.stderr);
+
+    const fInstr = path.join(base, 'instrucciones.md');
+    fs.writeFileSync(fInstr, '# Encargo de prueba\n\nInstrucciones suficientemente largas para pasar la validación mínima del motor de Link en esta prueba automatizada.\n');
+
+    // Precarga que redirige solo spawn(LINK_AGY, ...) a un script Node simulado, sin modificar scripts/link.mjs.
+    const fHook = path.join(base, 'hook-agy.mjs');
+    fs.writeFileSync(fHook, [
+      "import childProcess from 'node:child_process';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      'const spawnReal = childProcess.spawn;',
+      'childProcess.spawn = function spawnSimulado(cmd, args, opts) {',
+      '  if (cmd === process.env.LINK_AGY && process.env.LINK_FAKE_AGY_JS) {',
+      '    return spawnReal.call(this, process.execPath, [process.env.LINK_FAKE_AGY_JS, ...(args || [])], opts);',
+      '  }',
+      '  return spawnReal.call(this, cmd, args, opts);',
+      '};',
+      'syncBuiltinESMExports();',
+    ].join('\n'));
+
+    const fFakeAgy = path.join(base, 'fake-agy.mjs');
+    fs.writeFileSync(fFakeAgy, [
+      "import fs from 'node:fs';",
+      'const listo = process.env.LINK_FAKE_LISTO;',
+      'const seguir = process.env.LINK_FAKE_SEGUIR;',
+      'const modo = process.env.LINK_FAKE_MODO || "ok";',
+      'if (listo) fs.writeFileSync(listo, "1");',
+      'const limite = Date.now() + 8000;',
+      'while (seguir && !fs.existsSync(seguir) && Date.now() < limite) {',
+      '  await new Promise((r) => setTimeout(r, 20));',
+      '}',
+      'if (modo === "ok") {',
+      '  console.log(JSON.stringify({ event: "init", conversation_id: "conv-1", init: { model: "gemini-4-neon-high" } }));',
+      '  console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Listo", usage: { input_tokens: 10, output_tokens: 5, thinking_tokens: 0, cache_read_tokens: 0 } } }));',
+      '  process.exit(0);',
+      '} else {',
+      '  console.error("fallo simulado de agy");',
+      '  process.exit(1);',
+      '}',
+    ].join('\n'));
+
+    const esperarArchivo = async (ruta, maxMs = 8000) => {
+      const limite = Date.now() + maxMs;
+      while (!fs.existsSync(ruta)) {
+        if (Date.now() >= limite) throw new Error(`No apareció ${ruta}`);
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    };
+
+    const ejecutarEncargar = async ({ idEsperado, modo, titulo }) => {
+      const fListo = path.join(base, `listo-${idEsperado}.flag`);
+      const fSeguir = path.join(base, `seguir-${idEsperado}.flag`);
+      const fEncargo = path.join(home, 'proyectos', 'demo', 'encargos', idEsperado, 'encargo.json');
+
+      const hijo = spawn(process.execPath, [
+        '--import', pathToFileURL(fHook).href,
+        LINK_MJS, 'encargar',
+        '--proyecto', 'demo',
+        '--titulo', titulo,
+        '--tipo', 'codigo',
+        '--modelo', 'gemini-4-neon-high',
+        '--instrucciones', fInstr,
+      ], {
+        env: {
+          ...envHijo,
+          LINK_FAKE_AGY_JS: fFakeAgy,
+          LINK_FAKE_LISTO: fListo,
+          LINK_FAKE_SEGUIR: fSeguir,
+          LINK_FAKE_MODO: modo,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+
+      let stderr = '';
+      hijo.stderr.on('data', (t) => { stderr += t; });
+      const cerrado = new Promise((resolve, reject) => {
+        hijo.on('error', reject);
+        hijo.on('close', (codigo) => resolve(codigo));
+      });
+
+      try {
+        await esperarArchivo(fListo);
+        const enMarcha = JSON.parse(fs.readFileSync(fEncargo, 'utf8'));
+        assert.equal(enMarcha.estado, 'trabajando');
+        assert.ok(Number.isInteger(enMarcha.pid) && enMarcha.pid > 0);
+        assert.equal(enMarcha.enCurso?.n, 1);
+        assert.equal(typeof enMarcha.enCurso?.inicio, 'string');
+        assert.equal(Number.isNaN(Date.parse(enMarcha.enCurso.inicio)), false);
+        assert.equal(enMarcha.enCurso?.modelo, 'gemini-4-neon-high');
+        assert.equal(enMarcha.enCurso?.clase, 'encargo');
+      } finally {
+        fs.writeFileSync(fSeguir, '1');
+      }
+
+      const codigo = await cerrado;
+      assert.equal(codigo, 0, stderr);
+      return JSON.parse(fs.readFileSync(fEncargo, 'utf8'));
+    };
+
+    // Caso 1: agy termina bien -> enCurso y pid se borran.
+    const ok = await ejecutarEncargar({ idEsperado: 'demo-001', modo: 'ok', titulo: 'Caso ok' });
+    assert.equal(ok.estado, 'por-revisar');
+    assert.equal('enCurso' in ok, false);
+    assert.equal('pid' in ok, false);
+    assert.equal(ok.ejecuciones.length, 1);
+
+    // Caso 2: agy falla con código 1 -> enCurso estaba en marcha y se borra al terminar.
+    const fallo = await ejecutarEncargar({ idEsperado: 'demo-002', modo: 'error', titulo: 'Caso fallo' });
+    assert.equal(fallo.estado, 'interrumpido');
+    assert.equal('enCurso' in fallo, false);
+    assert.equal('pid' in fallo, false);
+    assert.equal(fallo.ejecuciones.length, 1);
+    assert.equal(fallo.ejecuciones[0].ok, false);
+
+    // Caso 3: agy inexistente (error de spawn ENOENT) -> enCurso y pid tampoco quedan colgados.
+    const sinAgy = spawnSync(process.execPath, [
+      LINK_MJS, 'encargar',
+      '--proyecto', 'demo',
+      '--titulo', 'Caso ENOENT',
+      '--tipo', 'codigo',
+      '--modelo', 'gemini-4-neon-high',
+      '--instrucciones', fInstr,
+    ], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(sinAgy.status, 0, sinAgy.stderr);
+    const enoent = JSON.parse(fs.readFileSync(path.join(home, 'proyectos', 'demo', 'encargos', 'demo-003', 'encargo.json'), 'utf8'));
+    assert.equal(enoent.estado, 'interrumpido');
+    assert.equal('enCurso' in enoent, false);
+    assert.equal('pid' in enoent, false);
   });
 });

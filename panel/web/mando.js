@@ -2,6 +2,7 @@
 // Todo se arma con nodos (sin HTML en texto) y solo se redibuja la parte cuyos datos cambiaron.
 import { el, svgEl, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
 import { crearConsolaActividad } from './consola.js';
+import { resumirUltimoEncargo, crearBloqueAvance } from './avance.js';
 import {
   infoEstado,
   calcularResumenKpis,
@@ -12,6 +13,8 @@ import {
   fechaLocalIso,
   sumarDias,
 } from './util.js';
+
+export { resumirUltimoEncargo };
 
 // ---------- Funciones puras (se prueban en pruebas/web.test.js) ----------
 
@@ -49,7 +52,7 @@ export function construirLimites(estado, ahoraMs = Date.now()) {
       nombre,
       usado: reiniciado ? null : w.usado,
       reinicia: w.reinicia,
-      nota: reiniciado ? 'Ya se reinició; Claude lo actualiza al volver' : `Anotado ${formatearRelativo(vistoClaude, ahoraMs).toLowerCase()}`,
+      nota: reiniciado ? 'Ya se reinició; pulsa Actualizar' : `Anotado ${formatearRelativo(vistoClaude, ahoraMs).toLowerCase()}`,
     };
   };
   const g = extraerCuotaGemini(estado?.cuota);
@@ -82,72 +85,6 @@ export function calcularDelegacion(consumo, hoy = fechaLocalIso()) {
   }
   const total = claude + gemini;
   return { claude, gemini, claudeHoy, geminiHoy, porcentaje: total > 0 ? Math.round((gemini / total) * 100) : null };
-}
-
-// Traduce un encargo a una historia corta: etapas, qué hizo Gemini, qué archivos tocó y si pasó las pruebas.
-const ETAPAS = ['Encargado', 'Gemini programa', 'Claude revisa', 'Aprobado', 'Integrado'];
-const ETAPA_DE = {
-  'fallo-preparacion': 0, preparando: 0, trabajando: 1, interrumpido: 1, 'por-revisar': 2, revisado: 2,
-  claude: 2, aprobado: 3, integrado: 4, descartado: 2,
-};
-
-const duracion = (seg) => {
-  const s = Math.max(0, Math.round(Number(seg) || 0));
-  if (s < 60) return `${s} s`;
-  const m = Math.floor(s / 60);
-  return m < 60 ? `${m} min ${String(s % 60).padStart(2, '0')} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
-};
-
-export function resumirUltimoEncargo(d, { vivo = false } = {}) {
-  if (!d) return null;
-  const ejec = Array.isArray(d.ejecuciones) ? d.ejecuciones : [];
-  const revision = Array.isArray(d.revisiones) ? d.revisiones.at(-1) : null;
-  const segundos = ejec.reduce((t, r) => t + (Number(r?.segundos) || 0), 0);
-  const modelo = ejec.at(-1)?.modelo || d.modeloInicial || 'Gemini';
-  const correcciones = Number(d.correcciones) || 0;
-  const actual = ETAPA_DE[d.estado] ?? 0;
-  const nPruebas = revision?.verificaciones?.length || 0;
-  const QUIEN = ['Claude escribe el pedido', 'Gemini escribe el código', 'Claude revisa y prueba', 'Claude da el visto bueno', 'Se copia a tu proyecto'];
-  const HECHO = [
-    'Pedido listo',
-    `Tardó ${duracion(segundos)}`,
-    nPruebas ? `${nPruebas} ${nPruebas > 1 ? 'comprobaciones' : 'comprobación'}` : 'Revisado',
-    correcciones === 0 ? 'A la primera' : `Tras ${correcciones} ${correcciones > 1 ? 'correcciones' : 'corrección'}`,
-    'Ya está en el proyecto',
-  ];
-  const AHORA = ['Preparando', 'Programando ahora', 'Revisando ahora', 'Espera tu sí', 'Integrando'];
-  const etapas = ETAPAS.map((nombre, i) => {
-    const estado = d.estado === 'descartado' && i === 2 ? 'fallo'
-      : i < actual ? 'hecho' : i === actual ? (d.estado === 'integrado' ? 'hecho' : 'actual') : 'pendiente';
-    const detalle = estado === 'hecho' ? HECHO[i] : estado === 'actual' ? AHORA[i] : estado === 'fallo' ? 'Descartado' : 'Pendiente';
-    return { nombre: i === 2 && d.estado === 'claude' ? 'Lo termina Claude' : nombre, estado, detalle, quien: QUIEN[i] };
-  });
-  const hechas = etapas.filter((e) => e.estado === 'hecho').length;
-
-  let frase;
-  if (vivo || d.estado === 'trabajando') frase = `Gemini (${modelo}) está programando ahora mismo; lleva ${duracion(segundos)}.`;
-  else if (d.estado === 'interrumpido') frase = `Gemini se detuvo a la mitad tras ${duracion(segundos)}. Se puede continuar.`;
-  else if (d.estado === 'descartado') frase = 'Claude lo descartó: el resultado no servía.';
-  else if (d.estado === 'fallo-preparacion') frase = 'No se pudo preparar la copia del proyecto para trabajar.';
-  else {
-    const intento = correcciones === 0 ? 'a la primera' : `con ${correcciones} ${correcciones > 1 ? 'correcciones' : 'corrección'} de Claude`;
-    const cierre = {
-      'por-revisar': 'Falta que Claude lo revise.',
-      revisado: 'Claude lo revisó y falta su veredicto.',
-      claude: 'Gemini no lo logró en dos intentos: lo termina Claude.',
-      aprobado: 'Claude lo aprobó; falta tu sí para integrarlo al proyecto.',
-      integrado: 'Claude lo aprobó y ya está integrado en el proyecto.',
-    }[d.estado] || '';
-    frase = `Gemini (${modelo}) trabajó ${duracion(segundos)} y lo entregó ${intento}. ${cierre}`.trim();
-  }
-
-  const NOMBRE = { A: 'nuevo', M: 'modificado', D: 'borrado', R: 'renombrado' };
-  const archivos = (revision?.archivos || []).map((a) => ({ archivo: a.archivo, cambio: NOMBRE[a.estado?.[0]] || 'cambiado' }));
-  const pruebas = (revision?.verificaciones || []).map((v) => ({
-    nombre: v.nombre,
-    estado: v.ok ? 'pasa' : v.pasabaAntes === false ? 'ya-fallaba' : 'falla',
-  }));
-  return { frase, etapas, hechas, archivos, pruebas, segundos };
 }
 
 export function nivelUso(usado) {
@@ -188,7 +125,7 @@ function logoGemini() {
 
 // ---------- Vista ----------
 
-export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEncargos }) {
+export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEncargos, alActualizarClaude }) {
   const raiz = el('section', { className: 'vista-mando vista-inicio', 'aria-label': 'Inicio' });
 
   // Mensaje de Link: saludo corto, enfoque actual y lo que dejó anotado.
@@ -234,13 +171,15 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   const tarjetaProyectos = el('article', { className: 'tarjeta tarjeta-proyectos', 'aria-labelledby': 'tit-proyectos' }, cabecera('tit-proyectos', 'enlace', 'Proyectos', 'azul'), listaProyectos);
   const tarjetaIdeas = el('article', { className: 'tarjeta tarjeta-ideas', 'aria-labelledby': 'tit-ideas' }, cabecera('tit-ideas', 'chispa', 'Sugerencias de Link', 'violeta'), listaIdeas);
 
-  // Último encargo con su actividad.
-  const consola = crearConsolaActividad({ etiqueta: 'Actividad del encargo' });
+  // Último job con su actividad.
+  const consola = crearConsolaActividad({ etiqueta: 'Actividad del job' });
   const tituloActividad = el('button', { type: 'button', className: 'boton-enlace actividad-encargo' });
   const insigniaActividad = el('span', { className: 'actividad-insignia' });
   let encargoConsolaId = null;
+  let abiertoAutoPorId = null;
+  let detalleResumen = null;
   tituloActividad.addEventListener('click', () => { if (encargoConsolaId) abrirEncargo(encargoConsolaId); });
-  const resumenActividad = el('div', { className: 'encargo-resumen' });
+  const bloqueAvance = crearBloqueAvance();
   const detallePasos = el('details', { className: 'encargo-pasos' },
     el('summary', { text: 'Ver paso a paso lo que hizo Gemini' }),
     el('p', { className: 'encargo-leyenda', text: 'Cada línea es una acción de Gemini: «Leyó» abrió un archivo, «Creó» o «Editó» cambió código y «Ejecutó» corrió un comando (por ejemplo las pruebas). #1 es el primer intento y #2 una corrección.' }),
@@ -248,15 +187,20 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   );
   const tarjetaActividad = el('article', { className: 'tarjeta tarjeta-actividad', 'aria-labelledby': 'tit-actividad' },
     el('div', { className: 'actividad-cabecera' },
-      cabecera('tit-actividad', 'pulso', 'Último encargo'),
+      cabecera('tit-actividad', 'pulso', 'Último job'),
       insigniaActividad,
     ),
     tituloActividad,
-    resumenActividad,
+    bloqueAvance.elemento,
     detallePasos,
   );
 
   raiz.append(heroe, seccionCifras, rejillaLimites, tarjetaSigue, tarjetaProyectos, tarjetaIdeas, tarjetaActividad);
+
+  let ultimoEstadoLocal = null;
+  let ultimoAhoraMs = Date.now();
+  let consultandoLimites = false;
+  let errorLimites = null;
 
   const firmas = {};
   const cambio = (clave, valor) => {
@@ -265,6 +209,39 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     firmas[clave] = f;
     return true;
   };
+
+  async function actualizarLimitesClaude() {
+    if (consultandoLimites) return;
+    consultandoLimites = true;
+    errorLimites = null;
+    pintarLimites(ultimoEstadoLocal, ultimoAhoraMs);
+    let actualizado = false;
+    try {
+      const r = await fetch('/api/claude/limites', {
+        method: 'POST',
+        headers: { 'X-Link': '1' },
+      });
+      const datos = await r.json().catch(() => ({}));
+      if (!r.ok || !datos?.ok || !datos?.claude) {
+        errorLimites = datos?.error || 'No se pudieron consultar los límites de Claude.';
+      } else {
+        errorLimites = null;
+        actualizado = true;
+        if (ultimoEstadoLocal) {
+          ultimoEstadoLocal = {
+            ...ultimoEstadoLocal,
+            bitacora: { ...(ultimoEstadoLocal.bitacora || {}), claude: datos.claude },
+          };
+        }
+        alActualizarClaude?.(datos.claude);
+      }
+    } catch {
+      errorLimites = 'Sin conexión con el panel.';
+    } finally {
+      consultandoLimites = false;
+      pintarLimites(ultimoEstadoLocal, actualizado ? Date.now() : ultimoAhoraMs);
+    }
+  }
 
   function pintarHeroe(estado, ahoraMs) {
     const m = estado?.mensaje !== undefined ? estado.mensaje : (estado?.bitacora || null);
@@ -280,7 +257,8 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   function pintarLimites(estado, ahoraMs) {
     const limites = construirLimites(estado, ahoraMs);
     const plan = estado?.bitacora?.claude?.plan || null;
-    if (!cambio('limites', [limites, plan, Math.floor(ahoraMs / 60000)])) return;
+    if (!cambio('limites', [limites, plan, consultandoLimites, errorLimites, Math.floor(ahoraMs / 60000)])) return;
+    const teniaFocoBoton = typeof document !== 'undefined' && document.activeElement?.dataset?.accion === 'actualizar-claude';
     limpiar(rejillaLimites);
     for (const proveedor of ['Claude', 'Gemini']) {
       const ventanas = limites.filter((l) => l.proveedor === proveedor);
@@ -305,18 +283,45 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
           el('div', { className: 'uso-reinicio', text: falta || (l.usado === null ? l.nota : '') }),
         );
       });
+      const pie = proveedor === 'Claude'
+        ? el('div', { className: 'uso-pie' },
+          el('div', { className: 'uso-pie-fila' },
+            el('p', { className: 'uso-nota', text: nota }),
+            el('div', { className: 'uso-accion' },
+              el('span', { className: 'uso-ayuda', text: 'No gasta tokens' }),
+              el('button', {
+                type: 'button',
+                className: 'boton-secundario uso-boton-actualizar',
+                'aria-disabled': consultandoLimites ? 'true' : false,
+                dataset: { accion: 'actualizar-claude' },
+                title: 'No gasta tokens',
+                onClick: actualizarLimitesClaude,
+              },
+                crearIcono('refrescar', consultandoLimites ? 'icono-girando' : ''),
+                el('span', { text: consultandoLimites ? 'Consultando…' : 'Actualizar' }),
+              ),
+            ),
+          ),
+          errorLimites ? el('p', { className: 'uso-error', role: 'status', text: errorLimites }) : false,
+        )
+        : el('p', { className: 'uso-nota', text: nota });
+
       rejillaLimites.append(el('article', { className: `tarjeta uso-tarjeta uso-${proveedor.toLowerCase()}` },
         el('div', { className: 'uso-cabecera' },
           proveedor === 'Claude' ? logoClaude() : logoGemini(),
           el('div', { className: 'uso-titulos' },
             el('h2', { className: 'uso-nombre', text: proveedor }),
-            el('span', { className: 'uso-sub', text: proveedor === 'Claude' ? 'Planea y revisa' : 'Programa los encargos' }),
+            el('span', { className: 'uso-sub', text: proveedor === 'Claude' ? 'Planea y revisa' : 'Programa los jobs' }),
           ),
           proveedor === 'Claude' && plan ? el('span', { className: 'chip', text: `Plan ${plan}` }) : el('span', { className: 'chip', text: 'Antigravity' }),
         ),
         el('div', { className: 'uso-filas' }, ...filas),
-        el('p', { className: 'uso-nota', text: nota }),
+        pie,
       ));
+    }
+    if (teniaFocoBoton) {
+      const btn = rejillaLimites.querySelector('button[data-accion="actualizar-claude"]');
+      if (btn) btn.focus({ preventScroll: true });
     }
   }
 
@@ -336,8 +341,8 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
       const partes = [];
       if (corregidos) partes.push(`${corregidos} ${corregidos > 1 ? 'necesitaron' : 'necesitó'} que Claude pidiera correcciones`);
       partes.push(k.claude ? `${k.claude} ${k.claude > 1 ? 'los terminó' : 'lo terminó'} Claude` : 'Claude no tuvo que terminar ninguno');
-      cPrimera.detalle.textContent = k.cerrados > 0 ? `${partes.join('. ')}.` : 'Aún no hay encargos terminados';
-      cPrimera.nodo.title = 'De los encargos terminados, cuántos aprobó Claude sin pedirle a Gemini ninguna corrección.';
+      cPrimera.detalle.textContent = k.cerrados > 0 ? `${partes.join('. ')}.` : 'Aún no hay jobs terminados';
+      cPrimera.nodo.title = 'De los jobs terminados, cuántos aprobó Claude sin pedirle a Gemini ninguna corrección.';
     }
   }
 
@@ -402,20 +407,41 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
     const objetivo = encargos.find((e) => e.vivo) || encargos[0] || null;
     encargoConsolaId = objetivo ? objetivo.id : null;
-    if (!cambio('actividad', objetivo ? [objetivo.id, objetivo.titulo, objetivo.vivo, objetivo.estado] : null)) return;
-    limpiar(insigniaActividad);
-    if (!objetivo) {
-      tituloActividad.hidden = true;
-      consola.reiniciar(null, 'Sin encargos recientes.');
+    const cambioCabecera = cambio('actividad', objetivo
+      ? [objetivo.id, objetivo.titulo, objetivo.vivo, objetivo.estado, objetivo.correcciones]
+      : null);
+
+    if (cambioCabecera) {
+      limpiar(insigniaActividad);
+      if (!objetivo) {
+        tituloActividad.hidden = true;
+        detalleResumen = null;
+        bloqueAvance.limpiar();
+        consola.reiniciar(null, 'Sin jobs recientes.');
+        return;
+      }
+      if (detalleResumen?.id !== objetivo.id) detalleResumen = null;
+      tituloActividad.hidden = false;
+      tituloActividad.textContent = `${objetivo.titulo} · ${objetivo.id}`;
+      tituloActividad.title = 'Abrir el job completo';
+      const meta = infoEstado(objetivo.estado, objetivo.vivo);
+      insigniaActividad.append(crearInsigniaEstado(meta.icono, objetivo.vivo ? 'En vivo' : meta.etiqueta, objetivo.vivo ? 'activo' : meta.tono));
+      if (objetivo.vivo && abiertoAutoPorId !== objetivo.id) {
+        abiertoAutoPorId = objetivo.id;
+        detallePasos.open = true;
+      }
+      if (objetivo.vivo) {
+        const base = detalleResumen?.id === objetivo.id ? detalleResumen : objetivo;
+        bloqueAvance.actualizar(resumirUltimoEncargo(base, { vivo: true, avance: objetivo.avance || null }));
+      }
+      cargarResumen(objetivo);
       return;
     }
-    tituloActividad.hidden = false;
-    tituloActividad.textContent = `${objetivo.titulo} · ${objetivo.id}`;
-    tituloActividad.title = 'Abrir el encargo completo';
-    const meta = infoEstado(objetivo.estado, objetivo.vivo);
-    insigniaActividad.append(crearInsigniaEstado(meta.icono, objetivo.vivo ? 'En vivo' : meta.etiqueta, objetivo.vivo ? 'activo' : meta.tono));
-    if (objetivo.vivo) detallePasos.open = true;
-    cargarResumen(objetivo);
+
+    if (objetivo?.vivo && cambio('actividad-vivo', objetivo.avance || null)) {
+      const base = detalleResumen?.id === objetivo.id ? detalleResumen : objetivo;
+      bloqueAvance.actualizar(resumirUltimoEncargo(base, { vivo: true, avance: objetivo.avance || null }));
+    }
   }
 
   let pedidoResumen = 0;
@@ -427,58 +453,16 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
       if (r.ok) detalle = await r.json();
     } catch { /* sin conexión: se queda el resumen anterior */ }
     if (n !== pedidoResumen) return;
-    pintarResumen(resumirUltimoEncargo(detalle || objetivo, { vivo: objetivo.vivo }));
-  }
-
-  function pintarResumen(r) {
-    limpiar(resumenActividad);
-    if (!r) return;
-    const lista = el('ol', { className: 'encargo-etapas', 'aria-label': `Etapas del encargo: ${r.hechas} de ${r.etapas.length} completas` });
-    r.etapas.forEach((e, i) => {
-      const marca = e.estado === 'hecho' ? crearIcono('check')
-        : e.estado === 'fallo' ? crearIcono('cruz')
-          : el('span', { text: String(i + 1) });
-      lista.append(el('li', { className: `etapa etapa-${e.estado}`, title: e.quien },
-        el('span', { className: 'etapa-marca', 'aria-hidden': 'true' }, marca),
-        el('span', { className: 'etapa-texto' },
-          el('span', { className: 'etapa-nombre', text: e.nombre }),
-          el('span', { className: 'etapa-detalle', text: e.detalle }),
-        ),
-      ));
-    });
-    const etapas = el('div', { className: 'encargo-progreso' },
-      el('div', { className: 'progreso-cabecera' },
-        el('span', { text: 'Recorrido del encargo' }),
-        el('span', { className: 'progreso-cuenta cifras', text: `${r.hechas} de ${r.etapas.length} etapas` }),
-      ),
-      lista,
-    );
-    const columnas = el('div', { className: 'encargo-columnas' });
-    if (r.archivos.length) {
-      columnas.append(el('div', { className: 'encargo-bloque' },
-        el('h3', { className: 'encargo-subtitulo', text: `Archivos que cambió (${r.archivos.length})` }),
-        el('ul', { className: 'encargo-archivos' }, ...r.archivos.slice(0, 8).map((a) => el('li', {},
-          el('span', { className: `archivo-cambio cambio-${a.cambio}`, text: a.cambio }),
-          el('span', { className: 'mono', text: a.archivo }),
-        ))),
-        r.archivos.length > 8 ? el('p', { className: 'encargo-mas', text: `y ${r.archivos.length - 8} más` }) : false,
-      ));
-    }
-    if (r.pruebas.length) {
-      const texto = { pasa: 'pasa', falla: 'falla', 'ya-fallaba': 'ya fallaba antes' };
-      columnas.append(el('div', { className: 'encargo-bloque' },
-        el('h3', { className: 'encargo-subtitulo', text: 'Comprobaciones de Claude' }),
-        el('ul', { className: 'encargo-pruebas' }, ...r.pruebas.map((p) => el('li', { className: `prueba-${p.estado}` },
-          crearIcono(p.estado === 'pasa' ? 'check' : 'alerta'),
-          el('span', { text: `${p.nombre}: ${texto[p.estado]}` }),
-        ))),
-      ));
-    }
-    resumenActividad.append(etapas, el('p', { className: 'encargo-frase', text: r.frase }), columnas.childElementCount ? columnas : false);
+    if (detalle) detalleResumen = detalle;
+    const fuente = detalle || objetivo;
+    const avance = objetivo.vivo ? (objetivo.avance || detalle?.avance || null) : null;
+    bloqueAvance.actualizar(resumirUltimoEncargo(fuente, { vivo: objetivo.vivo, avance }));
   }
 
   function actualizar(estado) {
+    ultimoEstadoLocal = estado;
     const ahoraMs = Date.parse(estado?.ahora || '') || Date.now();
+    ultimoAhoraMs = ahoraMs;
     const hoy = fechaLocalIso(new Date(ahoraMs));
     pintarHeroe(estado, ahoraMs);
     pintarLimites(estado, ahoraMs);
@@ -491,7 +475,9 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   return {
     elemento: raiz,
     actualizar,
-    tick() {},
+    tick() {
+      bloqueAvance.tick();
+    },
     finalizarArranque() {},
     obtenerEncargoConsola: () => encargoConsolaId,
     consola,

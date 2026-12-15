@@ -270,6 +270,7 @@ describe('funciones puras de la interfaz web de Link', () => {
     assert.equal(verboHerramienta('edit_file'), 'Editó');
     assert.equal(verboHerramienta('write_file'), 'Creó');
     assert.equal(verboHerramienta('run_command'), 'Ejecutó');
+    assert.equal(verboHerramienta('update_steps'), 'Actualizó su plan');
     assert.equal(verboHerramienta('search_web'), 'search_web');
 
     const cuota = extraerCuotaGemini({
@@ -581,7 +582,7 @@ describe('inicio: recorrido del encargo', async () => {
     const r = resumirUltimoEncargo({ estado: 'aprobado', correcciones: 0, ejecuciones: [{ segundos: 77 }],
       revisiones: [{ verificaciones: [{ nombre: 'pruebas', ok: true }, { nombre: 'sintaxis', ok: true }] }] });
     assert.equal(r.hechas, 3);
-    assert.deepEqual(r.etapas.map((e) => e.detalle), ['Pedido listo', 'Tardó 1 min 17 s', '2 comprobaciones', 'Espera tu sí', 'Pendiente']);
+    assert.deepEqual(r.etapas.map((e) => e.detalle), ['Listo', 'Tardó 1 min 17 s', '2 comprobaciones', 'Espera tu sí', 'Pendiente']);
   });
 });
 
