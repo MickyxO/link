@@ -1,6 +1,6 @@
 ---
 name: link
-description: Asistente global que planea con Claude, encarga el código a Antigravity (Gemini), lo revisa con pruebas y aprende de los errores en todos los proyectos. Úsala siempre que el usuario mencione Link o /link, pida registrar un proyecto, pida encargar algo a Gemini o Antigravity, o pregunte por consumo de tokens por proyecto o modelo. Úsala también, aunque no la nombre, para cualquier petición de crear, corregir o cambiar código en un proyecto registrado. [Registrados: CerrajeriaJMG (C:/SoftSmith/CerrajeriaJMG), Link (C:/Users/migue/.claude/skills/link)]
+description: Asistente global que planea con Claude, encarga el código a Antigravity (Gemini), lo revisa con pruebas y aprende de los errores en todos los proyectos. Úsala siempre que el usuario mencione Link o /link, pida registrar un proyecto, pida encargar algo a Gemini o Antigravity, o pregunte por consumo de tokens por proyecto o modelo. Úsala también, aunque no la nombre, para cualquier petición de crear, corregir o cambiar código en un proyecto registrado. [Registrados: CerrajeriaJMG (C:/SoftSmith/CerrajeriaJMG), Link (C:/Users/migue/.claude/skills/link), Roomly (C:/Roomly)]
 ---
 
 # Link
