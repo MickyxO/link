@@ -10,6 +10,9 @@ import {
   formatearFechaHora,
   sumarUsoEjecuciones,
   parsearDiffPorArchivo,
+  agruparEncargos,
+  proveedorDeModelo,
+  formatearRelativo,
 } from './util.js';
 
 const ESTADOS_FILTRO = [
@@ -76,7 +79,7 @@ export function crearVistaEncargos({ abrirEncargo, volverALista }) {
   );
 
   const contadorLista = el('span', { className: 'panel-meta cifras' });
-  const contTablaLista = el('div', { className: 'tabla-scroll' });
+  const contTablaLista = el('div', { className: 'lista-host' });
 
   const subvistaLista = el('div', { className: 'encargos-lista-vista' },
     el('div', { className: 'panel filtros-fila' },
@@ -132,7 +135,7 @@ export function crearVistaEncargos({ abrirEncargo, volverALista }) {
         ),
         el('section', { className: 'panel', 'aria-labelledby': 'tit-det-bloqueos' },
           el('header', { className: 'panel-cabecera' },
-            el('h2', { id: 'tit-det-bloqueos', className: 'panel-titulo', text: 'Bloqueos' }),
+            el('h2', { id: 'tit-det-bloqueos', className: 'panel-titulo', text: 'Alertas automáticas' }),
           ),
           contBloqueos,
         ),
@@ -217,51 +220,58 @@ export function crearVistaEncargos({ abrirEncargo, volverALista }) {
       return;
     }
 
-    const tabla = el('table', { className: 'tabla tabla-encargos' },
-      el('thead', null, el('tr', null,
-        el('th', { text: 'Encargo' }),
-        el('th', { text: 'Proyecto' }),
-        el('th', { text: 'Estado' }),
-        el('th', { text: 'Modelo' }),
-        el('th', { className: 'num', text: 'Corr.' }),
-        el('th', { className: 'num', text: 'Tiempo' }),
-        el('th', { className: 'num', text: 'Salida' }),
-      )),
-      el('tbody', null,
-        filtrados.map((e) => {
-          const meta = infoEstado(e.estado, e.vivo);
-          const guia = textoEspera(e.espera);
-          const btnTitulo = el('button', {
+    const ahoraMs = estado?.ahora ? Date.parse(estado.ahora) : Date.now();
+    const lista = el('div', { className: 'lista-encargos' });
+    for (const grupo of agruparEncargos(filtrados)) {
+      const filas = grupo.encargos.map((e) => {
+        const meta = infoEstado(e.estado, e.vivo);
+        const guia = textoEspera(e.espera);
+        const modelo = e.modeloActual || e.modeloInicial || '';
+        const proveedor = proveedorDeModelo(modelo);
+        const cuando = formatearRelativo(e.cerrado || e.creado, ahoraMs);
+        return el('li', {},
+          el('button', {
             type: 'button',
-            className: 'boton-enlace tabla-titulo-btn',
+            className: `encargo-fila${e.vivo ? ' fila-viva' : ''}`,
             onClick: () => abrirEncargo(e.id),
           },
-            el('span', { className: 'mono tabla-id', text: e.id }),
-            el('span', { className: 'tabla-titulo', text: e.titulo }),
-          );
-
-          const celdaEstado = el('td', null, crearInsigniaEstado(meta.icono, meta.etiqueta, meta.tono));
-          if (guia) {
-            celdaEstado.append(el('div', { className: 'tabla-sub-espera', text: guia }));
-          }
-
-          return el('tr', { className: e.vivo ? 'fila-viva' : '' },
-            el('td', null, btnTitulo),
-            el('td', { text: mapaProyectos.get(e.proyecto) || e.proyecto }),
-            celdaEstado,
-            el('td', { className: 'mono texto-sec', text: e.modeloActual || e.modeloInicial || '—' }),
-            el('td', { className: 'num cifras', text: String(e.correcciones || 0) }),
-            el('td', { className: 'num cifras', text: formatearSegundos(e.segundos) }),
-            el('td', {
-              className: 'num cifras',
-              title: `${formatearEntero(e.uso?.output_tokens || 0)} tokens de salida`,
-              text: formatearCompacto(e.uso?.output_tokens || 0),
-            }),
-          );
-        }),
-      ),
-    );
-    contTablaLista.append(tabla);
+            el('span', { className: `encargo-estado-icono tono-${meta.tono}`, title: meta.etiqueta }, crearIcono(meta.icono)),
+            el('span', { className: 'encargo-principal' },
+              el('span', { className: 'encargo-linea' },
+                el('span', { className: 'mono encargo-id', text: e.id }),
+                el('span', { className: 'encargo-titulo', text: e.titulo }),
+              ),
+              el('span', { className: 'encargo-meta' },
+                el('span', { className: 'encargo-chip', text: mapaProyectos.get(e.proyecto) || e.proyecto }),
+                modelo ? el('span', { className: `encargo-modelo modelo-${proveedor}` },
+                  el('span', { className: 'modelo-punto', 'aria-hidden': 'true' }),
+                  el('span', { className: 'mono', text: modelo }),
+                ) : false,
+                guia ? el('span', { className: 'encargo-guia', text: guia }) : false,
+              ),
+            ),
+            el('span', { className: 'encargo-datos' },
+              el('span', { className: 'encargo-dato', title: 'Correcciones que pidió Claude' },
+                el('small', { text: 'Corr.' }), el('strong', { className: 'cifras', text: String(e.correcciones || 0) })),
+              el('span', { className: 'encargo-dato', title: 'Tiempo de trabajo de Gemini' },
+                el('small', { text: 'Tiempo' }), el('strong', { className: 'cifras', text: formatearSegundos(e.segundos) })),
+              el('span', { className: 'encargo-dato', title: `${formatearEntero(e.uso?.output_tokens || 0)} tokens de salida` },
+                el('small', { text: 'Salida' }), el('strong', { className: 'cifras', text: formatearCompacto(e.uso?.output_tokens || 0) })),
+              el('span', { className: 'encargo-cuando', text: cuando }),
+            ),
+          ),
+        );
+      });
+      lista.append(el('section', { className: `grupo-encargos grupo-${grupo.tono}`, 'aria-label': grupo.titulo },
+        el('h3', { className: 'grupo-titulo' },
+          el('span', { className: 'grupo-punto', 'aria-hidden': 'true' }),
+          el('span', { text: grupo.titulo }),
+          el('span', { className: 'grupo-cuenta cifras', text: String(grupo.encargos.length) }),
+        ),
+        el('ul', { className: 'grupo-lista' }, ...filas),
+      ));
+    }
+    contTablaLista.append(lista);
   }
 
   function renderDetalle(detalle, resumenEstado, { errorCarga = null } = {}) {
@@ -481,17 +491,24 @@ export function crearVistaEncargos({ abrirEncargo, volverALista }) {
         ),
       );
     } else {
-      const ul = el('ul', { className: 'bloqueos-lista' });
-      for (const b of bloqueos) {
-        ul.append(el('li', { className: 'bloqueo-item' }, crearInsigniaEstado('alerta', 'Bloqueo', 'error'), el('span', { text: b })));
+      const revisado = ['aprobado', 'integrado'].includes(detalle.estado);
+      contBloqueos.append(el('p', { className: 'alertas-explica', text: revisado
+        ? 'Link las detectó sola al revisar. Claude las revisó una por una y aun así aprobó el encargo.'
+        : 'Link las detectó sola al revisar. Claude debe mirarlas antes de aprobar.' }));
+      const grupo = (titulo, tono, items, mono) => el('div', { className: `alertas-grupo alertas-${tono}` },
+        el('h3', { className: 'alertas-titulo' },
+          crearIcono(tono === 'espera' ? 'info' : 'alerta'),
+          el('span', { text: titulo }),
+          el('span', { className: 'grupo-cuenta cifras', text: String(items.length) }),
+        ),
+        el('ul', { className: 'alertas-lista' }, ...items.map((t) => el('li', { className: mono ? 'mono' : '', text: t }))),
+      );
+      if (bloqueos.length) contBloqueos.append(grupo('Motivos para no aprobar todavía', 'error', bloqueos, false));
+      if (claves.length) {
+        const lugares = claves.map((c) => String(c).replace(/:\s*posible clave escrita en el código\s*$/i, ''));
+        contBloqueos.append(grupo('Posibles claves escritas en el código', 'error', lugares, true));
       }
-      for (const c of claves) {
-        ul.append(el('li', { className: 'bloqueo-item' }, crearInsigniaEstado('alerta', 'Clave', 'error'), el('span', { className: 'mono', text: c })));
-      }
-      for (const p of pruebasMod) {
-        ul.append(el('li', { className: 'bloqueo-item' }, crearInsigniaEstado('info', 'Prueba editada', 'espera'), el('span', { className: 'mono', text: p })));
-      }
-      contBloqueos.append(ul);
+      if (pruebasMod.length) contBloqueos.append(grupo('Pruebas que Gemini editó', 'espera', pruebasMod, true));
     }
 
     // 5. Instrucciones y correcciones plegadas

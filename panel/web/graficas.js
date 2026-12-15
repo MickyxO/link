@@ -113,7 +113,7 @@ export function crearGraficaColumnasApiladas(contenedor) {
           y1: y.toFixed(1),
           x2: padIzq + anchoPlot,
           y2: y.toFixed(1),
-          stroke: '#12303F',
+          stroke: '#0E1511',
           'stroke-opacity': val === 0 ? '0.95' : '0.55',
           'stroke-width': '1',
         }),
@@ -327,7 +327,7 @@ export function crearGraficaBarrasHorizontales(contenedor) {
 
   function dibujar() {
     if (!ultimosDatos) return;
-    const { filas, etiquetaMedida, colorPorDefecto = '#1FA8C9' } = ultimosDatos;
+    const { filas, etiquetaMedida, colorPorDefecto = '#A6EE86' } = ultimosDatos;
     limpiar(contenedor);
 
     if (!Array.isArray(filas) || filas.length === 0) {
@@ -370,7 +370,7 @@ export function crearGraficaBarrasHorizontales(contenedor) {
           y1: padArr,
           x2: x.toFixed(1),
           y2: padArr + altoPlot,
-          stroke: '#12303F',
+          stroke: '#0E1511',
           'stroke-opacity': val === 0 ? '0.95' : '0.45',
           'stroke-width': '1',
         }),

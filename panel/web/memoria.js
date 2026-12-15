@@ -4,15 +4,15 @@ import { el, limpiar, crearIcono, renderMarkdown } from './dom.js';
 import { parsearMarkdown, extraerTextoPlanoMarkdown } from './util.js';
 
 const SECCIONES_GLOBALES = [
-  { clave: 'lecciones', titulo: 'Lecciones globales' },
-  { clave: 'decisiones', titulo: 'Decisiones de Link' },
-  { clave: 'modelos', titulo: 'Notas de modelos' },
+  { clave: 'lecciones', titulo: 'Lecciones para todos los proyectos', icono: 'alerta', tono: 'ambar' },
+  { clave: 'decisiones', titulo: 'Decisiones de Link', icono: 'check', tono: 'azul' },
+  { clave: 'modelos', titulo: 'Qué modelo rinde mejor', icono: 'chispa', tono: 'violeta', ancha: true },
 ];
 
 const SECCIONES_PROYECTO = [
-  { clave: 'contexto', titulo: 'Contexto' },
-  { clave: 'lecciones', titulo: 'Lecciones' },
-  { clave: 'decisiones', titulo: 'Decisiones' },
+  { clave: 'contexto', titulo: 'Contexto', icono: 'info', tono: 'verde' },
+  { clave: 'lecciones', titulo: 'Lecciones', icono: 'alerta', tono: 'ambar' },
+  { clave: 'decisiones', titulo: 'Decisiones', icono: 'check', tono: 'azul' },
 ];
 
 function filtrarMarkdownPorTexto(texto, consulta) {
@@ -21,6 +21,32 @@ function filtrarMarkdownPorTexto(texto, consulta) {
   const bloques = parsearMarkdown(texto);
   const plano = extraerTextoPlanoMarkdown(bloques).toLowerCase();
   return { coincide: plano.includes(aguja), texto };
+}
+
+// La primera línea «# Título» de cada nota repite el título de la tarjeta: se omite al mostrarla.
+function sinTituloInicial(texto) {
+  return String(texto || '').replace(/^\s*#\s+[^\n]*\n+/, '');
+}
+
+function tarjetaNota(sec, crudo, meta, consulta) {
+  return el('article', { className: `panel memoria-tarjeta${sec.ancha || /\n\|\s*-{3}/.test(crudo) ? ' memoria-ancha' : ''}` },
+    el('header', { className: `panel-cabecera tarjeta-cabecera tono-${sec.tono}` },
+      el('span', { className: 'tarjeta-icono', 'aria-hidden': 'true' }, crearIcono(sec.icono)),
+      el('h3', { className: 'panel-titulo', text: sec.titulo }),
+      el('span', { className: 'panel-meta', text: meta }),
+    ),
+    renderMarkdown(sinTituloInicial(crudo), { resaltar: consulta }),
+  );
+}
+
+// Las tarjetas anchas (con tablas) van aparte para que las demás llenen su fila.
+function repartir(tarjetas) {
+  const normales = tarjetas.filter((t) => !t.classList.contains('memoria-ancha'));
+  const anchas = tarjetas.filter((t) => t.classList.contains('memoria-ancha'));
+  return [
+    normales.length ? el('div', { className: 'memoria-rejilla' }, normales) : false,
+    ...anchas,
+  ].filter(Boolean);
 }
 
 export function crearVistaMemoria({ alRecargar }) {
@@ -96,22 +122,14 @@ export function crearVistaMemoria({ alRecargar }) {
       const res = filtrarMarkdownPorTexto(crudo, consulta);
       if (!res.coincide) continue;
       visibles++;
-      tarjetasGlobales.push(
-        el('article', { className: 'panel memoria-tarjeta' },
-          el('header', { className: 'panel-cabecera' },
-            el('h3', { className: 'panel-titulo', text: sec.titulo }),
-            el('span', { className: 'panel-meta', text: 'Global' }),
-          ),
-          renderMarkdown(crudo, { resaltar: consulta }),
-        ),
-      );
+      tarjetasGlobales.push(tarjetaNota(sec, crudo, 'Global', consulta));
     }
 
     if (tarjetasGlobales.length > 0) {
       cuerpo.append(
         el('section', { className: 'memoria-grupo', 'aria-label': 'Notas globales' },
-          el('h2', { className: 'memoria-grupo-titulo', text: 'Globales' }),
-          el('div', { className: 'memoria-rejilla' }, tarjetasGlobales),
+          el('h2', { className: 'memoria-grupo-titulo', text: 'Para todos los proyectos' }),
+          ...repartir(tarjetasGlobales),
         ),
       );
     }
@@ -131,22 +149,14 @@ export function crearVistaMemoria({ alRecargar }) {
         const res = filtrarMarkdownPorTexto(crudo, consulta);
         if (!res.coincide) continue;
         visibles++;
-        tarjetas.push(
-          el('article', { className: 'panel memoria-tarjeta' },
-            el('header', { className: 'panel-cabecera' },
-              el('h3', { className: 'panel-titulo', text: sec.titulo }),
-              el('span', { className: 'panel-meta', text: nombre }),
-            ),
-            renderMarkdown(crudo, { resaltar: consulta }),
-          ),
-        );
+        tarjetas.push(tarjetaNota(sec, crudo, nombre, consulta));
       }
 
       if (tarjetas.length > 0) {
         cuerpo.append(
           el('section', { className: 'memoria-grupo', 'aria-label': `Notas de ${nombre}` },
             el('h2', { className: 'memoria-grupo-titulo', text: nombre }),
-            el('div', { className: 'memoria-rejilla' }, tarjetas),
+            ...repartir(tarjetas),
           ),
         );
       }

@@ -1,13 +1,14 @@
 // Funciones puras para el panel de Link: formato, colores, series, diff y Markdown.
 // Sin efectos secundarios ni dependencia del DOM para poder probarlas en Node.
 
+// Orden fijo validado para fondo oscuro (banda de luminosidad, croma y daltonismo).
 export const COLORES_MODELO = [
-  '#1FA8C9',
-  '#E0782F',
-  '#8F7BEF',
-  '#2FA36B',
+  '#D9714F',
+  '#2FA6A0',
   '#B8912A',
-  '#D9579B',
+  '#5B8DEF',
+  '#D2588C',
+  '#8D6FE8',
 ];
 
 export const COLOR_OTROS = '#6B8794';
@@ -245,6 +246,65 @@ export function asignarColoresModelos(consumoTotal) {
       return { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: COLORES_MODELO.length };
     },
   };
+}
+
+// Cifras del periodo para la franja superior de Consumo.
+export function resumirPeriodo(filas, medida = 'salida') {
+  const lista = Array.isArray(filas) ? filas : [];
+  let total = 0;
+  let claude = 0;
+  let gemini = 0;
+  const dias = new Set();
+  const porProyecto = new Map();
+  for (const f of lista) {
+    const v = Number(f?.[medida]) || 0;
+    total += v;
+    if (f?.proveedor === 'claude') claude += v;
+    else gemini += v;
+    if (v > 0 && esFechaValida(f?.fecha)) dias.add(f.fecha);
+    if (f?.proyecto) porProyecto.set(f.proyecto, (porProyecto.get(f.proyecto) || 0) + v);
+  }
+  const top = [...porProyecto.entries()].sort((a, b) => b[1] - a[1])[0] || null;
+  return {
+    total,
+    claude,
+    gemini,
+    porcentajeGemini: total > 0 ? Math.round((gemini / total) * 100) : null,
+    diasActivos: dias.size,
+    proyectoTop: top ? { id: top[0], valor: top[1] } : null,
+  };
+}
+
+// Agrupa los encargos como una lista de trabajo: primero lo que espera al usuario.
+const ORDEN_GRUPOS = [
+  { id: 'tuyo', titulo: 'Esperan tu decisión', tono: 'ambar' },
+  { id: 'curso', titulo: 'En curso', tono: 'azul' },
+  { id: 'listo', titulo: 'Terminados', tono: 'verde' },
+  { id: 'parado', titulo: 'Detenidos o descartados', tono: 'gris' },
+];
+const EN_CURSO = new Set(['preparando', 'trabajando', 'por-revisar', 'revisado', 'claude']);
+
+export function grupoEncargo(e) {
+  if (e?.espera === 'integrar' || e?.espera === 'continuar') return 'tuyo';
+  if (e?.vivo || EN_CURSO.has(e?.estado)) return 'curso';
+  if (e?.estado === 'integrado' || e?.estado === 'aprobado') return 'listo';
+  return 'parado';
+}
+
+export function agruparEncargos(encargos) {
+  const lista = Array.isArray(encargos) ? encargos : [];
+  const fecha = (e) => Date.parse(e?.cerrado || e?.creado || '') || 0;
+  return ORDEN_GRUPOS.map((g) => ({
+    ...g,
+    encargos: lista.filter((e) => grupoEncargo(e) === g.id).sort((a, b) => fecha(b) - fecha(a)),
+  })).filter((g) => g.encargos.length > 0);
+}
+
+export function proveedorDeModelo(modelo) {
+  const m = String(modelo || '').toLowerCase();
+  if (m.startsWith('claude')) return 'claude';
+  if (m.startsWith('gemini')) return 'gemini';
+  return 'otro';
 }
 
 // Filtra filas de consumo por periodo y proyecto.

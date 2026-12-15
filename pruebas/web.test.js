@@ -547,3 +547,30 @@ describe('inicio: resumen claro del último encargo', async () => {
     assert.equal(resumirUltimoEncargo(null), null);
   });
 });
+
+describe('consumo y encargos: resumen y grupos', async () => {
+  const { resumirPeriodo, agruparEncargos, proveedorDeModelo } = await import('../panel/web/util.js');
+  it('resume el periodo por proveedor sin mezclar medidas', () => {
+    const r = resumirPeriodo([
+      { fecha: '2026-12-14', proyecto: 'a', proveedor: 'claude', salida: 300, entrada: 9 },
+      { fecha: '2026-12-14', proyecto: 'b', proveedor: 'antigravity', salida: 100 },
+      { fecha: '2026-12-13', proyecto: 'b', proveedor: 'antigravity', salida: 0 },
+    ]);
+    assert.deepEqual([r.total, r.claude, r.gemini, r.porcentajeGemini, r.diasActivos], [400, 300, 100, 25, 1]);
+    assert.equal(r.proyectoTop.id, 'a');
+    assert.equal(resumirPeriodo([]).porcentajeGemini, null);
+  });
+
+  it('pone primero lo que espera al usuario y omite grupos vacíos', () => {
+    const g = agruparEncargos([
+      { id: 'x', estado: 'integrado', cerrado: '2026-12-10T00:00:00Z' },
+      { id: 'y', estado: 'aprobado', espera: 'integrar' },
+      { id: 'z', estado: 'trabajando', vivo: true },
+      { id: 'w', estado: 'integrado', cerrado: '2026-12-12T00:00:00Z' },
+    ]);
+    assert.deepEqual(g.map((x) => x.id), ['tuyo', 'curso', 'listo']);
+    assert.deepEqual(g[2].encargos.map((e) => e.id), ['w', 'x']);
+    assert.equal(proveedorDeModelo('gemini-4-neon-high'), 'gemini');
+    assert.equal(proveedorDeModelo('claude-opus-5-5'), 'claude');
+  });
+});

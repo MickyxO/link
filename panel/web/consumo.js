@@ -13,6 +13,7 @@ import {
   formatearCompacto,
   formatearSegundos,
   formatearDiaLargo,
+  resumirPeriodo,
   esFechaValida,
   fechaLocalIso,
 } from './util.js';
@@ -62,10 +63,27 @@ export function crearVistaConsumo() {
     ),
   );
 
+  // Franja de cifras del periodo (estilo tablero de uso: número grande, etiqueta arriba)
+  const crearCifra = (clase, etiqueta) => {
+    const valor = el('strong', { className: 'franja-valor cifras', text: '—' });
+    const detalle = el('span', { className: 'franja-detalle' });
+    const nodo = el('div', { className: `franja-cifra ${clase}` },
+      el('span', { className: 'franja-etiqueta' }, el('span', { className: 'franja-punto', 'aria-hidden': 'true' }), el('span', { text: etiqueta })),
+      valor, detalle);
+    return { nodo, valor, detalle };
+  };
+  const fTotal = crearCifra('franja-total', 'Total');
+  const fClaude = crearCifra('franja-claude', 'Claude');
+  const fGemini = crearCifra('franja-gemini', 'Gemini');
+  const fDelegado = crearCifra('franja-delegado', 'Hecho por Gemini');
+  const fDias = crearCifra('franja-dias', 'Días con actividad');
+  const franja = el('section', { className: 'panel franja-cifras', 'aria-label': 'Resumen del periodo' },
+    fTotal.nodo, fClaude.nodo, fGemini.nodo, fDelegado.nodo, fDias.nodo);
+
   // Nota fija obligatoria
   const notaFija = el('p', { className: 'nota-consumo' },
     crearIcono('info'),
-    el('span', { text: 'Claude: sesiones abiertas en la carpeta de cada proyecto. Orchestrator mezcla varios modelos.' }),
+    el('span', { text: 'De dónde salen estos datos: Claude se mide por las sesiones abiertas en la carpeta de cada proyecto; Gemini, por cada encargo. «(no registrados)» son sesiones de Claude fuera de un proyecto registrado.' }),
   );
 
   // Nota condicional para filas sin-fecha
@@ -124,7 +142,7 @@ export function crearVistaConsumo() {
     contTablaModelos,
   );
 
-  raiz.append(barraFiltros, notaFija, notaSinFecha, panelDiaria, filaBarras, panelTablaConsumo, panelModelos);
+  raiz.append(barraFiltros, franja, notaSinFecha, panelDiaria, filaBarras, panelTablaConsumo, panelModelos, notaFija);
 
   function renderizarConsumo(estado, forzar = false) {
     const consumo = Array.isArray(estado?.consumo) ? estado.consumo : [];
@@ -165,6 +183,21 @@ export function crearVistaConsumo() {
       proyecto: filtros.proyecto,
       hoy,
     });
+
+    const r = resumirPeriodo(filtrado.filasFiltradas, filtros.medida);
+    const periodoTxt = (PERIODOS_CONSUMO.find((p) => p.id === filtros.periodo)?.etiqueta || '').toLowerCase();
+    const parte = (v) => (r.total > 0 ? `${Math.round((v / r.total) * 100)} % del total` : 'Sin datos');
+    fTotal.valor.textContent = formatearCompacto(r.total);
+    fTotal.valor.title = `${formatearEntero(r.total)} tokens`;
+    fTotal.detalle.textContent = `${etiquetaMedida} · ${periodoTxt}`;
+    fClaude.valor.textContent = formatearCompacto(r.claude);
+    fClaude.detalle.textContent = parte(r.claude);
+    fGemini.valor.textContent = formatearCompacto(r.gemini);
+    fGemini.detalle.textContent = parte(r.gemini);
+    fDelegado.valor.textContent = r.porcentajeGemini === null ? '—' : `${r.porcentajeGemini} %`;
+    fDelegado.detalle.textContent = 'Más alto = Claude gasta menos';
+    fDias.valor.textContent = String(r.diasActivos);
+    fDias.detalle.textContent = r.proyectoTop ? `Más uso: ${nombresProyectos.get(r.proyectoTop.id) || r.proyectoTop.id}` : 'Sin actividad';
 
     // Nota sobre filas sin-fecha
     if (filtros.periodo === 'todo' && filtrado.filasSinFecha.length > 0) {
@@ -207,7 +240,7 @@ export function crearVistaConsumo() {
     graficaBarrasProyecto.actualizar({
       filas: porProyecto,
       etiquetaMedida,
-      colorPorDefecto: '#1FA8C9',
+      colorPorDefecto: '#A6EE86',
     });
 
     const porModelo = agruparConsumoPorModelo(filtrado.filasFiltradas, filtros.medida, colores);
