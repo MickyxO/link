@@ -111,8 +111,8 @@ export function resumirUltimoEncargo(d, { vivo = false } = {}) {
   const HECHO = [
     'Pedido listo',
     `Tardó ${duracion(segundos)}`,
-    nPruebas ? `${nPruebas} comprobación${nPruebas > 1 ? 'es' : ''}` : 'Revisado',
-    correcciones === 0 ? 'A la primera' : `Tras ${correcciones} corrección${correcciones > 1 ? 'es' : ''}`,
+    nPruebas ? `${nPruebas} ${nPruebas > 1 ? 'comprobaciones' : 'comprobación'}` : 'Revisado',
+    correcciones === 0 ? 'A la primera' : `Tras ${correcciones} ${correcciones > 1 ? 'correcciones' : 'corrección'}`,
     'Ya está en el proyecto',
   ];
   const AHORA = ['Preparando', 'Programando ahora', 'Revisando ahora', 'Espera tu sí', 'Integrando'];
@@ -130,7 +130,7 @@ export function resumirUltimoEncargo(d, { vivo = false } = {}) {
   else if (d.estado === 'descartado') frase = 'Claude lo descartó: el resultado no servía.';
   else if (d.estado === 'fallo-preparacion') frase = 'No se pudo preparar la copia del proyecto para trabajar.';
   else {
-    const intento = correcciones === 0 ? 'a la primera' : `con ${correcciones} corrección${correcciones > 1 ? 'es' : ''} de Claude`;
+    const intento = correcciones === 0 ? 'a la primera' : `con ${correcciones} ${correcciones > 1 ? 'correcciones' : 'corrección'} de Claude`;
     const cierre = {
       'por-revisar': 'Falta que Claude lo revise.',
       revisado: 'Claude lo revisó y falta su veredicto.',
