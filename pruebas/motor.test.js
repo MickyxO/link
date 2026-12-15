@@ -74,6 +74,45 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.ok(uso.archivos['s.jsonl']);
   });
 
+  it('anota, une, archiva y filtra lecciones sin perder ninguna', () => {
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    const leer = (n) => fs.readFileSync(path.join(home, n), 'utf8');
+    const anotar = (texto, ...mas) => correr('leccion', '--global', '--tipo', 'error', '--texto', texto, ...mas);
+    assert.equal(anotar('Revisar siempre las pantallas en celular antes de aprobar', '--para', 'interfaz').status, 0);
+    assert.equal(anotar('Pegar salidas reales de otros programas en el encargo').status, 0);
+    assert.match(leer('lecciones.md'), /aprobar \(\d{4}-\d{2}-\d{2}, #interfaz\)\n- \[error\] Pegar/);
+    assert.equal(anotar('Otra cosa', '--para', 'inventado').status, 1);
+
+    const parecida = anotar('Revisar las pantallas en celular y escritorio antes de aprobar');
+    assert.equal(parecida.status, 1);
+    assert.match(parecida.stderr, /Se parece a/);
+    assert.equal(anotar('Revisar las pantallas en celular y escritorio antes de aprobar', '--para', 'interfaz', '--reemplaza', 'Revisar siempre').status, 0);
+    assert.doesNotMatch(leer('lecciones.md'), /Revisar siempre/);
+    assert.match(leer('lecciones-archivo.md'), /Revisar siempre las pantallas/);
+
+    // Un fragmento ambiguo o inexistente no toca nada.
+    const antes = leer('lecciones.md');
+    assert.equal(correr('archivar', '--global', '--texto', '[error]', '--motivo', 'x').status, 1);
+    assert.equal(correr('archivar', '--global', '--texto', 'no existe', '--motivo', 'x').status, 1);
+    assert.equal(leer('lecciones.md'), antes);
+    assert.equal(correr('archivar', '--global', '--texto', 'Pegar salidas', '--motivo', 'ya hay una prueba').status, 0);
+    assert.doesNotMatch(leer('lecciones.md'), /Pegar/);
+    assert.match(leer('lecciones-archivo.md'), /ya hay una prueba\n\n- \[error\] Pegar/);
+
+    const repo = path.join(base, 'repo');
+    fs.mkdirSync(repo);
+    spawnSync('git', ['init', '-q', repo], { windowsHide: true });
+    fs.mkdirSync(path.join(home, 'proyectos', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'app', 'proyecto.json'), JSON.stringify({ id: 'app', nombre: 'App', ruta: repo, verificaciones: [] }));
+    const codigo = correr('contexto', '--proyecto', 'app', '--tipo', 'codigo');
+    assert.equal(codigo.status, 0, codigo.stderr);
+    assert.doesNotMatch(codigo.stdout, /Revisar las pantallas/);
+    assert.match(codigo.stdout, /1 de otros tipos de encargo, omitidas/);
+    assert.match(codigo.stdout, /\| codigo \| gemini-4-neon-high \| todavía no \|/);
+    assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'interfaz').stdout, /Revisar las pantallas/);
+    assert.match(correr('contexto', '--proyecto', 'app').stdout, /Revisar las pantallas/);
+  });
+
   it('panel inicia una sola instancia, guarda panel.json y --detener la apaga y borra panel.json', async () => {
     const puerto = await puertoLibre();
 

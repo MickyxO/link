@@ -970,3 +970,6 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 .uso-proyecto-valor { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .uso-proyecto-valor strong { font-size: 14px; font-weight: 600; color: var(--texto); }
 .uso-proyecto .franja-detalle { margin: 8px 0 0; }
+
+/* La última columna suele ser una explicación: se parte en varias líneas en vez de cortarse. */
+.memoria-suelto .md-contenido td:last-child { min-width: 170px; white-space: normal; }

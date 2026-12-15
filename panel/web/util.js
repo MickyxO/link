@@ -931,7 +931,7 @@ export function partirApunte(texto) {
 
 // «texto (2026-12-14, link-001)» o «texto (usuario, 2026-12-14)» => texto y procedencia.
 function separarProcedencia(texto) {
-  const dato = { texto: texto.trim(), fecha: null, encargo: null, autor: null };
+  const dato = { texto: texto.trim(), fecha: null, encargo: null, autor: null, tipos: [] };
   const m = /^([\s\S]*?)\s*\(([^()]*\d{4}-\d{2}-\d{2}[^()]*)\)\.?$/.exec(dato.texto);
   if (!m) return dato;
   const partes = m[2].split(',').map((p) => p.trim()).filter(Boolean);
@@ -940,6 +940,7 @@ function separarProcedencia(texto) {
   dato.texto = m[1].trim();
   for (const p of partes) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(p)) dato.fecha = p;
+    else if (p.startsWith('#')) dato.tipos.push(p.slice(1));
     else if (/-\d{3,}$/.test(p)) dato.encargo = p;
     else dato.autor = p;
   }
@@ -1030,7 +1031,14 @@ export function construirMemoria(notas, proyectos = [], encargos = []) {
     };
   }).sort((a, b) => a.nombre.localeCompare(b.nombre));
 
+  const archivadas = [['Para todos los proyectos', globales.archivadas], ...deProyecto.map(([id, d]) => [nombres.get(id), d?.archivadas])]
+    .map(([nombre, texto]) => [nombre, String(texto || '').replace(/\r/g, '').replace(/^#\s.*$/m, '').trim()])
+    .filter(([, texto]) => texto)
+    .map(([nombre, texto]) => `## ${nombre}\n\n${texto}`)
+    .join('\n\n');
+
   return {
+    archivadas,
     errores: lecciones.filter((a) => a.tipo === 'error').sort(recientes),
     aciertos: lecciones.filter((a) => a.tipo === 'acierto').sort(recientes),
     notas: lecciones.filter((a) => a.tipo === 'nota').sort(recientes),

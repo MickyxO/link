@@ -21,7 +21,7 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 ## Flujo
 
 ### 1. Analizar
-Ejecuta `contexto --proyecto id`: trae lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
+Ejecuta `contexto --proyecto id --tipo tipo` (tipos en el paso 2): trae solo las lecciones y modelos que vienen al caso, para no gastar tokens en el resto. Sin `--tipo` trae todo. Incluye lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
 
 Gemini puede leer los archivos secretos del proyecto original (`.env` y similares): el usuario lo autorizó. Lo que no puede hacer es commit, push, merge ni publicar; eso ocurre solo después de tu aprobación.
 
@@ -39,7 +39,9 @@ Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.m
 | `error` | encontrar y corregir un fallo | `gemini-4-carbon-high` |
 | `funcionalidad` | algo completo de punta a punta | `gemini-pro-orchestrator-neon` |
 
-Es un punto de partida. Cuando la tabla medida de `contexto` tenga 5 o más encargos de ese tipo, prefiere el modelo que más aprueba a la primera y, a igualdad, el que menos gasta.
+Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`, que se ajusta sola con los resultados. Tras 3 aciertos seguidos propone en "Probar uno más ligero" el escalón anterior. Pruébalo solo si el encargo es de bajo riesgo (pequeño, fácil de revisar y con pruebas); si no, usa el normal. Con 2 aciertos el ligero se adopta; si necesita correcciones, se vuelve al anterior y se esperan 5 aciertos antes de reintentar. Si el modelo en uso falla 2 veces seguidas, sube un escalón.
+
+Link también mide qué modelo de Claude planeó cada encargo. Si `contexto` trae una recomendación sobre Claude, cuéntasela al usuario: el modelo de la sesión solo lo cambia él.
 
 **Avisa al usuario qué modelo hará el trabajo y por qué** antes de lanzarlo. Luego ejecuta `encargar` en segundo plano, porque puede tardar varios minutos. Usa `--instalar` si el cambio requiere dependencias nuevas.
 
@@ -61,6 +63,8 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 `--pese-a` solo sirve si el usuario aceptó el bloqueo o comprobaste que es un falso positivo. `descartar` borra la copia: úsalo con permiso del usuario.
 
 ### 5. Aprender
-Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. Usa `--global` si aplica a cualquier proyecto. Un encargo normal no deja lección.
+Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. Usa `--global` si aplica a cualquier proyecto y `--para interfaz,codigo` si solo sirve en ciertos tipos de encargo. Un encargo normal no deja lección.
+
+Mantén la lista corta, porque se lee en cada encargo. Si `leccion` avisa que se parece a otra, escribe una sola que cubra ambas y pasa `--reemplaza "parte de la anterior"`. Si una dejó de servir (ya hay una prueba que lo evita, cambió la herramienta), usa `archivar --texto "parte de la lección" --motivo "..."`. Nada se borra: queda en `lecciones-archivo.md`.
 
 Incluye en cada encargo nuevo las lecciones que vengan al caso: Gemini no lee `~/Link`. Las decisiones del usuario van en `decisiones.md` del proyecto, y si cambió la arquitectura actualiza `contexto.md`. Nunca guardes claves ni datos personales en esas notas.

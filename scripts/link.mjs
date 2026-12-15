@@ -6,7 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude } from './datos.mjs';
+import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude } from './datos.mjs';
+import { MODELO_INICIAL, recomendarModelo, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -29,6 +30,14 @@ const registrarEvento = (e) => {
 function anotarSesion(e) {
   const id = process.env.CLAUDE_CODE_SESSION_ID;
   if (id && /^[0-9a-f-]{36}$/i.test(id)) e.sesion = { id, fecha: ahora() };
+}
+
+// Guarda qué modelo de Claude planeó o revisó. Es un dato extra: si falla, el encargo sigue igual.
+function anotarClaude(e, papel) {
+  try {
+    const s = sesionClaude(process.env.CLAUDE_CODE_SESSION_ID, e.creado);
+    if (s) e.claude = { ...e.claude, [papel]: s.modelo, salida: s.salida };
+  } catch { /* historial ilegible */ }
 }
 
 function args(lista) {
@@ -300,6 +309,7 @@ async function encargar(o) {
   };
   const d = path.join(d0, id);
   fs.mkdirSync(d);
+  anotarClaude(e, 'planeo');
   const x = { d, e, p, guardar: () => { anotarSesion(e); guardarJson(path.join(d, 'encargo.json'), e); } };
   x.guardar();
   console.log(`Encargo ${id}: ${e.titulo}\nCopia aislada: ${e.copia} (rama ${e.rama}, desde ${ramaDestino} ${e.base.slice(0, 7)})`);
@@ -424,6 +434,7 @@ function aprobar(o) {
   fs.writeFileSync(f, pedir(o, 'mensaje'));
   git(e.copia, ['commit', '-F', f]);
   r.veredicto = 'aprobado';
+  anotarClaude(e, 'reviso');
   if (o['pese-a']) r.peseA = o['pese-a'];
   Object.assign(e, { estado: 'aprobado', commit: git(e.copia, ['rev-parse', 'HEAD']), cerrado: ahora(), resueltoPor: e.resueltoPor || 'gemini' });
   guardar();
@@ -469,17 +480,55 @@ function descartar(o) {
 }
 
 // ---------- aprendizaje ----------
+const archivoLecciones = (o) => (o.global ? path.join(CASA, 'lecciones.md') : path.join(dirProyecto(proyecto(pedir(o, 'proyecto')).id), 'lecciones.md'));
+const leerTexto = (f, d = '') => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : d);
+
+// Cada fragmento debe señalar una sola lección vigente, para no archivar otra por error.
+function buscarLeccion(partes, fragmento) {
+  const halladas = partes.filter((x) => x.leccion && x.texto.includes(fragmento));
+  if (halladas.length !== 1) fallar(`"${fragmento}" coincide con ${halladas.length} lecciones; debe señalar exactamente una.`);
+  return halladas[0];
+}
+
+// Las lecciones retiradas pasan a lecciones-archivo.md: no se leen en los encargos, pero no se pierden.
+function guardarArchivadas(f, retiradas, motivo) {
+  const fArchivo = path.join(path.dirname(f), 'lecciones-archivo.md');
+  const previo = leerTexto(fArchivo, '# Lecciones archivadas\n');
+  fs.writeFileSync(fArchivo, `${previo.trimEnd()}\n\n### ${ahora().slice(0, 10)}: ${motivo}\n\n${retiradas.map((x) => x.texto.trimEnd()).join('\n')}\n`);
+}
+
 function leccion(o) {
-  const texto = pedir(o, 'texto').replace(/\s+/g, ' ');
+  const texto = pedir(o, 'texto').replace(/\s+/g, ' ').trim();
   const tipo = ['error', 'acierto'].includes(o.tipo) ? o.tipo : fallar('--tipo debe ser error o acierto');
-  const f = o.global ? path.join(CASA, 'lecciones.md') : path.join(dirProyecto(proyecto(pedir(o, 'proyecto')).id), 'lecciones.md');
-  const previo = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '# Lecciones\n\n';
-  if (previo.includes(texto)) return console.log('Esa lección ya estaba anotada.');
-  const origen = typeof o.encargo === 'string' ? `, ${o.encargo}` : '';
-  fs.writeFileSync(f, `${previo.trimEnd()}\n\n- [${tipo}] ${texto} (${ahora().slice(0, 10)}${origen})\n`.replace(/(\n- .*)\n\n- /g, '$1\n- '));
+  const para = o.para === undefined ? [] : pedir(o, 'para').split(',').map((x) => x.trim()).filter(Boolean);
+  const raros = para.filter((x) => !Object.hasOwn(MODELO_INICIAL, x));
+  if (raros.length) fallar(`--para no reconoce: ${raros.join(', ')}. Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`);
+  const f = archivoLecciones(o);
+  const previo = leerTexto(f, '# Lecciones\n\n');
+  const partes = separarLecciones(previo);
+  const retiradas = [...new Set(lista(o.reemplaza).map((x) => (typeof x === 'string' ? buscarLeccion(partes, x) : fallar('Falta el texto de --reemplaza'))))];
+  const quedan = partes.filter((x) => !retiradas.includes(x));
+  if (quedan.some((x) => x.leccion && x.texto.includes(texto))) return console.log('Esa lección ya estaba anotada.');
+  const parecidas = o.forzar ? [] : leccionesParecidas(texto, quedan.filter((x) => x.leccion).map((x) => x.texto));
+  if (parecidas.length) fallar(`Se parece a:\n${parecidas.join('\n')}\nÚnelas en una sola con --reemplaza "parte de la anterior", o usa --forzar si de verdad son distintas.`);
+  if (retiradas.length) guardarArchivadas(f, retiradas, 'unida en una lección nueva');
+  const origen = [ahora().slice(0, 10), typeof o.encargo === 'string' && o.encargo, ...para.map((x) => `#${x}`)].filter(Boolean).join(', ');
+  fs.writeFileSync(f, `${unirLecciones(quedan).trimEnd()}\n\n- [${tipo}] ${texto} (${origen})\n`.replace(/(\n- .*)\n\n(?=- )/g, '$1\n'));
   registrarEvento({ evento: 'leccion', proyecto: o.global ? null : o.proyecto, tipo, texto });
-  const n = fs.readFileSync(f, 'utf8').split('\n').filter((l) => l.startsWith('- ')).length;
-  console.log(`Anotada en ${f} (${n} en total).${n > 30 ? ' Son muchas: fusiona o depura las repetidas.' : ''}`);
+  const n = quedan.filter((x) => x.leccion).length + 1;
+  console.log(`Anotada en ${f} (${n} vigentes${retiradas.length ? `, ${retiradas.length} archivada(s)` : ''}).${n > 20 ? ' Son muchas: une las parecidas y archiva las que ya no sirvan.' : ''}`);
+}
+
+function archivar(o) {
+  const motivo = pedir(o, 'motivo').replace(/\s+/g, ' ').trim();
+  const f = archivoLecciones(o);
+  const partes = separarLecciones(leerTexto(f));
+  const retirada = buscarLeccion(partes, pedir(o, 'texto'));
+  // Primero se guarda en el archivo: si algo falla a la mitad, la lección queda repetida y no perdida.
+  guardarArchivadas(f, [retirada], motivo);
+  fs.writeFileSync(f, unirLecciones(partes.filter((x) => x !== retirada)));
+  registrarEvento({ evento: 'leccion-archivada', proyecto: o.global ? null : o.proyecto, motivo });
+  console.log('Archivada. Ya no se lee en los encargos; sigue visible en Memoria.');
 }
 
 // Bitácora de Link: el saludo, lo pendiente y las sugerencias que Claude deja para el panel,
@@ -515,13 +564,33 @@ function saludo(o) {
   console.log(`Bitácora actualizada: ${nuevo.pendientes.length} pendientes, ${nuevo.sugerencias.length} sugerencias${nuevo.claude ? ', límites de Claude guardados' : ''}.`);
 }
 
+const todosLosEncargos = () => idsProyectos().flatMap(encargosDe);
+const tablaMd = (cabecera, filas) => [`| ${cabecera.join(' | ')} |`, `|${'---|'.repeat(cabecera.length)}`, ...filas.map((x) => `| ${x.join(' | ')} |`)].join('\n');
+
+// Resultados medidos y lo que se concluye de ellos, de un solo tipo o de todos.
+function informeModelos(soloTipo = null) {
+  const encargos = todosLosEncargos();
+  const tipos = Object.keys(MODELO_INICIAL).filter((t) => !soloTipo || t === soloTipo);
+  const medidos = estadisticas().filter((x) => !soloTipo || x.tipo === soloTipo);
+  const claude = estadisticasClaude(encargos).filter((x) => !soloTipo || x.tipo === soloTipo);
+  const consejos = tipos.map((t) => [t, sugerirClaude(t, encargos)]).filter(([, c]) => c);
+  return [
+    '### Modelo de Gemini que conviene ahora',
+    tablaMd(['Tipo', 'Usar', 'Probar uno más ligero', 'Por qué'], tipos.map((t) => recomendarModelo(t, encargos)).map((r) => [r.tipo, r.modelo, r.probar || 'todavía no', r.motivo])),
+    '### Resultados medidos de Gemini',
+    medidos.length ? tablaMd(['Tipo', 'Modelo inicial', 'Encargos', 'A la primera', 'Correcciones', 'Terminó Claude', 'Entrada/encargo', 'Salida/encargo', 'Seg/encargo'],
+      medidos.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.correcciones, x.claude, miles(x.entrada / x.n), miles(x.salida / x.n), Math.round(x.segundos / x.n)])) : 'Todavía no hay encargos cerrados.',
+    '### Resultados según el modelo de Claude que planeó',
+    claude.length ? tablaMd(['Tipo', 'Modelo de Claude', 'Encargos', 'A la primera', 'Salida de Claude/encargo'],
+      claude.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.medidos ? miles(x.salida / x.medidos) : 'sin medir'])) : 'Se empieza a medir con los próximos encargos.',
+    ...consejos.map(([t, c]) => `- **${t}:** ${c}`),
+  ].join('\n\n');
+}
+
 function actualizarModelos() {
   const f = path.join(CASA, 'modelos.md');
-  const s = estadisticas();
-  const tabla = ['| Tipo | Modelo inicial | Encargos | A la primera | Correcciones | Terminó Claude | Entrada/encargo | Salida/encargo | Seg/encargo |', '|---|---|---|---|---|---|---|---|---|',
-    ...s.map((x) => `| ${x.tipo} | ${x.modelo} | ${x.n} | ${x.primera} | ${x.correcciones} | ${x.claude} | ${miles(x.entrada / x.n)} | ${miles(x.salida / x.n)} | ${Math.round(x.segundos / x.n)} |`)].join('\n');
-  const bloque = `<!-- medido:inicio -->\n${tabla}\n<!-- medido:fin -->`;
-  const t = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '# Qué modelo funciona mejor para qué\n\nLa tabla se genera sola con los encargos cerrados. Con menos de 5 por fila es solo una pista.\n\n<!-- medido:inicio --><!-- medido:fin -->\n\n## Observaciones\n\n';
+  const bloque = `<!-- medido:inicio -->\n${informeModelos()}\n<!-- medido:fin -->`;
+  const t = leerTexto(f, '# Qué modelo funciona mejor para qué\n\nLas tablas se generan solas con los encargos cerrados.\n\n<!-- medido:inicio --><!-- medido:fin -->\n\n## Observaciones\n\n');
   fs.mkdirSync(CASA, { recursive: true });
   fs.writeFileSync(f, t.replace(/<!-- medido:inicio -->[\s\S]*?<!-- medido:fin -->/, () => bloque));
 }
@@ -529,17 +598,28 @@ function actualizarModelos() {
 function contexto(o) {
   const p = proyecto(pedir(o, 'proyecto'));
   const d = dirProyecto(p.id);
+  const tipo = o.tipo === undefined ? null : pedir(o, 'tipo');
+  if (tipo && !Object.hasOwn(MODELO_INICIAL, tipo)) fallar(`--tipo no reconoce "${tipo}". Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`);
   actualizarModelos();
+  // Con --tipo solo se leen las lecciones que vienen al caso: menos tokens en cada encargo.
+  const mostrarLecciones = (t, f) => {
+    if (!tipo) return mostrar(t, f);
+    const r = filtrarLecciones(leerTexto(f), tipo);
+    console.log(`\n##### ${t} (${f})\n${r.texto || '(vacío)'}${r.omitidas ? `\n(${r.omitidas} de otros tipos de encargo, omitidas)` : ''}`);
+  };
   const mostrar = (t, f) => console.log(`\n##### ${t} (${f})\n${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : '(vacío)'}`);
   console.log(`Proyecto: ${p.nombre} | ${p.ruta} | rama ${git(p.ruta, ['branch', '--show-current'])}`);
   console.log(`Verificaciones: ${p.verificaciones.map((v) => `${v.nombre}=${v.comando}`).join(' ; ') || 'ninguna'}`);
   const abiertos = encargosDe(p.id).filter((e) => !['integrado', 'descartado', 'fallo-preparacion'].includes(e.estado));
   console.log(`Encargos abiertos: ${abiertos.map((e) => `${e.id} [${e.estado}] ${e.titulo}`).join(' ; ') || 'ninguno'}`);
-  mostrar('Lecciones globales', path.join(CASA, 'lecciones.md'));
+  mostrarLecciones('Lecciones globales', path.join(CASA, 'lecciones.md'));
   mostrar('Contexto', path.join(d, 'contexto.md'));
-  mostrar('Lecciones del proyecto', path.join(d, 'lecciones.md'));
+  mostrarLecciones('Lecciones del proyecto', path.join(d, 'lecciones.md'));
   mostrar('Decisiones', path.join(d, 'decisiones.md'));
-  mostrar('Modelos', path.join(CASA, 'modelos.md'));
+  if (!tipo) return mostrar('Modelos', path.join(CASA, 'modelos.md'));
+  console.log(`\n##### Modelos para ${tipo}\n${informeModelos(tipo)}`);
+  const observaciones = leerTexto(path.join(CASA, 'modelos.md')).split('## Observaciones')[1]?.trim();
+  if (observaciones) console.log(`\nObservaciones:\n${observaciones}`);
 }
 
 // ---------- consumo y panel ----------
@@ -652,7 +732,7 @@ function diagnostico() {
 
 const AYUDA = `Comandos de Link
   registrar  --id --ruta [--nombre] [--verificar nombre=comando]... [--enlazar node_modules]... [--instalar comando]... [--permitir comando]...
-  contexto   --proyecto
+  contexto   --proyecto [--tipo]                                 (con --tipo, solo las lecciones y modelos de ese tipo)
   encargar   --proyecto --titulo --tipo --modelo --instrucciones archivo.md [--instalar]
   revisar    --encargo
   corregir   --encargo --instrucciones archivo.md [--modelo]     (máximo ${MAX_CORRECCIONES})
@@ -661,13 +741,14 @@ const AYUDA = `Comandos de Link
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo
-  leccion    (--proyecto | --global) --tipo error|acierto --texto [--encargo]
+  leccion    (--proyecto | --global) --tipo error|acierto --texto [--encargo] [--para interfaz,codigo] [--reemplaza "parte de otra"]... [--forzar]
+  archivar   (--proyecto | --global) --texto "parte de la lección" --motivo
   resumen    [--proyecto] [--json]
   saludo     --archivo bitacora.json   ({mensaje, enfoque, pendientes[], sugerencias[], claude:{plan, windows[]}})
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, saludo, resumen, medir, panel, diagnostico };
+const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

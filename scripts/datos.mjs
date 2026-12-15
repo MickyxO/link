@@ -133,6 +133,26 @@ function separarClaveV1(k) {
   return { cwd: k.slice(0, i), modelo: k.slice(i + 1), fecha: 'sin-fecha' };
 }
 
+// Modelo de Claude que usa una sesión y tokens que escribió desde una fecha. Devuelve null si no hay historial.
+export function sesionClaude(id, desde = null) {
+  const raiz = rutaClaude();
+  if (!id || !fs.existsSync(raiz)) return null;
+  const f = fs.readdirSync(raiz).map((x) => path.join(raiz, x, `${id}.jsonl`)).find((x) => fs.existsSync(x));
+  if (!f) return null;
+  const limite = desde ? Date.parse(desde) : 0;
+  let modelo = null;
+  const salidas = new Map();
+  for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
+    if (!l.includes('"usage"')) continue;
+    let j; try { j = JSON.parse(l); } catch { continue; }
+    const m = j.message;
+    if (!m?.usage || !m.id || !String(m.model).startsWith('claude-')) continue;
+    modelo = m.model;
+    if (Date.parse(j.timestamp) >= limite) salidas.set(m.id, m.usage.output_tokens || 0);
+  }
+  return modelo && { modelo, salida: [...salidas.values()].reduce((s, n) => s + n, 0) };
+}
+
 // Encargos creados en cada sesión de Claude, del más viejo al más nuevo.
 function encargosPorSesion() {
   const sesiones = new Map();

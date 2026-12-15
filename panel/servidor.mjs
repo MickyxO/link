@@ -393,12 +393,14 @@ function leerNotas() {
     proyectos[id] = {
       contexto: leerTexto(path.join(d, 'contexto.md')),
       lecciones: leerTexto(path.join(d, 'lecciones.md')),
+      archivadas: leerTexto(path.join(d, 'lecciones-archivo.md')),
       decisiones: leerTexto(path.join(d, 'decisiones.md')),
     };
   }
   return {
     globales: {
       lecciones: leerTexto(path.join(casa, 'lecciones.md')),
+      archivadas: leerTexto(path.join(casa, 'lecciones-archivo.md')),
       decisiones: leerTexto(path.join(casa, 'decisiones-link.md')),
       modelos: leerTexto(path.join(casa, 'modelos.md')),
     },
