@@ -14,6 +14,7 @@ import {
   formatearSegundos,
   formatearDiaLargo,
   resumirPeriodo,
+  textosFranja,
   esFechaValida,
   fechaLocalIso,
 } from './util.js';
@@ -72,13 +73,31 @@ export function crearVistaConsumo() {
       valor, detalle);
     return { nodo, valor, detalle };
   };
-  const fTotal = crearCifra('franja-total', 'Total');
-  const fClaude = crearCifra('franja-claude', 'Claude');
-  const fGemini = crearCifra('franja-gemini', 'Gemini');
-  const fDelegado = crearCifra('franja-delegado', 'Hecho por Gemini');
-  const fDias = crearCifra('franja-dias', 'Días con actividad');
+  const fTotal = crearCifra('franja-total', '');
+  const fDias = crearCifra('franja-dias', 'Días en que se usaron');
+
+  // Reparto: una sola barra que muestra quién escribió qué parte del total
+  const barraClaude = el('span', { className: 'reparto-claude' });
+  const barraGemini = el('span', { className: 'reparto-gemini' });
+  const leyenda = (clase, nombre, rol) => {
+    const valor = el('strong', { className: 'cifras' });
+    const pct = el('span', { className: 'reparto-pct cifras' });
+    return { valor, pct, nodo: el('div', { className: `reparto-leyenda ${clase}` },
+      el('span', { className: 'reparto-nombre' }, el('span', { className: 'franja-punto', 'aria-hidden': 'true' }), el('span', { text: nombre })),
+      el('span', { className: 'reparto-cifra' }, valor, pct),
+      el('span', { className: 'franja-detalle', text: rol }),
+    ) };
+  };
+  const lClaude = leyenda('franja-claude', 'Claude', 'Planea los encargos y revisa');
+  const lGemini = leyenda('franja-gemini', 'Gemini', 'Programa los encargos');
+  const tituloReparto = el('span', { className: 'franja-etiqueta', text: 'Quién los escribió' });
+  const reparto = el('div', { className: 'franja-cifra franja-reparto' },
+    tituloReparto,
+    el('div', { className: 'reparto-barra', 'aria-hidden': 'true' }, barraClaude, barraGemini),
+    el('div', { className: 'reparto-leyendas' }, lClaude.nodo, lGemini.nodo),
+  );
   const franja = el('section', { className: 'panel franja-cifras', 'aria-label': 'Resumen del periodo' },
-    fTotal.nodo, fClaude.nodo, fGemini.nodo, fDelegado.nodo, fDias.nodo);
+    fTotal.nodo, reparto, fDias.nodo);
 
   // Nota fija obligatoria
   const notaFija = el('p', { className: 'nota-consumo' },
@@ -187,17 +206,26 @@ export function crearVistaConsumo() {
     const r = resumirPeriodo(filtrado.filasFiltradas, filtros.medida);
     const periodoTxt = (PERIODOS_CONSUMO.find((p) => p.id === filtros.periodo)?.etiqueta || '').toLowerCase();
     const parte = (v) => (r.total > 0 ? `${Math.round((v / r.total) * 100)} % del total` : 'Sin datos');
+    const tx = textosFranja(filtros.medida, filtros.periodo, r.diasActivos);
+    fTotal.nodo.querySelector('.franja-etiqueta span:last-child').textContent = tx.titulo;
     fTotal.valor.textContent = formatearCompacto(r.total);
     fTotal.valor.title = `${formatearEntero(r.total)} tokens`;
-    fTotal.detalle.textContent = `${etiquetaMedida} · ${periodoTxt}`;
-    fClaude.valor.textContent = formatearCompacto(r.claude);
-    fClaude.detalle.textContent = parte(r.claude);
-    fGemini.valor.textContent = formatearCompacto(r.gemini);
-    fGemini.detalle.textContent = parte(r.gemini);
-    fDelegado.valor.textContent = r.porcentajeGemini === null ? '—' : `${r.porcentajeGemini} %`;
-    fDelegado.detalle.textContent = 'Más alto = Claude gasta menos';
-    fDias.valor.textContent = String(r.diasActivos);
-    fDias.detalle.textContent = r.proyectoTop ? `Más uso: ${nombresProyectos.get(r.proyectoTop.id) || r.proyectoTop.id}` : 'Sin actividad';
+    fTotal.detalle.textContent = tx.explica;
+    const pClaude = r.total > 0 ? Math.round((r.claude / r.total) * 100) : 0;
+    const pGemini = r.total > 0 ? 100 - pClaude : 0;
+    barraClaude.style.flexGrow = String(r.claude);
+    barraGemini.style.flexGrow = String(r.gemini);
+    lClaude.valor.textContent = formatearCompacto(r.claude);
+    lClaude.pct.textContent = r.total > 0 ? `${pClaude} %` : '';
+    lGemini.valor.textContent = formatearCompacto(r.gemini);
+    lGemini.pct.textContent = r.total > 0 ? `${pGemini} %` : '';
+    tituloReparto.textContent = r.total > 0
+      ? `Quién los escribió: de cada 100, ${pClaude} los escribió Claude y ${pGemini} Gemini`
+      : 'Quién los escribió';
+    fDias.valor.textContent = tx.dias;
+    fDias.detalle.textContent = r.proyectoTop
+      ? `El proyecto que más gastó: ${nombresProyectos.get(r.proyectoTop.id) || r.proyectoTop.id} (${formatearCompacto(r.proyectoTop.valor)})`
+      : 'Sin actividad en este periodo';
 
     // Nota sobre filas sin-fecha
     if (filtros.periodo === 'todo' && filtrado.filasSinFecha.length > 0) {

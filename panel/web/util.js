@@ -275,6 +275,26 @@ export function resumirPeriodo(filas, medida = 'salida') {
   };
 }
 
+// Textos en lenguaje claro para la franja de Consumo según la medida y el periodo elegidos.
+const TEXTO_MEDIDA = {
+  salida: { titulo: 'Tokens escritos', explica: 'Texto y código que Claude y Gemini generaron.' },
+  entrada: { titulo: 'Tokens leídos', explica: 'Lo nuevo que leyeron: tus pedidos, archivos y contexto.' },
+  cacheLeida: { titulo: 'Tokens releídos de caché', explica: 'Contexto repetido que se reutilizó; cuesta mucho menos.' },
+  cacheEscrita: { titulo: 'Tokens guardados en caché', explica: 'Contexto guardado para reutilizarlo después.' },
+};
+const TEXTO_PERIODO = { '7d': 'en los últimos 7 días', '30d': 'en los últimos 30 días', todo: 'desde que hay registros' };
+const DIAS_PERIODO = { '7d': 7, '30d': 30 };
+
+export function textosFranja(medida, periodo, diasActivos) {
+  const m = TEXTO_MEDIDA[medida] || TEXTO_MEDIDA.salida;
+  const total = DIAS_PERIODO[periodo];
+  return {
+    titulo: `${m.titulo} ${TEXTO_PERIODO[periodo] || ''}`.trim(),
+    explica: m.explica,
+    dias: total ? `${diasActivos} de ${total}` : String(diasActivos),
+  };
+}
+
 // Agrupa los encargos como una lista de trabajo: primero lo que espera al usuario.
 const ORDEN_GRUPOS = [
   { id: 'tuyo', titulo: 'Esperan tu decisión', tono: 'ambar' },

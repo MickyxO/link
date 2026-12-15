@@ -584,3 +584,14 @@ describe('inicio: recorrido del encargo', async () => {
     assert.deepEqual(r.etapas.map((e) => e.detalle), ['Pedido listo', 'Tardó 1 min 17 s', '2 comprobaciones', 'Espera tu sí', 'Pendiente']);
   });
 });
+
+describe('consumo: textos claros de la franja', async () => {
+  const { textosFranja } = await import('../panel/web/util.js');
+  it('nombra la medida y el periodo en palabras', () => {
+    const t = textosFranja('salida', '7d', 3);
+    assert.equal(t.titulo, 'Tokens escritos en los últimos 7 días');
+    assert.equal(t.dias, '3 de 7');
+    assert.equal(textosFranja('entrada', 'todo', 5).dias, '5');
+    assert.match(textosFranja('cacheLeida', '30d', 0).titulo, /caché en los últimos 30 días/);
+  });
+});

@@ -742,50 +742,44 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
 }
 
 /* ---------- Consumo: franja de cifras del periodo ---------- */
-.franja-cifras {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 0 !important;
-  overflow: hidden;
-}
-
-.franja-cifra {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  padding: 18px 22px;
-  border-left: 1px solid var(--linea);
-}
-
+.franja-cifras { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr) minmax(0, 1fr); padding: 0 !important; overflow: hidden; }
+.franja-cifra { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 18px 22px; border-left: 1px solid var(--linea); }
 .franja-cifra:first-child { border-left: 0; }
-.franja-etiqueta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--texto-sec); }
-.franja-punto { width: 8px; height: 8px; border-radius: 2px; background: var(--texto-sec); }
+.franja-etiqueta { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #B5C5B9; }
+.franja-punto { flex-shrink: 0; width: 8px; height: 8px; border-radius: 2px; background: var(--texto-sec); }
 .franja-valor { font-size: 30px; font-weight: 500; letter-spacing: -0.04em; line-height: 1.05; }
-.franja-detalle { font-size: 12px; color: #B5C5B9; }
+.franja-detalle { font-size: 12px; line-height: 1.45; color: var(--texto-sec); }
 .franja-total .franja-punto { background: var(--acento); }
 .franja-claude .franja-punto { background: var(--claude); }
 .franja-gemini .franja-punto { background: var(--gemini); }
-.franja-delegado .franja-punto { background: var(--violeta); }
-.franja-delegado .franja-valor { color: var(--gemini); }
 .franja-dias .franja-punto { background: var(--ambar); }
+
+.reparto-barra { display: flex; gap: 3px; height: 12px; margin: 4px 0 2px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.reparto-barra span { min-width: 3px; flex-basis: 0; }
+.reparto-claude { background: linear-gradient(90deg, #B85F3F, var(--claude-fuerte)); }
+.reparto-gemini { background: linear-gradient(90deg, #4A90F0, var(--gemini-violeta)); }
+.reparto-leyendas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.reparto-leyenda { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.reparto-nombre { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--texto); }
+.reparto-cifra { display: flex; align-items: baseline; gap: 8px; }
+.reparto-cifra strong { font-size: 22px; font-weight: 500; letter-spacing: -0.03em; }
+.reparto-pct { font-size: 13px; color: #B5C5B9; }
+.franja-gemini .reparto-pct { color: var(--gemini); }
+.franja-claude .reparto-pct { color: var(--claude-fuerte); }
 
 .nota-consumo { font-size: 12px; color: var(--texto-sec); background: transparent !important; border: 0 !important; padding: 4px 2px !important; }
 
 @media (max-width: 1100px) {
-  .franja-cifras { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .franja-cifra:nth-child(4) { border-left: 0; }
-  .franja-cifra:nth-child(n + 4) { border-top: 1px solid var(--linea); }
-  .franja-cifra:last-child { grid-column: span 2; }
+  .franja-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .franja-reparto { grid-column: 1 / -1; grid-row: 2; border-left: 0; border-top: 1px solid var(--linea); }
 }
 
 @media (max-width: 600px) {
-  .franja-cifras { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .franja-cifras { grid-template-columns: minmax(0, 1fr); }
   .franja-cifra { border-left: 0; border-top: 1px solid var(--linea); padding: 14px 16px; }
-  .franja-cifra:nth-child(even) { border-left: 1px solid var(--linea); }
-  .franja-cifra:nth-child(-n + 2) { border-top: 0; }
-  .franja-cifra:last-child { grid-column: 1 / -1; border-left: 0; }
-  .franja-valor { font-size: 24px; }
+  .franja-cifra:first-child { border-top: 0; }
+  .franja-reparto { grid-row: auto; }
+  .franja-valor { font-size: 26px; }
 }
 
 /* ---------- Encargos: lista agrupada por estado ---------- */
@@ -880,3 +874,6 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(16
   .encargo-cuando { flex-basis: 100%; min-width: 0; }
   .encargo-estado-icono { width: 26px; height: 26px; align-self: start; }
 }
+.reparto-leyendas { display: flex !important; justify-content: space-between; }
+.reparto-leyenda.franja-gemini { align-items: flex-end; text-align: right; }
+.reparto-leyenda.franja-gemini .reparto-nombre { flex-direction: row-reverse; }
