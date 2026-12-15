@@ -16,6 +16,7 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 - **Proyecto sin registrar:** ofrece registrarlo; sin registro no hay pruebas ni memoria.
 - **Consumo o avance:** `resumen [--proyecto id]`. Explica lo importante, no pegues la tabla cruda. Los tokens de caché leída cuestan mucho menos que los demás: no los sumes juntos. Orchestrator mezcla modelos y agy solo da el total.
 - **Panel:** si el usuario pide ver el panel, el tablero o "Link en pantalla", ejecuta `panel` y dale la URL `http://127.0.0.1:4777`. Es local y de solo lectura: aprobar, integrar y descartar se hacen por chat. `panel --detener` lo apaga.
+- **Bitácora del panel:** al terminar una sesión de trabajo con Link, deja tu mensaje para el inicio del panel. Si tienes `get_usage`, consulta primero los límites del plan de Claude y copia su `plan` dentro de `claude` (la ventana de 5 horas y la semanal), porque el panel no puede leerlos solo. Escribe un JSON con `mensaje` (2 o 3 frases: dónde quedamos y qué conviene hacer ahora), `enfoque` (proyecto y tema, corto), `pendientes` (lo que quedó a la mitad y no es un encargo: los encargos sin cerrar el panel ya los muestra) y `sugerencias` (máximo 4, útiles y concretas). Después ejecuta `saludo --archivo <json>`. Háblale al usuario de tú y con palabras sencillas.
 
 ## Flujo
 

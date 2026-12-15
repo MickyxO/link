@@ -465,8 +465,58 @@ describe('funciones puras de la interfaz web de Link', () => {
     assert.match(css, /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
     assert.match(css, /min-width:\s*0/);
 
-    // El núcleo retira nucleo-arranque al terminar para no repetir el encendido al cambiar de vista.
-    const nucleoJs = fs.readFileSync(path.join(WEB_DIR, 'nucleo.js'), 'utf8');
-    assert.match(nucleoJs, /classList\.remove\(['"]nucleo-arranque['"]\)/);
+  });
+});
+
+describe('inicio: límites, delegación y saludo', async () => {
+  const { construirLimites, calcularDelegacion, formatearFalta, nivelUso, saludoPorHora } = await import('../panel/web/mando.js');
+  const ahora = Date.parse('2026-12-15T00:00:00Z');
+
+  it('muestra el porcentaje usado de Claude y Gemini con la misma escala', () => {
+    const estado = {
+      bitacora: { claude: { visto: '2026-12-14T23:50:00Z', ventanas: [
+        { nombre: '5-hour limit', usado: 33, reinicia: '2026-12-15T04:00:00Z' },
+        { nombre: 'Weekly · all models', usado: 6, reinicia: '2026-12-21T18:00:00Z' },
+      ] } },
+      cuota: { disponible: true, actualizada: 'x', limites: [
+        { grupo: 'Gemini Models', nombre: 'Weekly Limit Remaining', restante: 89, reinicia: '2026-12-18T21:57:21Z' },
+        { grupo: 'Gemini Models', nombre: 'Five Hour Limit Remaining', restante: 77, reinicia: '2026-12-15T04:19:39Z' },
+      ] },
+    };
+    const l = construirLimites(estado, ahora);
+    assert.deepEqual(l.map((x) => [x.proveedor, x.nombre, x.usado]), [
+      ['Claude', '5 horas', 33], ['Claude', 'Semana', 6], ['Gemini', '5 horas', 23], ['Gemini', 'Semana', 11],
+    ]);
+  });
+
+  it('no muestra un porcentaje de Claude vencido ni inventa datos ausentes', () => {
+    const l = construirLimites({ bitacora: { claude: { ventanas: [{ nombre: '5-hour limit', usado: 80, reinicia: '2026-12-14T20:00:00Z' }] } } }, ahora);
+    assert.equal(l[0].usado, null);
+    assert.match(l[0].nota, /reinici/);
+    assert.equal(l[1].usado, null);
+    assert.equal(l[2].nota, 'Consultando…');
+    for (const x of l) assert.doesNotMatch(JSON.stringify(x), /null %|NaN|undefined/);
+  });
+
+  it('calcula qué parte de la salida hizo Gemini en 7 días', () => {
+    const d = calcularDelegacion([
+      { fecha: '2026-12-14', proveedor: 'gemini', modelo: 'gemini-4-neon-high', salida: 300 },
+      { fecha: '2026-12-14', proveedor: 'claude', modelo: 'claude-opus-5-5', salida: 100 },
+      { fecha: '2026-12-01', proveedor: 'claude', modelo: 'claude-opus-5-5', salida: 9999 },
+    ], '2026-12-14');
+    assert.equal(d.porcentaje, 75);
+    assert.equal(d.geminiHoy, 300);
+    assert.equal(calcularDelegacion([], '2026-12-14').porcentaje, null);
+  });
+
+  it('formatea tiempos, niveles y saludos', () => {
+    assert.equal(formatearFalta('2026-12-15T03:52:00Z', ahora), 'se reinicia en 3 h 52 min');
+    assert.equal(formatearFalta('2026-12-14T00:00:00Z', ahora), 'ya se reinició');
+    assert.equal(formatearFalta(null, ahora), null);
+    assert.equal(nivelUso(95), 'critico');
+    assert.equal(nivelUso(80), 'alto');
+    assert.equal(nivelUso(null), 'sin-dato');
+    assert.equal(saludoPorHora(new Date(2026, 0, 1, 8)), 'Buenos días');
+    assert.equal(saludoPorHora(new Date(2026, 0, 1, 23)), 'Buenas noches');
   });
 });

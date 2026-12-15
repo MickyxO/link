@@ -430,3 +430,18 @@ describe('servidor local del panel de Link', () => {
     ]);
   });
 });
+
+describe('avisos automáticos del inicio', async () => {
+  const { avisosAutomaticos } = await import('../panel/servidor.mjs');
+  it('anota lo que espera revisión, integración o quedó cortado', () => {
+    const a = avisosAutomaticos([
+      { id: 'p-001', proyecto: 'p', titulo: 'Uno', espera: 'revisar' },
+      { id: 'p-002', proyecto: 'p', titulo: 'Dos', espera: 'integrar' },
+      { id: 'p-003', proyecto: 'p', titulo: 'Tres', espera: 'continuar' },
+      { id: 'p-004', proyecto: 'p', titulo: 'Cuatro', espera: null, vivo: true },
+      { id: 'p-005', proyecto: 'p', titulo: 'Cinco', espera: null },
+    ], [{ id: 'p', nombre: 'Proyecto' }]);
+    assert.deepEqual(a.map((x) => x.tipo), ['revisar', 'integrar', 'continuar', 'trabajando']);
+    assert.equal(a[0].proyecto, 'Proyecto');
+  });
+});

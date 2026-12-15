@@ -51,7 +51,7 @@ export function verboHerramienta(nombre) {
 }
 
 const ESTADOS_META = Object.freeze({
-  preparando: { etiqueta: 'Preparando', tono: 'activo', icono: 'pulso', color: '#39D5F5' },
+  preparando: { etiqueta: 'Preparando', tono: 'activo', icono: 'pulso', color: '#A6EE86' },
   'por-revisar': { etiqueta: 'Por revisar', tono: 'espera', icono: 'ojo', color: '#FFB454' },
   revisado: { etiqueta: 'Revisado', tono: 'espera', icono: 'reloj', color: '#FFB454' },
   aprobado: { etiqueta: 'Aprobado', tono: 'ok', icono: 'check', color: '#5FD6A0' },
@@ -65,7 +65,7 @@ const ESTADOS_META = Object.freeze({
 export function infoEstado(estado, vivo = false) {
   if (estado === 'trabajando') {
     return vivo
-      ? { etiqueta: 'Trabajando', tono: 'activo', icono: 'pulso', color: '#39D5F5' }
+      ? { etiqueta: 'Trabajando', tono: 'activo', icono: 'pulso', color: '#A6EE86' }
       : { etiqueta: 'Interrumpido', tono: 'espera', icono: 'pausa', color: '#FFB454' };
   }
   if (estado && Object.hasOwn(ESTADOS_META, estado)) {

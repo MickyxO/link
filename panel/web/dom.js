@@ -100,6 +100,13 @@ const FORMAS_ICONO = {
     { tag: 'circle', cx: '7', cy: '7', r: '5.2' },
     { tag: 'line', x1: '4.2', y1: '4.2', x2: '9.8', y2: '9.8' },
   ],
+  chispa: [
+    { tag: "path", d: "M7 1.5 L8.3 5.7 L12.5 7 L8.3 8.3 L7 12.5 L5.7 8.3 L1.5 7 L5.7 5.7 Z" },
+  ],
+  flecha: [
+    { tag: "polyline", points: "2.5,7 11,7" },
+    { tag: "polyline", points: "7.5,3.5 11,7 7.5,10.5" },
+  ],
   punto: [
     { tag: 'circle', cx: '7', cy: '7', r: '2.8', fill: 'currentColor' },
   ],

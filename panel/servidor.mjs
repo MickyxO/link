@@ -309,6 +309,8 @@ function construirEstado(estadoFondo) {
 
   return {
     ahora: new Date().toISOString(),
+    bitacora: leerJson(path.join(rutaCasa(), 'saludo.json'), null),
+    avisos: avisosAutomaticos(encargos, proyectos),
     midiendo: estadoFondo.midiendo,
     medidoEn: estadoFondo.medidoEn,
     cuota: estadoFondo.cuota,
@@ -317,6 +319,21 @@ function construirEstado(estadoFondo) {
     modelos: estadisticas(),
     consumo: consumoPorDia(),
   };
+}
+
+// Lo que Link detecta solo, sin depender de que Claude haya escrito la bitácora.
+export function avisosAutomaticos(encargos, proyectos) {
+  const avisos = [];
+  const nombre = (id) => proyectos.find((p) => p.id === id)?.nombre || id;
+  for (const e of encargos) {
+    const base = { encargo: e.id, proyecto: nombre(e.proyecto), titulo: e.titulo };
+    if (e.vivo) avisos.push({ ...base, tipo: 'trabajando', texto: `Gemini trabaja en «${e.titulo}».` });
+    else if (e.espera === 'revisar') avisos.push({ ...base, tipo: 'revisar', texto: `Claude debe revisar «${e.titulo}».` });
+    else if (e.espera === 'integrar') avisos.push({ ...base, tipo: 'integrar', texto: `«${e.titulo}» está aprobado y espera tu sí para integrarlo.` });
+    else if (e.espera === 'continuar') avisos.push({ ...base, tipo: 'continuar', texto: `«${e.titulo}» se cortó a la mitad: se puede continuar.` });
+    else if (e.espera === 'claude') avisos.push({ ...base, tipo: 'claude', texto: `Gemini no pudo con «${e.titulo}»: lo termina Claude.` });
+  }
+  return avisos.slice(0, 8);
 }
 
 function leerDetalleEncargo(id) {

@@ -11,7 +11,7 @@ const INTERVALO_REGISTRO_VISIBLE = 2000;
 const INTERVALO_OCULTO = 30000;
 
 const RUTAS_NAV = [
-  { id: 'mando', hash: '#/mando', etiqueta: 'Mando' },
+  { id: 'mando', hash: '#/mando', etiqueta: 'Inicio' },
   { id: 'consumo', hash: '#/consumo', etiqueta: 'Consumo' },
   { id: 'encargos', hash: '#/encargos', etiqueta: 'Encargos' },
   { id: 'memoria', hash: '#/memoria', etiqueta: 'Memoria' },
@@ -29,36 +29,9 @@ function parsearRuta(hash) {
 }
 
 function crearEmblemaLink() {
-  return svgEl('svg', {
-    className: 'marca-emblema',
-    viewBox: '0 0 28 28',
-    width: '26',
-    height: '26',
-    'aria-hidden': 'true',
-    focusable: 'false',
-  },
-    svgEl('polygon', {
-      points: '14,2 24,8 24,20 14,26 4,20 4,8',
-      fill: 'none',
-      stroke: '#39D5F5',
-      'stroke-width': '1.5',
-    }),
-    svgEl('circle', {
-      cx: '14',
-      cy: '14',
-      r: '5.5',
-      fill: 'none',
-      stroke: '#39D5F5',
-      'stroke-opacity': '0.7',
-      'stroke-width': '1.4',
-    }),
-    svgEl('circle', {
-      cx: '14',
-      cy: '14',
-      r: '2',
-      fill: '#39D5F5',
-    }),
-  );
+  const capa = (y, o) => svgEl('path', { d: `M14 ${y} L23 ${y + 5} L14 ${y + 10} L5 ${y + 5} Z`, fill: 'rgba(166,238,134,0.18)', stroke: '#C9FF8F', 'stroke-width': '1.3', 'stroke-linejoin': 'round', opacity: String(o) });
+  return svgEl('svg', { className: 'marca-emblema', viewBox: '0 0 28 28', width: '24', height: '24', 'aria-hidden': 'true', focusable: 'false' },
+    capa(13, 0.6), capa(8, 0.8), capa(3, 1));
 }
 
 function horaLocalActual() {
@@ -120,7 +93,7 @@ function iniciarApp() {
 
   const cabecera = el('header', { className: 'barra-superior' },
     el('div', { className: 'barra-izquierda' },
-      el('a', { href: '#/mando', className: 'marca-link', 'aria-label': 'Link, ir a Mando' },
+      el('a', { href: '#/mando', className: 'marca-link', 'aria-label': 'Link, ir al inicio' },
         crearEmblemaLink(),
         el('span', { className: 'marca-nombre', text: 'Link' }),
       ),

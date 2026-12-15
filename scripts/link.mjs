@@ -476,6 +476,39 @@ function leccion(o) {
   console.log(`Anotada en ${f} (${n} en total).${n > 30 ? ' Son muchas: fusiona o depura las repetidas.' : ''}`);
 }
 
+// Bitácora de Link: el saludo, lo pendiente y las sugerencias que Claude deja para el panel,
+// junto con los límites del plan de Claude que solo Claude puede leer.
+function saludo(o) {
+  const f = pedir(o, 'archivo');
+  let d;
+  try { d = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { fallar(`No se pudo leer ${f}: ${e.message}`); }
+  const texto = (v, max = 400) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null);
+  const textos = (v) => (Array.isArray(v) ? v.map((x) => texto(x, 240)).filter(Boolean).slice(0, 6) : []);
+  const previo = leerJson(path.join(CASA, 'saludo.json'), {});
+  const nuevo = {
+    fecha: ahora(),
+    mensaje: texto(d.mensaje, 600) ?? previo.mensaje ?? null,
+    enfoque: texto(d.enfoque, 120) ?? previo.enfoque ?? null,
+    pendientes: d.pendientes ? textos(d.pendientes) : previo.pendientes || [],
+    sugerencias: d.sugerencias ? textos(d.sugerencias) : previo.sugerencias || [],
+    claude: previo.claude || null,
+  };
+  const ventanas = Array.isArray(d.claude?.windows) ? d.claude.windows : Array.isArray(d.claude?.ventanas) ? d.claude.ventanas : null;
+  if (ventanas) {
+    nuevo.claude = {
+      visto: ahora(),
+      plan: texto(d.claude.plan, 40),
+      ventanas: ventanas.map((w) => ({
+        nombre: texto(w.label ?? w.nombre, 60),
+        usado: Number.isFinite(Number(w.percentUsed ?? w.usado)) ? Number(w.percentUsed ?? w.usado) : null,
+        reinicia: texto(w.resetsAt ?? w.reinicia, 40),
+      })).filter((w) => w.nombre && w.usado !== null),
+    };
+  }
+  guardarJson(path.join(CASA, 'saludo.json'), nuevo);
+  console.log(`Bitácora actualizada: ${nuevo.pendientes.length} pendientes, ${nuevo.sugerencias.length} sugerencias${nuevo.claude ? ', límites de Claude guardados' : ''}.`);
+}
+
 function actualizarModelos() {
   const f = path.join(CASA, 'modelos.md');
   const s = estadisticas();
@@ -609,10 +642,11 @@ const AYUDA = `Comandos de Link
   descartar  --encargo --motivo
   leccion    (--proyecto | --global) --tipo error|acierto --texto [--encargo]
   resumen    [--proyecto] [--json]
+  saludo     --archivo bitacora.json   ({mensaje, enfoque, pendientes[], sugerencias[], claude:{plan, windows[]}})
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, resumen, medir, panel, diagnostico };
+const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, saludo, resumen, medir, panel, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

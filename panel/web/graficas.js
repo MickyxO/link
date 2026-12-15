@@ -134,7 +134,7 @@ export function crearGraficaColumnasApiladas(contenedor) {
       y: padArr,
       width: slot,
       height: altoPlot,
-      fill: '#39D5F5',
+      fill: '#A6EE86',
       'fill-opacity': '0.08',
       visibility: 'hidden',
     });
