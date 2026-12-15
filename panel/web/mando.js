@@ -216,7 +216,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
   };
   const cDelegado = crearCifra('Hecho por Gemini · 7 días');
   const cHoy = crearCifra('Tokens de salida hoy');
-  const cPrimera = crearCifra('Aprobados a la primera');
+  const cPrimera = crearCifra('Gemini lo hizo bien a la primera');
   const seccionCifras = el('section', { className: 'tarjeta cifras-fila', 'aria-label': 'Resumen' }, cDelegado.nodo, cHoy.nodo, cPrimera.nodo);
 
   // Límites: Claude y Gemini, 5 horas y semana.
@@ -330,8 +330,15 @@ export function crearVistaMando({ abrirEncargo, abrirProyectoEnEncargos }) {
     cDelegado.detalle.title = `Tokens de salida en 7 días. Gemini: ${formatearEntero(d.gemini)}. Claude: ${formatearEntero(d.claude)}.`;
     cHoy.valor.textContent = formatearCompacto(d.claudeHoy + d.geminiHoy);
     cHoy.detalle.textContent = `Claude ${formatearCompacto(d.claudeHoy)}\nGemini ${formatearCompacto(d.geminiHoy)}`;
-    cPrimera.valor.textContent = k.cerrados > 0 ? `${k.primera}/${k.cerrados}` : '—';
-    cPrimera.detalle.textContent = k.cerrados > 0 ? k.claude ? `${k.claude} los terminó Claude` : 'Ninguno lo terminó Claude' : 'Sin encargos cerrados';
+    cPrimera.valor.textContent = k.cerrados > 0 ? `${k.primera} de ${k.cerrados}` : '—';
+    {
+      const corregidos = Math.max(0, k.cerrados - k.primera - k.claude);
+      const partes = [];
+      if (corregidos) partes.push(`${corregidos} ${corregidos > 1 ? 'necesitaron' : 'necesitó'} que Claude pidiera correcciones`);
+      partes.push(k.claude ? `${k.claude} ${k.claude > 1 ? 'los terminó' : 'lo terminó'} Claude` : 'Claude no tuvo que terminar ninguno');
+      cPrimera.detalle.textContent = k.cerrados > 0 ? `${partes.join('. ')}.` : 'Aún no hay encargos terminados';
+      cPrimera.nodo.title = 'De los encargos terminados, cuántos aprobó Claude sin pedirle a Gemini ninguna corrección.';
+    }
   }
 
   function pintarSigue(estado) {
