@@ -357,7 +357,7 @@ input[type="text"]:focus-visible {
 }
 
 /* Cuadro para pedirle algo a Link */
-.pedido { grid-column: 1 / -1; padding: 14px 16px; border-color: rgba(238, 224, 203, 0.28); }
+.pedido { grid-column: 1 / -1; padding: 14px 16px; border-color: var(--acento); }
 .pedido:focus-within { border-color: var(--acento-fuerte); }
 .pedido-texto {
   display: block;
