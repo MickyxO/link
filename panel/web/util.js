@@ -1,17 +1,20 @@
 // Funciones puras para el panel de Link: formato, colores, series, diff y Markdown.
 // Sin efectos secundarios ni dependencia del DOM para poder probarlas en Node.
 
-// Orden fijo validado para fondo oscuro (banda de luminosidad, croma y daltonismo).
-export const COLORES_MODELO = [
-  '#D9714F',
-  '#2FA6A0',
-  '#B8912A',
-  '#5B8DEF',
-  '#D2588C',
-  '#8D6FE8',
+// Paleta por familia validada para fondo oscuro y daltonismo (máximo 3 por familia + Otros).
+export const COLORES_CLAUDE = [
+  '#EEE0CB',
+  '#C08A35',
+  '#7D5F45',
 ];
 
-export const COLOR_OTROS = '#6B8794';
+export const COLORES_GEMINI = [
+  '#9CC0FF',
+  '#628FEE',
+  '#4161AF',
+];
+
+export const COLOR_OTROS = '#88837B';
 export const ETIQUETA_OTROS = 'Otros';
 
 export const MEDIDAS_CONSUMO = [
@@ -53,27 +56,27 @@ export function verboHerramienta(nombre) {
 }
 
 const ESTADOS_META = Object.freeze({
-  preparando: { etiqueta: 'Preparando', tono: 'activo', icono: 'pulso', color: '#A6EE86' },
+  preparando: { etiqueta: 'Preparando', tono: 'activo', icono: 'pulso', color: '#F0743F' },
   'por-revisar': { etiqueta: 'Por revisar', tono: 'espera', icono: 'ojo', color: '#FFB454' },
   revisado: { etiqueta: 'Revisado', tono: 'espera', icono: 'reloj', color: '#FFB454' },
-  aprobado: { etiqueta: 'Aprobado', tono: 'ok', icono: 'check', color: '#5FD6A0' },
-  integrado: { etiqueta: 'Integrado', tono: 'ok', icono: 'check', color: '#5FD6A0' },
+  aprobado: { etiqueta: 'Aprobado', tono: 'ok', icono: 'check', color: '#6EE7A8' },
+  integrado: { etiqueta: 'Integrado', tono: 'ok', icono: 'check', color: '#6EE7A8' },
   interrumpido: { etiqueta: 'Interrumpido', tono: 'espera', icono: 'pausa', color: '#FFB454' },
   claude: { etiqueta: 'Con Claude', tono: 'espera', icono: 'relevo', color: '#FFB454' },
-  descartado: { etiqueta: 'Descartado', tono: 'neutro', icono: 'cruz', color: '#86A9B8' },
-  'fallo-preparacion': { etiqueta: 'Fallo al preparar', tono: 'error', icono: 'alerta', color: '#FF6B6B' },
+  descartado: { etiqueta: 'Descartado', tono: 'neutro', icono: 'cruz', color: '#A8A196' },
+  'fallo-preparacion': { etiqueta: 'Fallo al preparar', tono: 'error', icono: 'alerta', color: '#FF7A6B' },
 });
 
 export function infoEstado(estado, vivo = false) {
   if (estado === 'trabajando') {
     return vivo
-      ? { etiqueta: 'Trabajando', tono: 'activo', icono: 'pulso', color: '#A6EE86' }
+      ? { etiqueta: 'Trabajando', tono: 'activo', icono: 'pulso', color: '#F0743F' }
       : { etiqueta: 'Interrumpido', tono: 'espera', icono: 'pausa', color: '#FFB454' };
   }
   if (estado && Object.hasOwn(ESTADOS_META, estado)) {
     return ESTADOS_META[estado];
   }
-  return { etiqueta: String(estado || 'Desconocido'), tono: 'neutro', icono: 'punto', color: '#86A9B8' };
+  return { etiqueta: String(estado || 'Desconocido'), tono: 'neutro', icono: 'punto', color: '#A8A196' };
 }
 
 export function formatearEntero(valor) {
@@ -204,8 +207,8 @@ export function formatearRelativo(iso, ahoraMs = Date.now()) {
   return formatearFechaHora(iso);
 }
 
-// Asigna colores estables por modelo según su primer uso cronológico en TODO el historial.
-// Los primeros 6 modelos reciben COLORES_MODELO; del 7.º en adelante se agrupan en "Otros" (#6B8794).
+// Asigna colores estables por familia (Claude en crema/dorado, Gemini en azul) según primer uso cronológico.
+// Hasta 3 modelos por familia reciben su paleta; del 4.º en adelante y otras familias se agrupan en "Otros".
 export function asignarColoresModelos(consumoTotal) {
   const filas = Array.isArray(consumoTotal) ? [...consumoTotal] : [];
   filas.sort((a, b) => {
@@ -216,23 +219,32 @@ export function asignarColoresModelos(consumoTotal) {
   });
 
   const mapa = new Map();
-  const series = [];
+  const seriesClaude = [];
+  const seriesGemini = [];
   let hayOtros = false;
+  const ordenOtros = COLORES_CLAUDE.length + COLORES_GEMINI.length;
 
   for (const fila of filas) {
     const modelo = String(fila?.modelo || '').trim();
     if (!modelo || mapa.has(modelo)) continue;
-    const indice = mapa.size;
-    if (indice < COLORES_MODELO.length) {
-      const color = COLORES_MODELO[indice];
-      mapa.set(modelo, { serie: modelo, color, orden: indice });
-      series.push({ nombre: modelo, color });
+    const familia = proveedorDeModelo(modelo);
+    if (familia === 'claude' && seriesClaude.length < COLORES_CLAUDE.length) {
+      const idx = seriesClaude.length;
+      const color = COLORES_CLAUDE[idx];
+      mapa.set(modelo, { serie: modelo, color, orden: idx });
+      seriesClaude.push({ nombre: modelo, color });
+    } else if (familia === 'gemini' && seriesGemini.length < COLORES_GEMINI.length) {
+      const idx = seriesGemini.length;
+      const color = COLORES_GEMINI[idx];
+      mapa.set(modelo, { serie: modelo, color, orden: COLORES_CLAUDE.length + idx });
+      seriesGemini.push({ nombre: modelo, color });
     } else {
-      mapa.set(modelo, { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: COLORES_MODELO.length });
+      mapa.set(modelo, { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: ordenOtros });
       hayOtros = true;
     }
   }
 
+  const series = [...seriesClaude, ...seriesGemini];
   if (hayOtros) {
     series.push({ nombre: ETIQUETA_OTROS, color: COLOR_OTROS });
   }
@@ -244,7 +256,7 @@ export function asignarColoresModelos(consumoTotal) {
       const m = String(modelo || '').trim();
       const encontrado = mapa.get(m);
       if (encontrado) return encontrado;
-      return { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: COLORES_MODELO.length };
+      return { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: ordenOtros };
     },
   };
 }

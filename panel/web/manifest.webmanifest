@@ -6,8 +6,8 @@
   "start_url": "/#/mando",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#030504",
-  "theme_color": "#030504",
+  "background_color": "#0E0E0E",
+  "theme_color": "#0E0E0E",
   "lang": "es",
   "icons": [
     {

@@ -3,6 +3,7 @@
 import { el, svgEl, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
 import { crearConsolaActividad } from './consola.js';
 import { resumirUltimoEncargo, crearBloqueAvance } from './avance.js';
+import { elegirAnimacion, crearPersonaje } from './animacion.js';
 import {
   infoEstado,
   calcularResumenKpis,
@@ -128,14 +129,19 @@ function logoGemini() {
 export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEncargos, alActualizarClaude }) {
   const raiz = el('section', { className: 'vista-mando vista-inicio', 'aria-label': 'Inicio' });
 
-  // Mensaje de Link: saludo corto, enfoque actual y lo que dejó anotado.
+  // Mensaje de Link: personaje animado a la izquierda y globo de diálogo a la derecha.
+  const personaje = crearPersonaje();
+  const estadoPersonaje = el('p', { className: 'personaje-estado', text: 'Conectando…' });
   const tituloSaludo = el('span', { className: 'inicio-saludo-hora' });
   const tituloEnfoque = el('span', { className: 'chip chip-acento' });
   const mensaje = el('p', { className: 'inicio-mensaje' });
   const firma = el('p', { className: 'inicio-firma' });
   const heroe = el('article', { className: 'tarjeta inicio-link', 'aria-label': 'Mensaje de Link' },
-    el('div', { className: 'inicio-halo' }, el('img', { className: 'inicio-emblema', src: '/icono-192.png', alt: '' })),
-    el('div', { className: 'inicio-link-texto' },
+    el('div', { className: 'personaje-zona' },
+      personaje.elemento,
+      estadoPersonaje,
+    ),
+    el('div', { className: 'globo inicio-link-texto' },
       el('div', { className: 'inicio-link-arriba' },
         el('h1', { className: 'inicio-titulo' }, tituloSaludo),
         tituloEnfoque,
@@ -163,7 +169,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   const listaSigue = el('ul', { className: 'sigue-lista' });
   const listaIdeas = el('ul', { className: 'ideas-lista' });
   const listaProyectos = el('div', { className: 'proyectos-lista' });
-  const cabecera = (id, icono, texto, tono = 'verde') => el('div', { className: `tarjeta-cabecera tono-${tono}` },
+  const cabecera = (id, icono, texto, tono = 'acento') => el('div', { className: `tarjeta-cabecera tono-${tono}` },
     el('span', { className: 'tarjeta-icono' }, crearIcono(icono)),
     el('h2', { id, className: 'tarjeta-titulo', text: texto }),
   );
@@ -392,12 +398,14 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     if (!proyectos.length) listaProyectos.append(el('p', { className: 'vacio', text: 'Sin proyectos registrados.' }));
     for (const p of proyectos) {
       const enc = p.encargos || {};
+      const abiertos = enc.abiertos || 0;
+      const aprobados = enc.aprobados || 0;
       listaProyectos.append(el('button', { type: 'button', className: 'proyecto-fila', onClick: () => (abrirProyecto || abrirProyectoEnEncargos)(p.id) },
         el('span', { className: 'proyecto-nombre', text: p.nombre }),
         el('span', { className: 'proyecto-ultimo', text: formatearRelativo(p.ultimo, ahoraMs) }),
         el('span', { className: 'proyecto-metricas cifras' },
-          el('span', { className: enc.abiertos ? 'texto-ambar' : '', text: `${enc.abiertos || 0} abiertos` }),
-          el('span', { text: `${enc.aprobados || 0} aprobados` }),
+          el('span', { className: abiertos ? 'texto-ambar' : '', text: `${abiertos} ${abiertos === 1 ? 'abierto' : 'abiertos'}` }),
+          el('span', { text: `${aprobados} ${aprobados === 1 ? 'aprobado' : 'aprobados'}` }),
         ),
       ));
     }
@@ -459,11 +467,17 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     bloqueAvance.actualizar(resumirUltimoEncargo(fuente, { vivo: objetivo.vivo, avance }));
   }
 
-  function actualizar(estado) {
+  function actualizar(estado, { conectado = true } = {}) {
     ultimoEstadoLocal = estado;
     const ahoraMs = Date.parse(estado?.ahora || '') || Date.now();
     ultimoAhoraMs = ahoraMs;
     const hoy = fechaLocalIso(new Date(ahoraMs));
+    const limites = construirLimites(estado, ahoraMs);
+    const anim = elegirAnimacion(estado, { conectado, ahoraMs, limites });
+    personaje.fijar(anim.id);
+    if (estadoPersonaje.textContent !== anim.texto) {
+      estadoPersonaje.textContent = anim.texto;
+    }
     pintarHeroe(estado, ahoraMs);
     pintarLimites(estado, ahoraMs);
     pintarCifras(estado, hoy);

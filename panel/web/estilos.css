@@ -1,18 +1,18 @@
-/* Panel de Link — Estética HUD tecnológica en tema oscuro */
+/* Panel de Link — Base estructural en tema oscuro */
 
 :root {
-  --fondo: #040A10;
-  --panel: #071019;
-  --panel-elevado: #0B1824;
-  --linea: #12303F;
-  --linea-activa: #25647D;
-  --cian: #39D5F5;
-  --texto: #DDF3FA;
-  --texto-sec: #86A9B8;
+  --fondo: #0E0E0E;
+  --panel: #161513;
+  --panel-elevado: #1F1D1A;
+  --linea: rgba(238, 224, 203, 0.14);
+  --linea-activa: rgba(218, 87, 42, 0.6);
+  --cian: #F0743F;
+  --texto: #EEE0CB;
+  --texto-sec: #A8A196;
   --ambar: #FFB454;
-  --rojo: #FF6B6B;
-  --verde: #5FD6A0;
-  --fuente-ui: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif;
+  --rojo: #FF7A6B;
+  --verde: #6EE7A8;
+  --fuente-ui: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --fuente-mono: "Cascadia Mono", Consolas, monospace;
 }
 
@@ -33,12 +33,6 @@ body {
   margin: 0;
   min-height: 100vh;
   background-color: var(--fondo);
-  background-image:
-    radial-gradient(ellipse 68% 45% at 50% 18%, rgba(57, 213, 245, 0.08), transparent 70%),
-    linear-gradient(rgba(18, 48, 63, 0.16) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(18, 48, 63, 0.16) 1px, transparent 1px);
-  background-size: 100% 100%, 48px 48px, 48px 48px;
-  background-position: center top, -1px -1px, -1px -1px;
 }
 
 [hidden] {
@@ -114,9 +108,8 @@ body {
   padding: 10px 20px;
   width: 100%;
   min-width: 0;
-  background: rgba(4, 10, 16, 0.94);
-  border-bottom: 1px solid var(--linea);
-  backdrop-filter: blur(8px);
+  background: var(--fondo);
+  border-bottom: 2px solid var(--linea);
 }
 
 .barra-izquierda {
@@ -142,7 +135,6 @@ body {
 
 .marca-emblema {
   display: block;
-  filter: drop-shadow(0 0 6px rgba(57, 213, 245, 0.35));
 }
 
 .barra-nav {
@@ -168,14 +160,13 @@ body {
 .nav-enlace:hover {
   color: var(--texto);
   border-color: var(--linea);
-  background: rgba(18, 48, 63, 0.25);
+  background: rgba(238, 224, 203, 0.06);
 }
 
 .nav-enlace[aria-current="page"] {
-  color: var(--texto);
-  border-color: var(--linea-activa);
-  background: rgba(57, 213, 245, 0.1);
-  box-shadow: inset 0 -2px 0 var(--cian);
+  color: #0E0E0E;
+  border-color: var(--cian);
+  background: var(--cian);
 }
 
 .barra-telemetria {
@@ -231,34 +222,14 @@ body {
   flex: 1;
 }
 
-/* Paneles HUD con marcas finas en las cuatro esquinas (no tarjetas redondeadas) */
+/* Paneles */
 .panel {
   position: relative;
   min-width: 0;
   max-width: 100%;
   background-color: var(--panel);
-  border: 1px solid var(--linea);
+  border: 2px solid var(--linea);
   padding: 14px 16px;
-  background-image:
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian)),
-    linear-gradient(var(--cian), var(--cian));
-  background-repeat: no-repeat;
-  background-size:
-    10px 1px, 1px 10px,
-    10px 1px, 1px 10px,
-    10px 1px, 1px 10px,
-    10px 1px, 1px 10px;
-  background-position:
-    -1px -1px, -1px -1px,
-    calc(100% + 1px) -1px, calc(100% + 1px) -1px,
-    -1px calc(100% + 1px), -1px calc(100% + 1px),
-    calc(100% + 1px) calc(100% + 1px), calc(100% + 1px) calc(100% + 1px);
 }
 
 .panel-cabecera {
@@ -321,14 +292,14 @@ body {
 
 .insignia-activo {
   color: var(--cian);
-  border-color: rgba(57, 213, 245, 0.45);
-  background: rgba(57, 213, 245, 0.1);
+  border-color: rgba(218, 87, 42, 0.55);
+  background: rgba(218, 87, 42, 0.14);
 }
 
 .insignia-ok {
   color: var(--verde);
-  border-color: rgba(95, 214, 160, 0.4);
-  background: rgba(95, 214, 160, 0.09);
+  border-color: rgba(110, 231, 168, 0.4);
+  background: rgba(110, 231, 168, 0.09);
 }
 
 .insignia-espera {
@@ -346,7 +317,7 @@ body {
 .insignia-neutro {
   color: var(--texto-sec);
   border-color: var(--linea);
-  background: rgba(134, 169, 184, 0.08);
+  background: rgba(168, 161, 150, 0.1);
 }
 
 /* Botones y controles */
@@ -370,7 +341,7 @@ body {
   appearance: none;
   background: var(--panel-elevado);
   color: var(--texto);
-  border: 1px solid var(--linea-activa);
+  border: 2px solid rgba(238, 224, 203, 0.28);
   padding: 6px 12px;
   font-family: var(--fuente-ui);
   font-size: 13px;
@@ -381,7 +352,7 @@ body {
 
 .boton-secundario:hover {
   border-color: var(--cian);
-  background: rgba(57, 213, 245, 0.1);
+  background: rgba(218, 87, 42, 0.14);
 }
 
 .filtros-fila {
@@ -416,7 +387,7 @@ body {
 .control-input {
   background: var(--fondo);
   color: var(--texto);
-  border: 1px solid var(--linea-activa);
+  border: 2px solid rgba(238, 224, 203, 0.28);
   padding: 6px 10px;
   font-family: var(--fuente-ui);
   font-size: 13px;
@@ -497,8 +468,8 @@ body {
   gap: 6px;
   width: 100%;
   text-align: left;
-  background: rgba(4, 10, 16, 0.55);
-  border: 1px solid var(--linea);
+  background: var(--panel-elevado);
+  border: 2px solid var(--linea);
   padding: 10px 12px;
   color: var(--texto);
   font-family: var(--fuente-ui);
@@ -508,7 +479,7 @@ body {
 
 .proyecto-fila:hover {
   border-color: var(--cian);
-  background: rgba(57, 213, 245, 0.06);
+  background: rgba(218, 87, 42, 0.08);
 }
 
 .proyecto-cabecera {
@@ -595,19 +566,18 @@ body {
   height: 100%;
   max-width: 100%;
   display: block;
-  filter: drop-shadow(0 0 14px rgba(57, 213, 245, 0.14));
 }
 
 .nucleo-contenedor[data-modo="activo"] .nucleo-svg {
-  filter: drop-shadow(0 0 22px rgba(57, 213, 245, 0.34));
+  filter: none;
 }
 
 .nucleo-contenedor[data-modo="alerta"] .nucleo-svg {
-  filter: drop-shadow(0 0 18px rgba(255, 180, 84, 0.22));
+  filter: none;
 }
 
 .nucleo-contenedor[data-modo="error"] .nucleo-svg {
-  filter: drop-shadow(0 0 18px rgba(255, 107, 107, 0.22));
+  filter: none;
 }
 
 .nucleo-giro-lento {
@@ -688,7 +658,7 @@ body {
 }
 
 .nucleo-segmento-vivo {
-  filter: drop-shadow(0 0 6px rgba(57, 213, 245, 0.7));
+  filter: none;
 }
 
 .nucleo-centro {
@@ -763,7 +733,7 @@ body {
 
 .nucleo-inspector.activo {
   border-color: var(--linea-activa);
-  background: rgba(57, 213, 245, 0.06);
+  background: rgba(218, 87, 42, 0.08);
 }
 
 .nucleo-inspector-id {
@@ -790,7 +760,7 @@ body {
   flex-direction: column;
   gap: 2px;
   padding: 6px 8px;
-  background: rgba(4, 10, 16, 0.5);
+  background: var(--panel-elevado);
   border: 1px solid var(--linea);
 }
 
@@ -900,8 +870,8 @@ body {
 }
 
 .consola-cuerpo {
-  background: #03080D;
-  border: 1px solid var(--linea);
+  background: #0B0A09;
+  border: 2px solid var(--linea);
   padding: 10px 12px;
   height: 440px;
   min-width: 0;
@@ -928,7 +898,7 @@ body {
   align-items: baseline;
   gap: 4px 8px;
   padding: 2px 0;
-  border-bottom: 1px solid rgba(18, 48, 63, 0.35);
+  border-bottom: 1px solid var(--linea);
 }
 
 .consola-linea:last-child {
@@ -987,8 +957,8 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  border: 1px solid rgba(57, 213, 245, 0.45);
-  background: rgba(57, 213, 245, 0.08);
+  border: 2px solid rgba(218, 87, 42, 0.55);
+  background: rgba(218, 87, 42, 0.1);
 }
 
 .consola-actual-icono {
@@ -1053,7 +1023,7 @@ body {
   color: var(--texto-sec);
   padding: 6px 10px;
   border-left: 2px solid var(--linea-activa);
-  background: rgba(7, 16, 25, 0.7);
+  background: var(--panel);
 }
 
 .nota-sin-fecha {
@@ -1124,9 +1094,9 @@ body {
   min-width: 210px;
   max-width: 290px;
   padding: 10px 12px;
-  background: #040A10;
-  border: 1px solid var(--cian);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+  background: var(--fondo);
+  border: 2px solid var(--cian);
+  box-shadow: none;
   font-size: 12px;
   pointer-events: none;
   z-index: 20;
@@ -1247,11 +1217,11 @@ body {
 }
 
 .tabla tbody tr:hover {
-  background: rgba(57, 213, 245, 0.04);
+  background: rgba(218, 87, 42, 0.08);
 }
 
 .fila-viva {
-  background: rgba(57, 213, 245, 0.07);
+  background: rgba(218, 87, 42, 0.12);
 }
 
 .fila-total th,
@@ -1479,8 +1449,8 @@ body {
 }
 
 .plegable {
-  border: 1px solid var(--linea);
-  background: rgba(4, 10, 16, 0.55);
+  border: 2px solid var(--linea);
+  background: var(--panel-elevado);
 }
 
 .plegable-resumen {
@@ -1493,7 +1463,7 @@ body {
 }
 
 .plegable-resumen:hover {
-  background: rgba(57, 213, 245, 0.06);
+  background: rgba(218, 87, 42, 0.08);
 }
 
 .plegable-cuerpo {
@@ -1531,9 +1501,9 @@ body {
   border: 1px solid var(--linea-activa);
 }
 
-.diff-estado-a { color: var(--verde); border-color: rgba(95, 214, 160, 0.5); }
-.diff-estado-d { color: var(--rojo); border-color: rgba(255, 107, 107, 0.5); }
-.diff-estado-m { color: var(--cian); border-color: rgba(57, 213, 245, 0.5); }
+.diff-estado-a { color: var(--verde); border-color: rgba(110, 231, 168, 0.5); }
+.diff-estado-d { color: var(--rojo); border-color: rgba(255, 122, 107, 0.5); }
+.diff-estado-m { color: var(--cian); border-color: rgba(218, 87, 42, 0.55); }
 
 .diff-ruta {
   font-size: 13px;
@@ -1552,7 +1522,7 @@ body {
 
 .diff-hunk {
   padding: 4px 8px;
-  background: rgba(57, 213, 245, 0.08);
+  background: rgba(218, 87, 42, 0.1);
   color: var(--cian);
   border-top: 1px solid var(--linea);
   border-bottom: 1px solid var(--linea);
@@ -1580,12 +1550,12 @@ body {
 }
 
 .diff-add {
-  background: rgba(95, 214, 160, 0.12);
+  background: rgba(110, 231, 168, 0.12);
   color: var(--verde);
 }
 
 .diff-del {
-  background: rgba(255, 107, 107, 0.13);
+  background: rgba(255, 122, 107, 0.13);
   color: var(--rojo);
 }
 
@@ -1656,7 +1626,7 @@ body {
   margin: 8px 0;
   padding: 6px 10px;
   border-left: 2px solid var(--cian);
-  background: rgba(57, 213, 245, 0.05);
+  background: rgba(218, 87, 42, 0.08);
   color: var(--texto-sec);
 }
 
@@ -1679,7 +1649,7 @@ body {
 }
 
 .md-coincide {
-  background: rgba(57, 213, 245, 0.12);
+  background: rgba(218, 87, 42, 0.16);
   padding: 2px 4px;
 }
 
@@ -1687,15 +1657,15 @@ body {
   font-family: var(--fuente-mono);
   font-size: 12px;
   padding: 1px 5px;
-  background: rgba(18, 48, 63, 0.65);
+  background: var(--panel-elevado);
   border: 1px solid var(--linea);
 }
 
 .md-pre {
   margin: 8px 0;
   padding: 10px 12px;
-  background: #03080D;
-  border: 1px solid var(--linea);
+  background: #0B0A09;
+  border: 2px solid var(--linea);
   overflow-x: auto;
   font-family: var(--fuente-mono);
   font-size: 12px;

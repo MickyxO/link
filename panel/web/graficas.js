@@ -113,7 +113,7 @@ export function crearGraficaColumnasApiladas(contenedor) {
           y1: y.toFixed(1),
           x2: padIzq + anchoPlot,
           y2: y.toFixed(1),
-          stroke: '#0E1511',
+          stroke: 'rgba(238, 224, 203, 0.14)',
           'stroke-opacity': val === 0 ? '0.95' : '0.55',
           'stroke-width': '1',
         }),
@@ -134,8 +134,8 @@ export function crearGraficaColumnasApiladas(contenedor) {
       y: padArr,
       width: slot,
       height: altoPlot,
-      fill: '#A6EE86',
-      'fill-opacity': '0.08',
+      fill: '#F0743F',
+      'fill-opacity': '0.12',
       visibility: 'hidden',
     });
     svg.append(resaltado);
@@ -327,7 +327,7 @@ export function crearGraficaBarrasHorizontales(contenedor) {
 
   function dibujar() {
     if (!ultimosDatos) return;
-    const { filas, etiquetaMedida, colorPorDefecto = '#A6EE86' } = ultimosDatos;
+    const { filas, etiquetaMedida, colorPorDefecto = '#DA572A' } = ultimosDatos;
     limpiar(contenedor);
 
     if (!Array.isArray(filas) || filas.length === 0) {
@@ -359,8 +359,11 @@ export function crearGraficaBarrasHorizontales(contenedor) {
       'aria-label': `Distribución de ${etiquetaMedida}`,
     });
 
-    const maxEtiquetasX = Math.max(2, Math.floor(anchoPlot / 54));
-    const pasoX = Math.max(1, Math.ceil(pasos.length / maxEtiquetasX));
+    const maxEtiquetasX = Math.max(2, Math.floor(anchoPlot / 64));
+    const ultimoIdx = pasos.length - 1;
+    const pasoX = ultimoIdx > 0 ? Math.max(1, Math.ceil(ultimoIdx / (maxEtiquetasX - 1))) : 1;
+    const xInicio = padIzq;
+    const xFin = padIzq + anchoPlot;
 
     pasos.forEach((val, idx) => {
       const x = padIzq + (val / techo) * anchoPlot;
@@ -370,18 +373,20 @@ export function crearGraficaBarrasHorizontales(contenedor) {
           y1: padArr,
           x2: x.toFixed(1),
           y2: padArr + altoPlot,
-          stroke: '#0E1511',
+          stroke: 'rgba(238, 224, 203, 0.14)',
           'stroke-opacity': val === 0 ? '0.95' : '0.45',
           'stroke-width': '1',
         }),
       );
-      if (idx === 0 || idx === pasos.length - 1 || idx % pasoX === 0) {
+      const esExtremo = idx === 0 || idx === ultimoIdx;
+      const cabeIntermedio = !esExtremo && idx % pasoX === 0 && (x - xInicio) >= 52 && (xFin - x) >= 60;
+      if (esExtremo || cabeIntermedio) {
         svg.append(
           svgEl('text', {
             className: 'grafica-eje-texto cifras',
             x: x.toFixed(1),
             y: padArr + altoPlot + 18,
-            'text-anchor': idx === 0 ? 'start' : idx === pasos.length - 1 ? 'end' : 'middle',
+            'text-anchor': idx === 0 ? 'start' : idx === ultimoIdx ? 'end' : 'middle',
             text: formatearCompacto(val),
           }),
         );

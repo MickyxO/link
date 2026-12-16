@@ -121,6 +121,12 @@ describe('servidor local del panel de Link', () => {
     assert.equal(appJs.status, 200);
     assert.match(appJs.headers['content-type'], /text\/javascript/);
 
+    const fuente = await peticion({ puerto, ruta: '/jersey-10.woff2' });
+    assert.equal(fuente.status, 200);
+    assert.equal(fuente.headers['content-type'], 'font/woff2');
+    assert.ok(Number(fuente.headers['content-length']) > 0);
+    assert.match(fuente.headers['content-security-policy'], /font-src 'self'/);
+
     // Intentos de salir de panel/web/.
     for (const ataque of ['/../servidor.mjs', '/%2e%2e/servidor.mjs', '/%5c..%5cservidor.mjs', '/a/../../servidor.mjs']) {
       const r = await peticion({ puerto, ruta: ataque });
@@ -230,6 +236,29 @@ describe('servidor local del panel de Link', () => {
 
     const eAprobado = estado.json.encargos.find((e) => e.id === 'demo-003');
     assert.equal(eAprobado.espera, 'integrar');
+    assert.equal(eAprobado.integrado, null);
+  });
+
+  it('expone la fecha integrado en /api/estado para jobs integrados', async () => {
+    const fechaIntegrado = '2026-12-16T17:55:00.000Z';
+    guardarJson(path.join(home, 'proyectos', 'demo', 'encargos', 'demo-030', 'encargo.json'), {
+      id: 'demo-030',
+      proyecto: 'demo',
+      titulo: 'Integrado reciente',
+      tipo: 'codigo',
+      modeloInicial: 'gemini-4-neon-high',
+      creado: '2026-12-16T17:40:00.000Z',
+      cerrado: '2026-12-16T17:50:00.000Z',
+      integrado: fechaIntegrado,
+      estado: 'integrado',
+      correcciones: 0,
+      ejecuciones: [],
+    });
+
+    const estado = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(estado.status, 200);
+    const enc = estado.json.encargos.find((e) => e.id === 'demo-030');
+    assert.equal(enc.integrado, fechaIntegrado);
   });
 
   it('entrega registro con formato real de agy, desde, orden numérico, línea incompleta y sin exponer output', async () => {

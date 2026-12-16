@@ -45,7 +45,7 @@ const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CABECERAS_SEGURIDAD = {
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'",
 };
 
 const TIPOS = {
@@ -56,6 +56,7 @@ const TIPOS = {
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
+  '.woff2': 'font/woff2',
 };
 
 export function procesoVivo(pid) {
@@ -292,6 +293,7 @@ export function resumirEncargo(e, { dir = null, ahoraMs = Date.now() } = {}) {
     modeloActual: avance?.modelo || ejecuciones.at(-1)?.modelo || e.modeloInicial,
     creado: e.creado || null,
     cerrado: e.cerrado || null,
+    integrado: e.integrado || null,
     estado: e.estado,
     vivo,
     correcciones: e.correcciones || 0,

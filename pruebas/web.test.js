@@ -5,7 +5,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  COLORES_MODELO,
+  COLORES_CLAUDE,
+  COLORES_GEMINI,
   COLOR_OTROS,
   ETIQUETA_OTROS,
   formatearCompacto,
@@ -65,47 +66,92 @@ describe('funciones puras de la interfaz web de Link', () => {
     assert.match(formatearEntero(1234567), /^1[.,\s]234[.,\s]567$/);
   });
 
-  it('asigna colores estables por orden de primer uso y agrupa desde el 7.º en Otros', () => {
+  it('asigna colores estables por familia, agrupa desde el 4.º en Otros y ordena Claude → Gemini → Otros', () => {
     const historial = [
-      { fecha: '2026-12-10', proyecto: 'p1', modelo: 'm-dos', salida: 10 },
-      { fecha: '2026-12-09', proyecto: 'p1', modelo: 'm-uno', salida: 20 },
-      { fecha: '2026-12-11', proyecto: 'p1', modelo: 'm-tres', salida: 30 },
-      { fecha: '2026-12-11', proyecto: 'p2', modelo: 'm-cuatro', salida: 40 },
-      { fecha: '2026-12-12', proyecto: 'p2', modelo: 'm-cinco', salida: 50 },
-      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'm-seis', salida: 60 },
-      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'm-siete', salida: 70 },
-      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'm-ocho', salida: 80 },
+      { fecha: '2026-12-10', proyecto: 'p1', modelo: 'claude-sonnet-5-5', salida: 10 },
+      { fecha: '2026-12-09', proyecto: 'p1', modelo: 'claude-opus-5-5', salida: 20 },
+      { fecha: '2026-12-11', proyecto: 'p1', modelo: 'gemini-4-neon-high', salida: 30 },
+      { fecha: '2026-12-11', proyecto: 'p2', modelo: 'gemini-4-carbon-high', salida: 40 },
+      { fecha: '2026-12-12', proyecto: 'p2', modelo: 'claude-haiku-5-5', salida: 50 },
+      { fecha: '2026-12-12', proyecto: 'p2', modelo: 'gemini-4-hydrogen-medium', salida: 60 },
+      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'claude-legacy-4', salida: 70 },
+      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'gemini-3-flash', salida: 80 },
+      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'modelo-externo', salida: 15 },
     ];
 
     const paleta = asignarColoresModelos(historial);
 
-    // m-uno apareció el 2026-12-09 antes que m-dos (2026-12-10) aunque venga después en el array.
-    assert.equal(paleta.resolver('m-uno').color, COLORES_MODELO[0]);
-    assert.equal(paleta.resolver('m-dos').color, COLORES_MODELO[1]);
-    // El 2026-12-11 empatan m-cuatro y m-tres: desempate determinista alfabético.
-    assert.equal(paleta.resolver('m-cuatro').color, COLORES_MODELO[2]);
-    assert.equal(paleta.resolver('m-tres').color, COLORES_MODELO[3]);
-    assert.equal(paleta.resolver('m-cinco').color, COLORES_MODELO[4]);
-    assert.equal(paleta.resolver('m-seis').color, COLORES_MODELO[5]);
+    // Claude: orden cronológico (opus el 09, sonnet el 10, haiku el 12).
+    assert.equal(paleta.resolver('claude-opus-5-5').color, COLORES_CLAUDE[0]);
+    assert.equal(paleta.resolver('claude-sonnet-5-5').color, COLORES_CLAUDE[1]);
+    assert.equal(paleta.resolver('claude-haiku-5-5').color, COLORES_CLAUDE[2]);
 
-    // 7.º y 8.º se agrupan en "Otros" con #6B8794.
-    assert.deepEqual(
-      { serie: paleta.resolver('m-siete').serie, color: paleta.resolver('m-siete').color },
-      { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
-    );
-    assert.deepEqual(
-      { serie: paleta.resolver('m-ocho').serie, color: paleta.resolver('m-ocho').color },
-      { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
-    );
+    // Gemini: el 2026-12-11 empatan carbon y neon (desempate determinista alfabético), luego hydrogen el 12.
+    assert.equal(paleta.resolver('gemini-4-carbon-high').color, COLORES_GEMINI[0]);
+    assert.equal(paleta.resolver('gemini-4-neon-high').color, COLORES_GEMINI[1]);
+    assert.equal(paleta.resolver('gemini-4-hydrogen-medium').color, COLORES_GEMINI[2]);
 
-    // Al filtrar a solo p2, los colores asignados desde el historial completo se mantienen estables.
+    // El 4.º de cada familia y cualquier otra familia van a "Otros".
+    for (const m of ['claude-legacy-4', 'gemini-3-flash', 'modelo-externo']) {
+      assert.deepEqual(
+        { serie: paleta.resolver(m).serie, color: paleta.resolver(m).color },
+        { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
+      );
+    }
+
+    // Orden de series agrupado por familia: primero Claude, luego Gemini, luego Otros.
+    assert.deepEqual(paleta.series.map((s) => s.nombre), [
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'gemini-4-carbon-high',
+      'gemini-4-neon-high',
+      'gemini-4-hydrogen-medium',
+      ETIQUETA_OTROS,
+    ]);
+
+    // Al filtrar a solo p2, los colores asignados desde el historial completo se mantienen estables y Otros suma bien.
     const soloP2 = historial.filter((f) => f.proyecto === 'p2');
     const barras = agruparConsumoPorModelo(soloP2, 'salida', paleta);
     const otros = barras.find((b) => b.etiqueta === ETIQUETA_OTROS);
-    const seis = barras.find((b) => b.etiqueta === 'm-seis');
-    assert.equal(otros.valor, 150);
+    const hydrogen = barras.find((b) => b.etiqueta === 'gemini-4-hydrogen-medium');
+    assert.equal(otros.valor, 165);
     assert.equal(otros.color, COLOR_OTROS);
-    assert.equal(seis.color, COLORES_MODELO[5]);
+    assert.equal(hydrogen.color, COLORES_GEMINI[2]);
+
+    // En la serie diaria apilada también se agrupan Claude primero, Gemini después y Otros al final.
+    const serie = construirSerieDiaria(soloP2, { periodo: '7d', medida: 'salida', colores: paleta, hoy: '2026-12-14' });
+    assert.deepEqual(serie.seriesActivas.map((s) => s.nombre), [
+      'claude-haiku-5-5',
+      'gemini-4-carbon-high',
+      'gemini-4-hydrogen-medium',
+      ETIQUETA_OTROS,
+    ]);
+  });
+
+  it('ningún modelo claude-* recibe color de Gemini ni ningún gemini-* recibe color de Claude', () => {
+    const historial = [
+      { fecha: '2026-12-09', modelo: 'gemini-4-neon-high', salida: 10 },
+      { fecha: '2026-12-10', modelo: 'claude-haiku-5-5', salida: 10 },
+      { fecha: '2026-12-11', modelo: 'gemini-4-carbon-high', salida: 10 },
+      { fecha: '2026-12-12', modelo: 'claude-sonnet-5-5', salida: 10 },
+      { fecha: '2026-12-13', modelo: 'claude-opus-5-5', salida: 10 },
+      { fecha: '2026-12-14', modelo: 'gemini-4-hydrogen-medium', salida: 10 },
+    ];
+    const paleta = asignarColoresModelos(historial);
+    const setClaude = new Set(COLORES_CLAUDE);
+    const setGemini = new Set(COLORES_GEMINI);
+
+    for (const { modelo } of historial) {
+      const { color } = paleta.resolver(modelo);
+      if (modelo.startsWith('claude')) {
+        assert.equal(setClaude.has(color), true, `${modelo} debe usar un color de Claude`);
+        assert.equal(setGemini.has(color), false, `${modelo} no debe usar un color de Gemini`);
+      } else if (modelo.startsWith('gemini')) {
+        assert.equal(setGemini.has(color), true, `${modelo} debe usar un color de Gemini`);
+        assert.equal(setClaude.has(color), false, `${modelo} no debe usar un color de Claude`);
+      }
+    }
   });
 
   it('filtra por periodo (7d, 30d, todo) y solo incluye sin-fecha en todo', () => {
@@ -653,5 +699,31 @@ describe('consumo: Claude y Gemini por proyecto', async () => {
       { etiqueta: 'a', valor: 40, claude: 30, gemini: 10 },
       { etiqueta: '(no registrados)', valor: 900, claude: 900, gemini: 0 },
     ]);
+  });
+});
+
+describe('paleta: sin verdes de marca heredados', () => {
+  it('tema.css, estilos.css, graficas.js y util.js no contienen verdes de marca del tema anterior', () => {
+    const archivos = ['tema.css', 'estilos.css', 'graficas.js', 'util.js'];
+    const prohibidos = [
+      /rgba\(\s*166\s*,\s*238\s*,\s*134\s*,/i,
+      /#A6EE86\b/i,
+      /#C9FF8F\b/i,
+      /#7FD08A\b/i,
+      /rgba\(\s*190\s*,\s*255\s*,\s*200\s*,/i,
+      /rgba\(\s*196\s*,\s*255\s*,\s*208\s*,/i,
+      /rgba\(\s*150\s*,\s*236\s*,\s*120\s*,/i,
+      /rgba\(\s*40\s*,\s*160\s*,\s*110\s*,/i,
+      /rgba\(\s*220\s*,\s*255\s*,\s*170\s*,/i,
+      /#C3D2C6\b/i,
+      /#B5C5B9\b/i,
+    ];
+
+    for (const nombre of archivos) {
+      const contenido = fs.readFileSync(path.join(WEB_DIR, nombre), 'utf8');
+      for (const re of prohibidos) {
+        assert.equal(re.test(contenido), false, `${nombre} no debe contener el verde de marca ${re}`);
+      }
+    }
   });
 });
