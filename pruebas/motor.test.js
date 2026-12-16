@@ -408,7 +408,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal(e2.nivel, 'sencillo');
   });
 
-  it('un modelo fuera de Neon exige el permiso del usuario y lo guarda en el encargo', () => {
+  it('Carbon exige el permiso del usuario y lo guarda en el encargo', () => {
     const repo = path.join(base, 'repo-carbon');
     fs.mkdirSync(repo, { recursive: true });
     const git = (...a) => spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { windowsHide: true });
@@ -422,7 +422,6 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     fs.writeFileSync(fInstr, 'Instrucciones suficientemente largas para el motor de Link. '.repeat(3));
     const base2 = ['encargar', '--proyecto', 'demo', '--titulo', 'T', '--tipo', 'codigo', '--area', 'node', '--instrucciones', fInstr, '--modelo'];
     assert.match(correr(...base2, 'gemini-4-carbon-high').stderr, /bloqueado/);
-    assert.match(correr(...base2, 'gemini-4-hydrogen-low').stderr, /bloqueado/);
     assert.equal(correr(...base2, 'gemini-4-carbon-high', '--modelo-autorizado', 'úsalo en este').status, 0);
     const f = path.join(home, 'proyectos', 'demo', 'encargos', 'demo-001', 'encargo.json');
     assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).modeloAutorizado, 'úsalo en este');

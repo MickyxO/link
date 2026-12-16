@@ -21,8 +21,11 @@ describe('aprendizaje del modelo más ligero', () => {
     assert.deepEqual(ver(tres), [ALTO, MEDIO]);
     assert.deepEqual(ver([...tres, ...varios(4, MEDIO)]), [ALTO, MEDIO]);
     assert.deepEqual(ver([...tres, ...varios(5, MEDIO)]), [MEDIO, null]);
-    // Debajo de neon-low no hay nada que probar: no se sale de Neon.
-    assert.deepEqual(ver([...tres, ...varios(8, MEDIO)]), [MEDIO, null]);
+    // Si neon-low cumple, lo siguiente por probar es Hydrogen, y se queda si también cumple.
+    const HYDROGEN = 'gemini-4-hydrogen-high';
+    assert.deepEqual(ver([...tres, ...varios(8, MEDIO)]), [MEDIO, HYDROGEN]);
+    assert.equal(ver([...tres, ...varios(8, MEDIO), ...varios(5, HYDROGEN)])[0], HYDROGEN);
+    assert.equal(ver([...tres, ...varios(8, MEDIO), ...varios(2, HYDROGEN, false)])[0], MEDIO);
   });
 
   it('un solo fallo no descarta al que está a prueba; dos de cuatro sí, y se espera 5 jobs', () => {
@@ -53,14 +56,15 @@ describe('aprendizaje del modelo más ligero', () => {
     }
   });
 
-  it('nunca recomienda un modelo fuera de Neon', () => {
+  it('empieza en Neon y nunca recomienda Carbon', () => {
     const r = recomendarModelo('codigo', [...varios(2, ALTO, false), ...varios(6, TOPE, false, { correcciones: 3 })]);
     assert.deepEqual([r.modelo, r.probar], [TOPE, null]);
-    assert.match(r.motivo, /no se sale de Neon/);
+    assert.match(r.motivo, /Carbon está bloqueado/);
     for (const tipo of Object.keys(MODELO_INICIAL)) for (const nivel of ['sencillo', 'normal']) {
+      assert.match(recomendarModelo(tipo, [], { nivel }).modelo, /neon/);
       for (const usado of [null, 'gemini-4-carbon-high', 'gemini-4-hydrogen-low', TOPE, ALTO, MEDIO]) for (const bien of [true, false]) {
         const x = recomendarModelo(tipo, usado ? varios(8, usado, bien, { tipo, nivel, area: 'web' }) : [], { nivel, area: 'web' });
-        assert.ok(/neon/.test(x.modelo) && (!x.probar || /neon/.test(x.probar)), `${tipo} ${nivel} ${usado}`);
+        assert.ok(!/carbon/.test(`${x.modelo} ${x.probar}`), `${tipo} ${nivel} ${usado}`);
       }
     }
   });
@@ -256,7 +260,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     assert.equal(rNode.area, 'node');
     assert.equal(rNode.nivel, 'normal');
     assert.equal(rNode.modelo, MEDIO);
-    assert.equal(rNode.probar, null);
+    assert.equal(rNode.probar, 'gemini-4-hydrogen-high');
     assert.doesNotMatch(rNode.motivo, /todavía sin resultados propios/);
 
     // Si el primer encargo del área tiene un modelo fuera de ESCALERA, arranca en el punto de partida del nivel.

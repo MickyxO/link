@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esNeon, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -363,10 +363,10 @@ function dejarInstrucciones(x, archivo, nombre) {
   fs.writeFileSync(path.join(x.e.copia, '.link', nombre), completo);
 }
 
-// Fuera de Neon solo se sale con el permiso explícito del usuario, y ese permiso vale para un solo encargo.
+// Carbon y cualquier modelo fuera de la escalera solo se usan con el permiso explícito del usuario, y ese permiso vale para un solo encargo.
 function exigirModeloPermitido(modelo, o, e = {}) {
   if (o['modelo-autorizado'] !== undefined) e.modeloAutorizado = pedir(o, 'modelo-autorizado');
-  if (!esNeon(modelo) && !e.modeloAutorizado) fallar(`${modelo} está bloqueado: solo se usan modelos Neon. Otro solo si el usuario lo pide para este job: --modelo-autorizado "lo que dijo".`);
+  if (!esPermitido(modelo) && !e.modeloAutorizado) fallar(`${modelo} está bloqueado: se usan modelos Neon e Hydrogen. Otro solo si el usuario lo pide para este job: --modelo-autorizado "lo que dijo".`);
 }
 
 async function encargar(o) {
@@ -379,7 +379,7 @@ async function encargar(o) {
   const modeloInicial = sensible && o.modelo === undefined ? MODELO_SENSIBLE : pedir(o, 'modelo');
   const permiso = {};
   exigirModeloPermitido(modeloInicial, o, permiso);
-  if (sensible && esNeon(modeloInicial) && modeloInicial !== MODELO_SENSIBLE) fallar(`Lo sensible de seguridad va con ${MODELO_SENSIBLE}: quita --modelo.`);
+  if (sensible && esPermitido(modeloInicial) && modeloInicial !== MODELO_SENSIBLE) fallar(`Lo sensible de seguridad va con ${MODELO_SENSIBLE}: quita --modelo.`);
   const instrucciones = pedir(o, 'instrucciones');
   if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
@@ -955,7 +955,7 @@ const AYUDA = `Comandos de Link
              (2 por fallos y una 3.ª con --avanza; las que pide el usuario no cuentan)
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
   tomar      --encargo --motivo                                  (Claude, tras las correcciones)
-  (solo se usan modelos Neon; encargar, corregir y continuar aceptan otro con --modelo-autorizado "lo que dijo el usuario")
+  (solo se usan modelos Neon e Hydrogen; encargar, corregir y continuar aceptan otro con --modelo-autorizado "lo que dijo el usuario")
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo

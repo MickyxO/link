@@ -46,7 +46,7 @@ Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.m
 
 Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`. El usuario quiere que los tokens rindan, aunque haya un poco más de correcciones: cuenta lo que cuesta cada job terminado, con sus correcciones y lo tuyo, no solo acertar a la primera. Por tipo, área y nivel:
 - Un fallo aislado no cambia nada. Sube un escalón si 2 de los últimos 4 jobs necesitaron corrección, o de inmediato si uno necesitó 2 correcciones o lo terminaste tú. El tope es `gemini-4-neon-high`.
-- **Solo modelos Neon.** Carbon gasta varias veces más cuota e Hydrogen es más ligero; ambos están bloqueados. Usa otro solo si el usuario lo pide para ese job, con `--modelo-autorizado "lo que dijo"`; no se lo propongas como salida habitual.
+- **Neon primero, Hydrogen si funciona.** Se empieza en Neon; cuando los jobs cumplen, "Probar uno más ligero" puede bajar hasta Hydrogen, que gasta menos. Carbon está bloqueado porque gasta varias veces más cuota: úsalo solo si el usuario lo pide para ese job, con `--modelo-autorizado "lo que dijo"`; no se lo propongas como salida habitual.
 - Tras 3 jobs que cumplen, "Probar uno más ligero" propone el escalón anterior: úsalo. Con 5 jobs se queda si cumple y no sale más caro; si no, se vuelve al anterior y se reintenta después de 5 jobs.
 
 **Divide lo grande.** Si el cambio junta objetivos que se pueden revisar por separado, haz un job por cada uno, en orden e integrando entre uno y otro si dependen. Una corrección que en realidad es una función nueva también va en su propio job.

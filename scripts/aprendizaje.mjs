@@ -2,8 +2,11 @@
 // Funciones puras: reciben los datos y no leen ni escriben archivos.
 
 // De más ligero a más pesado. Orchestrator coordina varios modelos, por eso va al final.
-// El usuario decidió quedarse en Neon: ni Hydrogen (más ligero) ni Carbon (gasta varias veces más cuota).
-export const ESCALERA = ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-pro-orchestrator-neon'];
+// Se empieza en Neon y se baja a Hydrogen solo si los resultados lo permiten. Carbon no está: gasta varias veces más.
+export const ESCALERA = [
+  'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high',
+  'gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-pro-orchestrator-neon',
+];
 
 // Punto de partida de cada tipo mientras no haya resultados medidos.
 export const MODELO_INICIAL = {
@@ -35,7 +38,7 @@ export const MODELO_SENCILLO = {
 export const MODELO_SENSIBLE = 'gemini-4-neon-high';
 
 // Cualquier otro modelo está bloqueado y solo se usa si el usuario lo pide para un job.
-export const esNeon = (modelo) => ESCALERA.includes(modelo);
+export const esPermitido = (modelo) => ESCALERA.includes(modelo);
 
 const VENTANA = 4; // se miran los últimos jobs de cada modelo...
 const FALLOS_PARA_SUBIR = 2; // ...y con esta cantidad de jobs corregidos se sube un escalón
@@ -221,7 +224,7 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   const l = (vigentes[modelo] || []).slice(-VENTANA);
   const malos = corregidos(l);
   const desempeno = !l.length ? null
-    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero es el tope: no se sale de Neon`
+    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero es el tope: Carbon está bloqueado`
       : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
         : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
   const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';
