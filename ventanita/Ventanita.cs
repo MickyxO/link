@@ -1,7 +1,9 @@
 // Ventanita nativa de Link en Windows (WPF, C# 5 / .NET Framework 4.8).
 // Muestra a Link de cuerpo entero y el estado actual cuando se minimiza la terminal.
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -11,8 +13,10 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
@@ -21,6 +25,69 @@ using Microsoft.Win32;
 
 namespace LinkVentanita
 {
+    internal sealed class OpcionPregunta
+    {
+        public string Etiqueta;
+        public string Descripcion;
+    }
+
+    internal sealed class PreguntaPeticion
+    {
+        public string Pregunta;
+        public List<OpcionPregunta> Opciones;
+        public bool Varias;
+
+        public PreguntaPeticion()
+        {
+            Pregunta = "";
+            Opciones = new List<OpcionPregunta>();
+            Varias = false;
+        }
+    }
+
+    internal sealed class DatosPeticion
+    {
+        public string Id;
+        public string Tipo;
+        public string Cuerpo;
+        public bool PuedeAprobar;
+        public List<PreguntaPeticion> Preguntas;
+
+        public DatosPeticion()
+        {
+            Id = "";
+            Tipo = "";
+            Cuerpo = "";
+            PuedeAprobar = false;
+            Preguntas = new List<PreguntaPeticion>();
+        }
+    }
+
+    internal sealed class DestinoMensaje
+    {
+        public string Id;
+        public string Nombre;
+    }
+
+    internal sealed class SugeridaMensaje
+    {
+        public string Sesion;
+        public string Boton;
+        public string Texto;
+    }
+
+    internal sealed class DatosMensaje
+    {
+        public List<DestinoMensaje> Destinos;
+        public SugeridaMensaje Sugerida;
+
+        public DatosMensaje()
+        {
+            Destinos = new List<DestinoMensaje>();
+            Sugerida = null;
+        }
+    }
+
     internal sealed class DatosEstado
     {
         public string Animacion;
@@ -28,6 +95,8 @@ namespace LinkVentanita
         public string Detalle;
         public string Meta;
         public bool Atencion;
+        public DatosPeticion Peticion;
+        public DatosMensaje Mensaje;
 
         public DatosEstado()
         {
@@ -36,6 +105,8 @@ namespace LinkVentanita
             Detalle = "";
             Meta = "";
             Atencion = false;
+            Peticion = null;
+            Mensaje = null;
         }
 
         public static DatosEstado SinConexion()
@@ -46,6 +117,8 @@ namespace LinkVentanita
             d.Detalle = "El panel de Link no responde.";
             d.Meta = "";
             d.Atencion = false;
+            d.Peticion = null;
+            d.Mensaje = null;
             return d;
         }
 
@@ -62,7 +135,128 @@ namespace LinkVentanita
             d.Detalle = LeerTexto(obj, "detalle", "");
             d.Meta = LeerTexto(obj, "meta", "");
             d.Atencion = LeerBool(obj, "atencion", false);
+            d.Peticion = LeerPeticion(obj);
+            d.Mensaje = LeerMensaje(obj);
             return d;
+        }
+
+        private static DatosPeticion LeerPeticion(Dictionary<string, object> obj)
+        {
+            object crudo;
+            if (!obj.TryGetValue("peticion", out crudo) || crudo == null) return null;
+            Dictionary<string, object> p = crudo as Dictionary<string, object>;
+            if (p == null) return null;
+
+            string id = LeerTexto(p, "id", "");
+            string tipo = LeerTexto(p, "tipo", "");
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(tipo)) return null;
+
+            DatosPeticion res = new DatosPeticion();
+            res.Id = id;
+            res.Tipo = tipo;
+            res.Cuerpo = LeerTexto(p, "cuerpo", "");
+            res.PuedeAprobar = LeerBool(p, "puedeAprobar", false);
+
+            object crudoPreg;
+            if (p.TryGetValue("preguntas", out crudoPreg) && crudoPreg != null)
+            {
+                IEnumerable lista = crudoPreg as IEnumerable;
+                if (lista != null && !(crudoPreg is string))
+                {
+                    foreach (object item in lista)
+                    {
+                        Dictionary<string, object> pregObj = item as Dictionary<string, object>;
+                        if (pregObj == null) continue;
+                        PreguntaPeticion preg = new PreguntaPeticion();
+                        preg.Pregunta = LeerTexto(pregObj, "pregunta", "");
+                        preg.Varias = LeerBool(pregObj, "varias", false);
+
+                        object crudoOpc;
+                        if (pregObj.TryGetValue("opciones", out crudoOpc) && crudoOpc != null)
+                        {
+                            IEnumerable listaOpc = crudoOpc as IEnumerable;
+                            if (listaOpc != null && !(crudoOpc is string))
+                            {
+                                foreach (object itemOpc in listaOpc)
+                                {
+                                    Dictionary<string, object> opcObj = itemOpc as Dictionary<string, object>;
+                                    if (opcObj == null) continue;
+                                    OpcionPregunta opc = new OpcionPregunta();
+                                    opc.Etiqueta = LeerTexto(opcObj, "etiqueta", "");
+                                    opc.Descripcion = LeerTexto(opcObj, "descripcion", "");
+                                    if (!string.IsNullOrEmpty(opc.Etiqueta))
+                                    {
+                                        preg.Opciones.Add(opc);
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(preg.Pregunta))
+                        {
+                            res.Preguntas.Add(preg);
+                        }
+                    }
+                }
+            }
+
+            if (string.Equals(res.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase) && res.Preguntas.Count == 0)
+            {
+                return null;
+            }
+            return res;
+        }
+
+        private static DatosMensaje LeerMensaje(Dictionary<string, object> obj)
+        {
+            object crudo;
+            if (!obj.TryGetValue("mensaje", out crudo) || crudo == null) return null;
+            Dictionary<string, object> m = crudo as Dictionary<string, object>;
+            if (m == null) return null;
+
+            DatosMensaje res = new DatosMensaje();
+
+            object crudoDest;
+            if (m.TryGetValue("destinos", out crudoDest) && crudoDest != null)
+            {
+                IEnumerable lista = crudoDest as IEnumerable;
+                if (lista != null && !(crudoDest is string))
+                {
+                    foreach (object item in lista)
+                    {
+                        Dictionary<string, object> dObj = item as Dictionary<string, object>;
+                        if (dObj == null) continue;
+                        DestinoMensaje dest = new DestinoMensaje();
+                        dest.Id = LeerTexto(dObj, "id", "");
+                        dest.Nombre = LeerTexto(dObj, "nombre", "");
+                        if (!string.IsNullOrEmpty(dest.Id))
+                        {
+                            if (string.IsNullOrEmpty(dest.Nombre)) dest.Nombre = dest.Id;
+                            res.Destinos.Add(dest);
+                        }
+                    }
+                }
+            }
+
+            object crudoSug;
+            if (m.TryGetValue("sugerida", out crudoSug) && crudoSug != null)
+            {
+                Dictionary<string, object> sObj = crudoSug as Dictionary<string, object>;
+                if (sObj != null)
+                {
+                    SugeridaMensaje sug = new SugeridaMensaje();
+                    sug.Sesion = LeerTexto(sObj, "sesion", "");
+                    sug.Boton = LeerTexto(sObj, "boton", "");
+                    sug.Texto = LeerTexto(sObj, "texto", "");
+                    if (!string.IsNullOrEmpty(sug.Sesion) && !string.IsNullOrEmpty(sug.Boton) && !string.IsNullOrEmpty(sug.Texto))
+                    {
+                        res.Sugerida = sug;
+                    }
+                }
+            }
+
+            if (res.Destinos.Count == 0 && res.Sugerida == null) return null;
+            return res;
         }
 
         private static string LeerTexto(Dictionary<string, object> obj, string clave, string porDefecto)
@@ -126,6 +320,83 @@ namespace LinkVentanita
             if (ny < area.Top) ny = area.Top;
 
             return new Point(nx, ny);
+        }
+    }
+
+    internal static class ReglasConsola
+    {
+        private const char CaracterPrompt = '\u276F'; // ❯
+        private const char CaracterLinea = '\u2500';  // ─
+
+        private static bool EmpiezaCon(string fila, char c)
+        {
+            return !string.IsNullOrEmpty(fila) && fila[0] == c;
+        }
+
+        // Comprueba antes de escribir que el cursor esté en un campo vacío de Claude:
+        // la fila del cursor empieza con ❯ en col 0, la de arriba con ─, y cursor en col 2.
+        // Devuelve null si está listo, o el motivo ("ocupada" | "borrador").
+        public static string RevisarAntesDeEscribir(string[] filas, int cursorFila, int cursorColumna)
+        {
+            if (filas == null || filas.Length == 0) return "ocupada";
+            if (cursorFila < 1 || cursorFila >= filas.Length) return "ocupada";
+            if (cursorColumna < 0) return "ocupada";
+
+            string filaActual = filas[cursorFila];
+            string filaArriba = filas[cursorFila - 1];
+
+            if (!EmpiezaCon(filaActual, CaracterPrompt) || !EmpiezaCon(filaArriba, CaracterLinea))
+            {
+                return "ocupada";
+            }
+
+            if (cursorColumna != 2)
+            {
+                return "borrador";
+            }
+
+            return null;
+        }
+
+        // Comprueba antes de mandar Enter que no apareció un diálogo:
+        // existe una fila que empieza con ❯ en col 0 y el cursor está en ella o más abajo,
+        // antes de la siguiente fila de ─. Devuelve null si está bien, o "ocupada".
+        public static string RevisarAntesDeEnter(string[] filas, int cursorFila, int cursorColumna)
+        {
+            if (filas == null || filas.Length == 0) return "ocupada";
+            if (cursorFila < 0 || cursorFila >= filas.Length) return "ocupada";
+            if (cursorColumna < 0) return "ocupada";
+
+            if (EmpiezaCon(filas[cursorFila], CaracterLinea)) return "ocupada";
+
+            for (int r = cursorFila; r >= 0; r--)
+            {
+                if (EmpiezaCon(filas[r], CaracterPrompt))
+                {
+                    return null;
+                }
+                if (EmpiezaCon(filas[r], CaracterLinea))
+                {
+                    return "ocupada";
+                }
+            }
+
+            return "ocupada";
+        }
+
+        // Si la última palabra empieza con @, se agrega un espacio antes del Enter.
+        public static bool NecesitaEspacioAntesDeEnter(string texto)
+        {
+            if (string.IsNullOrEmpty(texto)) return false;
+            if (char.IsWhiteSpace(texto[texto.Length - 1])) return false;
+
+            int i = texto.Length - 1;
+            while (i >= 0 && !char.IsWhiteSpace(texto[i]))
+            {
+                i--;
+            }
+            int inicioPalabra = i + 1;
+            return inicioPalabra < texto.Length && texto[inicioPalabra] == '@';
         }
     }
 
@@ -208,6 +479,323 @@ namespace LinkVentanita
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        public const uint GENERIC_READ = 0x80000000;
+        public const uint GENERIC_WRITE = 0x40000000;
+        public const uint FILE_SHARE_READ = 0x00000001;
+        public const uint FILE_SHARE_WRITE = 0x00000002;
+        public const uint OPEN_EXISTING = 3;
+        public const ushort KEY_EVENT = 0x0001;
+        public static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct COORD
+        {
+            public short X;
+            public short Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SMALL_RECT
+        {
+            public short Left;
+            public short Top;
+            public short Right;
+            public short Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CONSOLE_SCREEN_BUFFER_INFO
+        {
+            public COORD dwSize;
+            public COORD dwCursorPosition;
+            public ushort wAttributes;
+            public SMALL_RECT srWindow;
+            public COORD dwMaximumWindowSize;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 20)]
+        public struct INPUT_RECORD
+        {
+            [FieldOffset(0)]
+            public ushort EventType;
+            [FieldOffset(4)]
+            public int bKeyDown;
+            [FieldOffset(8)]
+            public ushort wRepeatCount;
+            [FieldOffset(10)]
+            public ushort wVirtualKeyCode;
+            [FieldOffset(12)]
+            public ushort wVirtualScanCode;
+            [FieldOffset(14)]
+            public ushort UnicodeChar;
+            [FieldOffset(16)]
+            public uint dwControlKeyState;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool FreeConsole();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool AttachConsole(uint dwProcessId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateFile(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetConsoleScreenBufferInfo(
+            IntPtr hConsoleOutput,
+            out CONSOLE_SCREEN_BUFFER_INFO lpConsoleScreenBufferInfo);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ReadConsoleOutputCharacter(
+            IntPtr hConsoleOutput,
+            [Out] StringBuilder lpCharacter,
+            uint nLength,
+            COORD dwReadCoord,
+            out uint lpNumberOfCharsRead);
+
+        [DllImport("kernel32.dll", EntryPoint = "WriteConsoleInputW", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool WriteConsoleInput(
+            IntPtr hConsoleInput,
+            [In] INPUT_RECORD[] lpBuffer,
+            uint nLength,
+            out uint lpNumberOfEventsWritten);
+    }
+
+    internal static class EscritorConsola
+    {
+        public static string EscribirEnProceso(int pid, string texto)
+        {
+            if (pid <= 0) return "otro-proceso";
+
+            try
+            {
+                using (Process proc = Process.GetProcessById(pid))
+                {
+                    if (!string.Equals(proc.ProcessName, "claude", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return "otro-proceso";
+                    }
+                }
+            }
+            catch
+            {
+                return "otro-proceso";
+            }
+
+            string limpio = LimpiarSaltos(texto ?? "");
+
+            Win32.FreeConsole();
+            if (!Win32.AttachConsole((uint)pid))
+            {
+                return "sin-consola";
+            }
+
+            IntPtr hIn = Win32.INVALID_HANDLE_VALUE;
+            IntPtr hOut = Win32.INVALID_HANDLE_VALUE;
+            try
+            {
+                hIn = Win32.CreateFile(
+                    "CONIN$",
+                    Win32.GENERIC_READ | Win32.GENERIC_WRITE,
+                    Win32.FILE_SHARE_READ | Win32.FILE_SHARE_WRITE,
+                    IntPtr.Zero,
+                    Win32.OPEN_EXISTING,
+                    0,
+                    IntPtr.Zero);
+                hOut = Win32.CreateFile(
+                    "CONOUT$",
+                    Win32.GENERIC_READ | Win32.GENERIC_WRITE,
+                    Win32.FILE_SHARE_READ | Win32.FILE_SHARE_WRITE,
+                    IntPtr.Zero,
+                    Win32.OPEN_EXISTING,
+                    0,
+                    IntPtr.Zero);
+
+                if (hIn == Win32.INVALID_HANDLE_VALUE || hOut == Win32.INVALID_HANDLE_VALUE)
+                {
+                    return "sin-consola";
+                }
+
+                string[] filas;
+                int cursorFila;
+                int cursorColumna;
+                if (!LeerBuffer(hOut, out filas, out cursorFila, out cursorColumna))
+                {
+                    return "sin-consola";
+                }
+
+                string motivo = ReglasConsola.RevisarAntesDeEscribir(filas, cursorFila, cursorColumna);
+                if (motivo != null)
+                {
+                    return motivo;
+                }
+
+                if (!EscribirTexto(hIn, limpio))
+                {
+                    return "sin-consola";
+                }
+
+                Thread.Sleep(300);
+
+                string[] filasDespues;
+                int cursorFilaDespues;
+                int cursorColumnaDespues;
+                if (!LeerBuffer(hOut, out filasDespues, out cursorFilaDespues, out cursorColumnaDespues))
+                {
+                    return "ocupada";
+                }
+
+                string motivoDespues = ReglasConsola.RevisarAntesDeEnter(filasDespues, cursorFilaDespues, cursorColumnaDespues);
+                if (motivoDespues != null)
+                {
+                    return motivoDespues;
+                }
+
+                if (ReglasConsola.NecesitaEspacioAntesDeEnter(limpio))
+                {
+                    if (!EscribirTecla(hIn, 0, ' '))
+                    {
+                        return "sin-consola";
+                    }
+                }
+
+                if (!EscribirTecla(hIn, 13, (char)13))
+                {
+                    return "sin-consola";
+                }
+
+                return null;
+            }
+            finally
+            {
+                if (hIn != Win32.INVALID_HANDLE_VALUE) Win32.CloseHandle(hIn);
+                if (hOut != Win32.INVALID_HANDLE_VALUE) Win32.CloseHandle(hOut);
+                Win32.FreeConsole();
+            }
+        }
+
+        private static string LimpiarSaltos(string texto)
+        {
+            if (texto.IndexOf('\r') < 0 && texto.IndexOf('\n') < 0) return texto;
+            string s = texto.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+            return s;
+        }
+
+        private static bool LeerBuffer(IntPtr hOut, out string[] filas, out int cursorFila, out int cursorColumna)
+        {
+            filas = null;
+            cursorFila = -1;
+            cursorColumna = -1;
+
+            Win32.CONSOLE_SCREEN_BUFFER_INFO csbi;
+            if (!Win32.GetConsoleScreenBufferInfo(hOut, out csbi))
+            {
+                return false;
+            }
+
+            int ancho = csbi.dwSize.X;
+            int alto = csbi.dwSize.Y;
+            if (ancho <= 0 || alto <= 0) return false;
+
+            int curY = csbi.dwCursorPosition.Y;
+            int curX = csbi.dwCursorPosition.X;
+            int inicio = Math.Max(0, Math.Min((int)csbi.srWindow.Top, curY - 40));
+            if (inicio > curY - 1 && curY > 0) inicio = curY - 1;
+            int fin = Math.Min(alto - 1, Math.Max((int)csbi.srWindow.Bottom, curY));
+            if (fin < inicio) return false;
+
+            int cantidad = fin - inicio + 1;
+            filas = new string[cantidad];
+            StringBuilder sb = new StringBuilder(ancho + 1);
+
+            for (int i = 0; i < cantidad; i++)
+            {
+                sb.Length = 0;
+                Win32.COORD coord = new Win32.COORD();
+                coord.X = 0;
+                coord.Y = (short)(inicio + i);
+                uint leidos;
+                if (Win32.ReadConsoleOutputCharacter(hOut, sb, (uint)ancho, coord, out leidos))
+                {
+                    int len = Math.Min((int)leidos, sb.Length);
+                    filas[i] = sb.ToString(0, len);
+                }
+                else
+                {
+                    filas[i] = "";
+                }
+            }
+
+            cursorFila = curY - inicio;
+            cursorColumna = curX;
+            return true;
+        }
+
+        private static bool EscribirTexto(IntPtr hIn, string texto)
+        {
+            if (string.IsNullOrEmpty(texto)) return true;
+
+            const int tamLote = 32;
+            int pos = 0;
+            while (pos < texto.Length)
+            {
+                int n = Math.Min(tamLote, texto.Length - pos);
+                Win32.INPUT_RECORD[] registros = new Win32.INPUT_RECORD[n * 2];
+                for (int i = 0; i < n; i++)
+                {
+                    ushort ch = (ushort)texto[pos + i];
+                    registros[i * 2] = CrearEventoTecla(true, 0, ch);
+                    registros[i * 2 + 1] = CrearEventoTecla(false, 0, ch);
+                }
+                uint escritos;
+                if (!Win32.WriteConsoleInput(hIn, registros, (uint)registros.Length, out escritos))
+                {
+                    return false;
+                }
+                pos += n;
+            }
+            return true;
+        }
+
+        private static bool EscribirTecla(IntPtr hIn, ushort vk, char ch)
+        {
+            Win32.INPUT_RECORD[] registros = new Win32.INPUT_RECORD[2];
+            registros[0] = CrearEventoTecla(true, vk, (ushort)ch);
+            registros[1] = CrearEventoTecla(false, vk, (ushort)ch);
+            uint escritos;
+            return Win32.WriteConsoleInput(hIn, registros, 2, out escritos);
+        }
+
+        private static Win32.INPUT_RECORD CrearEventoTecla(bool presionada, ushort vk, ushort ch)
+        {
+            Win32.INPUT_RECORD rec = new Win32.INPUT_RECORD();
+            rec.EventType = Win32.KEY_EVENT;
+            rec.bKeyDown = presionada ? 1 : 0;
+            rec.wRepeatCount = 1;
+            rec.wVirtualKeyCode = vk;
+            rec.wVirtualScanCode = 0;
+            rec.UnicodeChar = ch;
+            rec.dwControlKeyState = 0;
+            return rec;
+        }
     }
 
     internal sealed class RepositorioCuadros
@@ -291,9 +879,12 @@ namespace LinkVentanita
         };
 
         private readonly SolidColorBrush pincelFondo = CrearPincel(0x16, 0x15, 0x13);
+        private readonly SolidColorBrush pincelFondoCampo = CrearPincel(0x0E, 0x0E, 0x0E);
+        private readonly SolidColorBrush pincelAlto = CrearPincel(0x1F, 0x1D, 0x1A);
         private readonly SolidColorBrush pincelBorde = CrearPincel(0x37, 0x33, 0x2D);
         private readonly SolidColorBrush pincelAtencion = CrearPincel(0xDA, 0x57, 0x2A);
         private readonly SolidColorBrush pincelTexto = CrearPincel(0xEE, 0xE0, 0xCB);
+        private readonly SolidColorBrush pincelTextoOscuro = CrearPincel(0x0E, 0x0E, 0x0E);
         private readonly SolidColorBrush pincelSec = CrearPincel(0xA8, 0xA1, 0x96);
 
         public const double AnchoTarjeta = 260;
@@ -301,6 +892,8 @@ namespace LinkVentanita
         private readonly RepositorioCuadros cuadros;
         private readonly WriteableBitmap bitmap;
         private readonly byte[] pixelesBgra = new byte[RepositorioCuadros.PixelesPorCuadro * 4];
+        private readonly FontFamily fuenteUi;
+        private readonly bool modoCaptura;
 
         public readonly Grid Raiz;
         public readonly Border Tarjeta;
@@ -312,27 +905,124 @@ namespace LinkVentanita
         private readonly TextBlock txtMeta;
         private readonly System.Windows.Shapes.Path iconoCerrar;
 
+        // Sección permiso
+        private readonly StackPanel panelPermiso;
+        private readonly Border cajaCuerpo;
+        private readonly ScrollViewer scrollCuerpo;
+        private readonly TextBlock txtCuerpo;
+        private readonly Border btnSi;
+        private readonly TextBlock txtBtnSi;
+        private readonly Border btnNo;
+        private readonly TextBlock txtBtnNo;
+        private readonly TextBlock txtErrorPeticion;
+
+        // Sección pregunta
+        private readonly StackPanel panelPregunta;
+        private readonly TextBlock txtPregunta;
+        private readonly StackPanel listaOpciones;
+        private readonly Border btnListo;
+        private readonly TextBlock txtBtnListo;
+        private readonly Border bordeOtraRespuesta;
+        private readonly TextBox txtOtraRespuesta;
+        private readonly TextBlock phOtraRespuesta;
+        private readonly TextBlock txtErrorPregunta;
+
+        // Sección mensaje
+        private readonly StackPanel panelMensaje;
+        private readonly Border btnSugerida;
+        private readonly TextBlock txtBtnSugerida;
+        private readonly Border bordeMensaje;
+        private readonly TextBox txtMensaje;
+        private readonly TextBlock phMensaje;
+        private readonly Border btnDestino;
+        private readonly TextBlock txtDestino;
+        private readonly TextBlock txtEstadoMensaje;
+
+        // Estado de animación
         private string animacionActual = "";
         private byte[] cuadrosActuales;
         private int totalCuadros;
         private int indiceCuadro;
 
-        public VistaVentanita(string carpetaRecursos)
+        // Estado de petición y protección contra clics por accidente
+        private DatosPeticion peticionActual;
+        private string peticionIdActual;
+        private string textoMetaOriginal = "";
+        private bool cuerpoLeido = true;
+        private bool esperandoMedidaCuerpo;
+        private bool enviandoRespuesta;
+        private bool enEnfriamiento;
+        private DateTime enfriamientoHasta = DateTime.MinValue;
+        private readonly DispatcherTimer timerEnfriamiento;
+        private Border botonPresionado;
+        private string idAlPresionar;
+
+        // Estado de pregunta
+        private int indicePregunta;
+        private readonly Dictionary<string, string> respuestasAcumuladas = new Dictionary<string, string>();
+        private readonly HashSet<int> seleccionadasVarias = new HashSet<int>();
+        private readonly List<Border> botonesOpciones = new List<Border>();
+
+        // Estado de mensaje
+        private DatosMensaje mensajeActual;
+        private readonly List<DestinoMensaje> destinosActuales = new List<DestinoMensaje>();
+        private string destinoElegidoId;
+        private string destinoElegidoNombre;
+        private bool enviandoMensaje;
+        private string claveSugeridaActual;
+        private bool enEnfriamientoSugerida;
+        private DateTime enfriamientoSugeridaHasta = DateTime.MinValue;
+        private bool sugeridaPresionada;
+        private string claveSugeridaAlPresionar;
+        private readonly DispatcherTimer timerEstadoMensaje;
+
+        // Callbacks hacia VentanaLink
+        public Action<string, string> AlResponderPermiso;
+        public Action<string, Dictionary<string, string>> AlResponderPreguntas;
+        public Action AlAbrirTerminal;
+        public Action<string, string, bool> AlEnviarMensaje;
+        public Action<TextBox> AlPedirFocoCampo;
+        public Action AlSoltarFocoCampo;
+
+        public bool TienePeticionActiva
         {
+            get { return peticionActual != null; }
+        }
+
+        public string TextoBotonSi
+        {
+            get { return txtBtnSi.Text ?? ""; }
+        }
+
+        public bool BotonSiActivo
+        {
+            get { return EstaBotonPeticionActivo(btnSi); }
+        }
+
+        public VistaVentanita(string carpetaRecursos)
+            : this(carpetaRecursos, false)
+        {
+        }
+
+        public VistaVentanita(string carpetaRecursos, bool modoCaptura)
+        {
+            this.modoCaptura = modoCaptura;
             cuadros = new RepositorioCuadros(carpetaRecursos);
             bitmap = new WriteableBitmap(RepositorioCuadros.Ancho, RepositorioCuadros.Alto, 96, 96, PixelFormats.Bgra32, null);
 
-            FontFamily fuenteUi = new FontFamily("Segoe UI");
+            fuenteUi = new FontFamily("Segoe UI");
             FontFamily fuenteTitulo = CargarFuenteTitulo(carpetaRecursos, fuenteUi);
 
             Raiz = new Grid();
             Raiz.Width = AnchoTarjeta;
+            Raiz.MaxWidth = AnchoTarjeta;
             Raiz.Background = Brushes.Transparent;
             Raiz.SnapsToDevicePixels = true;
             Raiz.UseLayoutRounding = true;
 
             Tarjeta = new Border();
             Tarjeta.Width = AnchoTarjeta;
+            Tarjeta.MaxWidth = AnchoTarjeta;
             Tarjeta.HorizontalAlignment = HorizontalAlignment.Left;
             Tarjeta.VerticalAlignment = VerticalAlignment.Top;
             Tarjeta.Background = pincelFondo;
@@ -343,7 +1033,6 @@ namespace LinkVentanita
             Tarjeta.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
 
             Grid interior = new Grid();
-
             StackPanel contenido = new StackPanel();
 
             ImagenLink = new Image();
@@ -379,6 +1068,132 @@ namespace LinkVentanita
             txtDetalle.TextWrapping = TextWrapping.Wrap;
             txtDetalle.Margin = new Thickness(0, 4, 0, 0);
 
+            // --- Panel Permiso (debajo de detalle y antes de meta) ---
+            panelPermiso = new StackPanel();
+            panelPermiso.Visibility = Visibility.Collapsed;
+            panelPermiso.Margin = new Thickness(0, 8, 0, 0);
+            panelPermiso.Cursor = Cursors.Arrow;
+
+            cajaCuerpo = new Border();
+            cajaCuerpo.Background = pincelFondoCampo;
+            cajaCuerpo.BorderBrush = pincelBorde;
+            cajaCuerpo.BorderThickness = new Thickness(1);
+            cajaCuerpo.CornerRadius = new CornerRadius(2);
+            cajaCuerpo.MaxHeight = 160;
+            cajaCuerpo.Margin = new Thickness(0, 0, 0, 10);
+
+            scrollCuerpo = new ScrollViewer();
+            scrollCuerpo.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            scrollCuerpo.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scrollCuerpo.Focusable = false;
+            scrollCuerpo.PanningMode = PanningMode.VerticalOnly;
+            AplicarEstiloScrollDiscreto(scrollCuerpo);
+
+            txtCuerpo = new TextBlock();
+            txtCuerpo.FontFamily = new FontFamily("Consolas");
+            txtCuerpo.FontSize = 13;
+            txtCuerpo.Foreground = pincelTexto;
+            txtCuerpo.Padding = new Thickness(8);
+            txtCuerpo.TextWrapping = TextWrapping.Wrap;
+
+            scrollCuerpo.Content = txtCuerpo;
+            scrollCuerpo.ScrollChanged += AlCambiarScrollCuerpo;
+            scrollCuerpo.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                scrollCuerpo.ScrollToVerticalOffset(scrollCuerpo.VerticalOffset - (e.Delta / 3.0));
+                e.Handled = true;
+            };
+            cajaCuerpo.Child = scrollCuerpo;
+
+            Grid filaBotonesPermiso = new Grid();
+            filaBotonesPermiso.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            filaBotonesPermiso.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            filaBotonesPermiso.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            btnSi = CrearBotonBase(pincelAtencion, pincelAtencion, pincelTextoOscuro, "Sí, esta vez", out txtBtnSi);
+            btnSi.MinHeight = 36;
+            btnSi.Padding = new Thickness(6, 4, 6, 4);
+            Grid.SetColumn(btnSi, 0);
+
+            btnNo = CrearBotonBase(pincelFondo, pincelBorde, pincelTexto, "No", out txtBtnNo);
+            btnNo.MinHeight = 36;
+            btnNo.MinWidth = 52;
+            btnNo.Padding = new Thickness(14, 4, 14, 4);
+            Grid.SetColumn(btnNo, 2);
+
+            ConectarBotonPeticion(btnSi, delegate(string id)
+            {
+                if (peticionActual == null) return;
+                if (!peticionActual.PuedeAprobar)
+                {
+                    if (AlAbrirTerminal != null) AlAbrirTerminal();
+                    return;
+                }
+                if (!cuerpoLeido) return;
+                EnviarRespuestaPermiso(id, "si");
+            }, true);
+
+            ConectarBotonPeticion(btnNo, delegate(string id)
+            {
+                EnviarRespuestaPermiso(id, "no");
+            }, false);
+
+            filaBotonesPermiso.Children.Add(btnSi);
+            filaBotonesPermiso.Children.Add(btnNo);
+
+            txtErrorPeticion = CrearTextoAviso();
+
+            panelPermiso.Children.Add(cajaCuerpo);
+            panelPermiso.Children.Add(filaBotonesPermiso);
+            panelPermiso.Children.Add(txtErrorPeticion);
+
+            // --- Panel Pregunta (debajo de detalle y antes de meta) ---
+            panelPregunta = new StackPanel();
+            panelPregunta.Visibility = Visibility.Collapsed;
+            panelPregunta.Margin = new Thickness(0, 8, 0, 0);
+            panelPregunta.Cursor = Cursors.Arrow;
+
+            txtPregunta = new TextBlock();
+            txtPregunta.FontFamily = fuenteUi;
+            txtPregunta.FontSize = 14;
+            txtPregunta.FontWeight = FontWeights.SemiBold;
+            txtPregunta.Foreground = pincelTexto;
+            txtPregunta.TextWrapping = TextWrapping.Wrap;
+            txtPregunta.Margin = new Thickness(0, 0, 0, 8);
+
+            listaOpciones = new StackPanel();
+
+            btnListo = CrearBotonBase(pincelAtencion, pincelAtencion, pincelTextoOscuro, "Listo", out txtBtnListo);
+            btnListo.Height = 36;
+            btnListo.Margin = new Thickness(0, 8, 0, 0);
+            btnListo.Visibility = Visibility.Collapsed;
+            ConectarBotonPeticion(btnListo, delegate(string id)
+            {
+                ConfirmarSeleccionVarias(id);
+            }, false);
+
+            bordeOtraRespuesta = CrearCampoTexto(
+                "Otra respuesta y Enter",
+                out txtOtraRespuesta,
+                out phOtraRespuesta);
+            bordeOtraRespuesta.Margin = new Thickness(0, 8, 0, 0);
+            ConectarCampoTexto(bordeOtraRespuesta, txtOtraRespuesta, phOtraRespuesta,
+                delegate { EnviarOtraRespuesta(); },
+                delegate
+                {
+                    txtOtraRespuesta.Text = "";
+                    if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+                });
+
+            txtErrorPregunta = CrearTextoAviso();
+
+            panelPregunta.Children.Add(txtPregunta);
+            panelPregunta.Children.Add(listaOpciones);
+            panelPregunta.Children.Add(btnListo);
+            panelPregunta.Children.Add(bordeOtraRespuesta);
+            panelPregunta.Children.Add(txtErrorPregunta);
+
+            // --- Meta ---
             txtMeta = new TextBlock();
             txtMeta.FontFamily = fuenteUi;
             txtMeta.FontSize = 13;
@@ -386,9 +1201,68 @@ namespace LinkVentanita
             txtMeta.TextWrapping = TextWrapping.Wrap;
             txtMeta.Margin = new Thickness(0, 8, 0, 0);
 
+            // --- Panel Mensaje (debajo de meta) ---
+            panelMensaje = new StackPanel();
+            panelMensaje.Visibility = Visibility.Collapsed;
+            panelMensaje.Margin = new Thickness(0, 10, 0, 0);
+            panelMensaje.Cursor = Cursors.Arrow;
+
+            btnSugerida = CrearBotonBase(pincelAtencion, pincelAtencion, pincelTextoOscuro, "", out txtBtnSugerida);
+            btnSugerida.MinHeight = 36;
+            btnSugerida.Padding = new Thickness(10, 6, 10, 6);
+            btnSugerida.Margin = new Thickness(0, 0, 0, 8);
+            btnSugerida.Visibility = Visibility.Collapsed;
+            ConectarBotonSugerida(btnSugerida);
+
+            bordeMensaje = CrearCampoTexto(
+                "Escribe qué sigue y Enter",
+                out txtMensaje,
+                out phMensaje);
+            ConectarCampoTexto(bordeMensaje, txtMensaje, phMensaje,
+                delegate { EnviarMensajeEscrito(); },
+                delegate
+                {
+                    txtMensaje.Text = "";
+                    MostrarEstadoMensaje("", false);
+                    if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+                });
+
+            btnDestino = new Border();
+            btnDestino.Background = Brushes.Transparent;
+            btnDestino.Margin = new Thickness(0, 6, 0, 0);
+            btnDestino.Focusable = false;
+
+            txtDestino = new TextBlock();
+            txtDestino.FontFamily = fuenteUi;
+            txtDestino.FontSize = 12;
+            txtDestino.Foreground = pincelSec;
+            txtDestino.TextTrimming = TextTrimming.CharacterEllipsis;
+            txtDestino.TextWrapping = TextWrapping.NoWrap;
+            btnDestino.Child = txtDestino;
+
+            btnDestino.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+            };
+            btnDestino.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                CambiarDestinoSiguiente();
+            };
+
+            txtEstadoMensaje = CrearTextoAviso();
+
+            panelMensaje.Children.Add(btnSugerida);
+            panelMensaje.Children.Add(bordeMensaje);
+            panelMensaje.Children.Add(btnDestino);
+            panelMensaje.Children.Add(txtEstadoMensaje);
+
             textos.Children.Add(txtTitulo);
             textos.Children.Add(txtDetalle);
+            textos.Children.Add(panelPermiso);
+            textos.Children.Add(panelPregunta);
             textos.Children.Add(txtMeta);
+            textos.Children.Add(panelMensaje);
 
             contenido.Children.Add(ImagenLink);
             contenido.Children.Add(lineaSeparadora);
@@ -420,6 +1294,114 @@ namespace LinkVentanita
             Tarjeta.Child = interior;
 
             Raiz.Children.Add(Tarjeta);
+
+            timerEnfriamiento = new DispatcherTimer();
+            timerEnfriamiento.Interval = TimeSpan.FromMilliseconds(50);
+            timerEnfriamiento.Tick += delegate
+            {
+                DateTime ahora = DateTime.UtcNow;
+                if (enEnfriamiento && ahora >= enfriamientoHasta)
+                {
+                    enEnfriamiento = false;
+                    ActualizarEstadoBotonesPeticion();
+                }
+                if (enEnfriamientoSugerida && ahora >= enfriamientoSugeridaHasta)
+                {
+                    enEnfriamientoSugerida = false;
+                    ActualizarEstadoBotonesMensaje();
+                }
+                if (!enEnfriamiento && !enEnfriamientoSugerida)
+                {
+                    timerEnfriamiento.Stop();
+                }
+            };
+
+            timerEstadoMensaje = new DispatcherTimer();
+            timerEstadoMensaje.Interval = TimeSpan.FromSeconds(3);
+            timerEstadoMensaje.Tick += delegate
+            {
+                timerEstadoMensaje.Stop();
+                if (txtEstadoMensaje.Text == "Enviado")
+                {
+                    MostrarEstadoMensaje("", false);
+                }
+            };
+        }
+
+        public bool TieneCampoEnfocado()
+        {
+            return txtMensaje.IsKeyboardFocused || txtOtraRespuesta.IsKeyboardFocused;
+        }
+
+        public bool EsZonaInteractiva(DependencyObject origen)
+        {
+            DependencyObject actual = origen;
+            while (actual != null)
+            {
+                if (actual == panelPermiso || actual == panelPregunta || actual == panelMensaje || actual == BotonCerrar)
+                {
+                    return true;
+                }
+                if (actual is TextBox || actual is ScrollBar || actual is ScrollViewer)
+                {
+                    return true;
+                }
+                actual = VisualTreeHelper.GetParent(actual);
+            }
+            return false;
+        }
+
+        public void AlMostrarVentana()
+        {
+            if (peticionActual != null)
+            {
+                IniciarEnfriamiento();
+            }
+            if (!string.IsNullOrEmpty(claveSugeridaActual))
+            {
+                IniciarEnfriamientoSugerida();
+            }
+        }
+
+        public void NotificarResultadoRespuesta(string id, bool ok, string error)
+        {
+            if (!string.Equals(id, peticionIdActual, StringComparison.Ordinal))
+            {
+                enviandoRespuesta = false;
+                ActualizarEstadoBotonesPeticion();
+                return;
+            }
+            if (ok)
+            {
+                // Mantener apagado brevemente hasta que el siguiente sondeo retire la petición.
+                MostrarErrorPeticion("");
+            }
+            else
+            {
+                enviandoRespuesta = false;
+                MostrarErrorPeticion(string.IsNullOrEmpty(error) ? "No se pudo enviar la respuesta." : error);
+                ActualizarEstadoBotonesPeticion();
+            }
+        }
+
+        public void NotificarResultadoMensaje(bool ok, string error, bool esSugerida)
+        {
+            enviandoMensaje = false;
+            ActualizarEstadoBotonesMensaje();
+            if (ok)
+            {
+                if (!esSugerida)
+                {
+                    txtMensaje.Text = "";
+                }
+                MostrarEstadoMensaje("Enviado", false);
+                timerEstadoMensaje.Stop();
+                timerEstadoMensaje.Start();
+            }
+            else
+            {
+                MostrarEstadoMensaje(string.IsNullOrEmpty(error) ? "No se pudo enviar el mensaje." : error, true);
+            }
         }
 
         public void AplicarDatos(DatosEstado datos)
@@ -430,7 +1412,7 @@ namespace LinkVentanita
 
             bool hayTitulo = !string.IsNullOrEmpty(datos.Titulo);
             bool hayDetalle = !string.IsNullOrEmpty(datos.Detalle);
-            bool hayMeta = !string.IsNullOrEmpty(datos.Meta);
+            textoMetaOriginal = datos.Meta ?? "";
 
             txtTitulo.Text = datos.Titulo ?? "";
             txtTitulo.Visibility = hayTitulo ? Visibility.Visible : Visibility.Collapsed;
@@ -439,9 +1421,9 @@ namespace LinkVentanita
             txtDetalle.Visibility = hayDetalle ? Visibility.Visible : Visibility.Collapsed;
             txtDetalle.Margin = new Thickness(0, hayTitulo ? 4 : 0, 0, 0);
 
-            txtMeta.Text = datos.Meta ?? "";
-            txtMeta.Visibility = hayMeta ? Visibility.Visible : Visibility.Collapsed;
-            txtMeta.Margin = new Thickness(0, (hayTitulo || hayDetalle) ? 8 : 0, 0, 0);
+            AplicarPeticion(datos.Peticion);
+            AplicarMensaje(datos.Peticion == null ? datos.Mensaje : null);
+            ActualizarMeta(hayTitulo || hayDetalle || peticionActual != null);
 
             string nuevaAnim = string.IsNullOrEmpty(datos.Animacion) ? "reposo" : datos.Animacion;
             if (!string.Equals(animacionActual, nuevaAnim, StringComparison.OrdinalIgnoreCase))
@@ -451,6 +1433,896 @@ namespace LinkVentanita
                 totalCuadros = cuadrosActuales != null ? (cuadrosActuales.Length / RepositorioCuadros.BytesPorCuadro) : 0;
                 indiceCuadro = 0;
                 PintarCuadro(0);
+            }
+        }
+
+        private void ActualizarMeta(bool hayContenidoArriba)
+        {
+            string textoMeta = textoMetaOriginal;
+            if (peticionActual != null &&
+                string.Equals(peticionActual.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase) &&
+                peticionActual.Preguntas.Count > 1)
+            {
+                textoMeta = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} de {1}",
+                    indicePregunta + 1,
+                    peticionActual.Preguntas.Count);
+            }
+
+            bool hayMeta = !string.IsNullOrEmpty(textoMeta);
+            txtMeta.Text = textoMeta;
+            txtMeta.Visibility = hayMeta ? Visibility.Visible : Visibility.Collapsed;
+            txtMeta.Margin = new Thickness(0, hayContenidoArriba ? 8 : 0, 0, 0);
+        }
+
+        private void AplicarPeticion(DatosPeticion nueva)
+        {
+            string nuevoId = nueva != null ? nueva.Id : null;
+            bool cambioId = !string.Equals(peticionIdActual, nuevoId, StringComparison.Ordinal);
+
+            peticionActual = nueva;
+
+            if (nueva == null)
+            {
+                if (cambioId)
+                {
+                    peticionIdActual = null;
+                    enviandoRespuesta = false;
+                    enEnfriamiento = false;
+                    esperandoMedidaCuerpo = false;
+                    if (!enEnfriamientoSugerida) timerEnfriamiento.Stop();
+                    botonPresionado = null;
+                    idAlPresionar = null;
+                    indicePregunta = 0;
+                    respuestasAcumuladas.Clear();
+                    seleccionadasVarias.Clear();
+                    txtOtraRespuesta.Text = "";
+                    MostrarErrorPeticion("");
+                }
+                panelPermiso.Visibility = Visibility.Collapsed;
+                panelPregunta.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            bool esPermiso = string.Equals(nueva.Tipo, "permiso", StringComparison.OrdinalIgnoreCase);
+            bool esPregunta = string.Equals(nueva.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase) && nueva.Preguntas.Count > 0;
+
+            if (cambioId)
+            {
+                peticionIdActual = nuevoId;
+                enviandoRespuesta = false;
+                botonPresionado = null;
+                idAlPresionar = null;
+                indicePregunta = 0;
+                respuestasAcumuladas.Clear();
+                seleccionadasVarias.Clear();
+                txtOtraRespuesta.Text = "";
+                MostrarErrorPeticion("");
+                IniciarEnfriamiento();
+            }
+
+            if (esPermiso)
+            {
+                panelPermiso.Visibility = Visibility.Visible;
+                panelPregunta.Visibility = Visibility.Collapsed;
+
+                bool hayCuerpo = !string.IsNullOrEmpty(nueva.Cuerpo);
+                cajaCuerpo.Visibility = hayCuerpo ? Visibility.Visible : Visibility.Collapsed;
+
+                if (cambioId)
+                {
+                    txtCuerpo.Text = nueva.Cuerpo ?? "";
+                    cuerpoLeido = !hayCuerpo;
+                    esperandoMedidaCuerpo = hayCuerpo;
+                    scrollCuerpo.ScrollToTop();
+                    if (hayCuerpo)
+                    {
+                        string idEsperado = nuevoId;
+                        scrollCuerpo.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+                        {
+                            if (!string.Equals(idEsperado, peticionIdActual, StringComparison.Ordinal)) return;
+                            esperandoMedidaCuerpo = false;
+                            scrollCuerpo.UpdateLayout();
+                            EvaluarLecturaCuerpo();
+                        }));
+                    }
+                }
+
+                ActualizarEstadoBotonesPeticion();
+            }
+            else if (esPregunta)
+            {
+                panelPermiso.Visibility = Visibility.Collapsed;
+                panelPregunta.Visibility = Visibility.Visible;
+
+                if (cambioId)
+                {
+                    DibujarPreguntaActual();
+                }
+                else
+                {
+                    ActualizarEstadoBotonesPeticion();
+                }
+            }
+            else
+            {
+                panelPermiso.Visibility = Visibility.Collapsed;
+                panelPregunta.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void DibujarPreguntaActual()
+        {
+            if (peticionActual == null || peticionActual.Preguntas.Count == 0) return;
+            if (indicePregunta < 0 || indicePregunta >= peticionActual.Preguntas.Count)
+            {
+                indicePregunta = 0;
+            }
+
+            PreguntaPeticion preg = peticionActual.Preguntas[indicePregunta];
+            txtPregunta.Text = preg.Pregunta ?? "";
+
+            listaOpciones.Children.Clear();
+            botonesOpciones.Clear();
+            seleccionadasVarias.Clear();
+
+            for (int i = 0; i < preg.Opciones.Count; i++)
+            {
+                int idx = i;
+                OpcionPregunta opc = preg.Opciones[i];
+
+                Border btn = new Border();
+                btn.Background = pincelAlto;
+                btn.BorderBrush = pincelBorde;
+                btn.BorderThickness = new Thickness(2);
+                btn.CornerRadius = new CornerRadius(2);
+                btn.MinHeight = 36;
+                btn.Padding = new Thickness(10, 6, 10, 6);
+                btn.Margin = new Thickness(0, i == 0 ? 0 : 6, 0, 0);
+                btn.Cursor = Cursors.Hand;
+                btn.Focusable = false;
+                btn.Tag = idx;
+
+                StackPanel sp = new StackPanel();
+                sp.VerticalAlignment = VerticalAlignment.Center;
+
+                TextBlock lbl = new TextBlock();
+                lbl.FontFamily = fuenteUi;
+                lbl.FontSize = 14;
+                lbl.FontWeight = FontWeights.SemiBold;
+                lbl.Foreground = pincelTexto;
+                lbl.TextWrapping = TextWrapping.Wrap;
+                lbl.Text = opc.Etiqueta ?? "";
+                sp.Children.Add(lbl);
+
+                if (!string.IsNullOrEmpty(opc.Descripcion))
+                {
+                    TextBlock desc = new TextBlock();
+                    desc.FontFamily = fuenteUi;
+                    desc.FontSize = 12;
+                    desc.LineHeight = 18;
+                    desc.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                    desc.Foreground = pincelSec;
+                    desc.TextWrapping = TextWrapping.Wrap;
+                    desc.Margin = new Thickness(0, 2, 0, 0);
+                    desc.Text = opc.Descripcion;
+                    sp.Children.Add(desc);
+                }
+
+                btn.Child = sp;
+
+                btn.MouseEnter += delegate
+                {
+                    if (EstaBotonPeticionActivo(btn))
+                    {
+                        btn.BorderBrush = pincelAtencion;
+                    }
+                };
+                btn.MouseLeave += delegate
+                {
+                    ActualizarBordeOpcion(btn, idx, preg.Varias);
+                };
+
+                ConectarBotonPeticion(btn, delegate(string id)
+                {
+                    if (preg.Varias)
+                    {
+                        if (seleccionadasVarias.Contains(idx)) seleccionadasVarias.Remove(idx);
+                        else seleccionadasVarias.Add(idx);
+                        ActualizarBordeOpcion(btn, idx, true);
+                        ActualizarEstadoBotonesPeticion();
+                    }
+                    else
+                    {
+                        RegistrarRespuestaPregunta(id, preg.Pregunta, opc.Etiqueta ?? "");
+                    }
+                }, false);
+
+                listaOpciones.Children.Add(btn);
+                botonesOpciones.Add(btn);
+            }
+
+            btnListo.Visibility = preg.Varias ? Visibility.Visible : Visibility.Collapsed;
+            ActualizarMeta(true);
+            ActualizarEstadoBotonesPeticion();
+        }
+
+        private void ActualizarBordeOpcion(Border btn, int idx, bool varias)
+        {
+            if (varias && seleccionadasVarias.Contains(idx))
+            {
+                btn.BorderBrush = pincelAtencion;
+            }
+            else
+            {
+                btn.BorderBrush = pincelBorde;
+            }
+        }
+
+        private void ConfirmarSeleccionVarias(string id)
+        {
+            if (peticionActual == null || indicePregunta >= peticionActual.Preguntas.Count) return;
+            PreguntaPeticion preg = peticionActual.Preguntas[indicePregunta];
+            if (!preg.Varias || seleccionadasVarias.Count == 0) return;
+
+            List<string> etiquetas = new List<string>();
+            for (int i = 0; i < preg.Opciones.Count; i++)
+            {
+                if (seleccionadasVarias.Contains(i))
+                {
+                    etiquetas.Add(preg.Opciones[i].Etiqueta ?? "");
+                }
+            }
+            if (etiquetas.Count == 0) return;
+
+            RegistrarRespuestaPregunta(id, preg.Pregunta, string.Join(", ", etiquetas.ToArray()));
+        }
+
+        private void EnviarOtraRespuesta()
+        {
+            if (peticionActual == null || enviandoRespuesta || enEnfriamiento) return;
+            if (!string.Equals(peticionActual.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase)) return;
+            if (indicePregunta < 0 || indicePregunta >= peticionActual.Preguntas.Count) return;
+
+            string texto = (txtOtraRespuesta.Text ?? "").Trim();
+            if (texto.Length == 0) return;
+
+            PreguntaPeticion preg = peticionActual.Preguntas[indicePregunta];
+            string respuestaFinal = texto;
+            if (preg.Varias && seleccionadasVarias.Count > 0)
+            {
+                List<string> partes = new List<string>();
+                for (int i = 0; i < preg.Opciones.Count; i++)
+                {
+                    if (seleccionadasVarias.Contains(i))
+                    {
+                        partes.Add(preg.Opciones[i].Etiqueta ?? "");
+                    }
+                }
+                partes.Add(texto);
+                respuestaFinal = string.Join(", ", partes.ToArray());
+            }
+
+            txtOtraRespuesta.Text = "";
+            if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+            RegistrarRespuestaPregunta(peticionIdActual, preg.Pregunta, respuestaFinal);
+        }
+
+        private void RegistrarRespuestaPregunta(string id, string clavePregunta, string valor)
+        {
+            if (peticionActual == null || !string.Equals(id, peticionIdActual, StringComparison.Ordinal)) return;
+
+            respuestasAcumuladas[clavePregunta] = valor;
+
+            if (indicePregunta + 1 < peticionActual.Preguntas.Count)
+            {
+                indicePregunta++;
+                txtOtraRespuesta.Text = "";
+                DibujarPreguntaActual();
+                IniciarEnfriamiento();
+            }
+            else
+            {
+                enviandoRespuesta = true;
+                MostrarErrorPeticion("");
+                ActualizarEstadoBotonesPeticion();
+                Dictionary<string, string> copia = new Dictionary<string, string>(respuestasAcumuladas);
+                if (AlResponderPreguntas != null)
+                {
+                    AlResponderPreguntas(id, copia);
+                }
+            }
+        }
+
+        private void EnviarRespuestaPermiso(string id, string decision)
+        {
+            if (peticionActual == null || !string.Equals(id, peticionIdActual, StringComparison.Ordinal)) return;
+            enviandoRespuesta = true;
+            MostrarErrorPeticion("");
+            ActualizarEstadoBotonesPeticion();
+            if (AlResponderPermiso != null)
+            {
+                AlResponderPermiso(id, decision);
+            }
+        }
+
+        private void IniciarEnfriamiento()
+        {
+            if (modoCaptura)
+            {
+                enEnfriamiento = false;
+                if (!enEnfriamientoSugerida) timerEnfriamiento.Stop();
+                ActualizarEstadoBotonesPeticion();
+                return;
+            }
+            enEnfriamiento = true;
+            enfriamientoHasta = DateTime.UtcNow.AddMilliseconds(800);
+            timerEnfriamiento.Start();
+            ActualizarEstadoBotonesPeticion();
+        }
+
+        private void IniciarEnfriamientoSugerida()
+        {
+            if (modoCaptura)
+            {
+                enEnfriamientoSugerida = false;
+                if (!enEnfriamiento) timerEnfriamiento.Stop();
+                ActualizarEstadoBotonesMensaje();
+                return;
+            }
+            enEnfriamientoSugerida = true;
+            enfriamientoSugeridaHasta = DateTime.UtcNow.AddMilliseconds(800);
+            timerEnfriamiento.Start();
+            ActualizarEstadoBotonesMensaje();
+        }
+
+        private static string ClaveSugerida(SugeridaMensaje sug)
+        {
+            if (sug == null || string.IsNullOrEmpty(sug.Sesion) || string.IsNullOrEmpty(sug.Boton) || string.IsNullOrEmpty(sug.Texto))
+            {
+                return null;
+            }
+            return sug.Sesion + "\0" + sug.Texto;
+        }
+
+        private void AlCambiarScrollCuerpo(object sender, ScrollChangedEventArgs e)
+        {
+            if (esperandoMedidaCuerpo) return;
+            EvaluarLecturaCuerpo();
+        }
+
+        private void EvaluarLecturaCuerpo()
+        {
+            if (peticionActual == null || !string.Equals(peticionActual.Tipo, "permiso", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (string.IsNullOrEmpty(peticionActual.Cuerpo))
+            {
+                cuerpoLeido = true;
+            }
+            else if (scrollCuerpo.ScrollableHeight <= 1.0)
+            {
+                cuerpoLeido = true;
+            }
+            else if (scrollCuerpo.VerticalOffset >= scrollCuerpo.ScrollableHeight - 2.0)
+            {
+                cuerpoLeido = true;
+            }
+            ActualizarEstadoBotonesPeticion();
+        }
+
+        private bool EstaBotonPeticionActivo(Border btn)
+        {
+            if (peticionActual == null) return false;
+            if (enEnfriamiento || enviandoRespuesta) return false;
+            if (btn == btnSi)
+            {
+                if (!peticionActual.PuedeAprobar) return true;
+                return cuerpoLeido;
+            }
+            if (btn == btnListo)
+            {
+                return seleccionadasVarias.Count > 0;
+            }
+            return true;
+        }
+
+        private void ActualizarEstadoBotonesPeticion()
+        {
+            bool bloqueadoGlobal = enEnfriamiento || enviandoRespuesta;
+
+            if (peticionActual != null && string.Equals(peticionActual.Tipo, "permiso", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!peticionActual.PuedeAprobar)
+                {
+                    txtBtnSi.Text = "Abrir la terminal";
+                }
+                else if (!cuerpoLeido && scrollCuerpo.ScrollableHeight > 1.0)
+                {
+                    txtBtnSi.Text = "Baja para leerlo todo";
+                }
+                else
+                {
+                    txtBtnSi.Text = "Sí, esta vez";
+                }
+
+                bool siActivo = !bloqueadoGlobal && (!peticionActual.PuedeAprobar || cuerpoLeido);
+                AplicarEstadoVisualBoton(btnSi, siActivo);
+                AplicarEstadoVisualBoton(btnNo, !bloqueadoGlobal);
+            }
+
+            if (peticionActual != null && string.Equals(peticionActual.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int i = 0; i < botonesOpciones.Count; i++)
+                {
+                    AplicarEstadoVisualBoton(botonesOpciones[i], !bloqueadoGlobal);
+                }
+                bool listoActivo = !bloqueadoGlobal && seleccionadasVarias.Count > 0;
+                AplicarEstadoVisualBoton(btnListo, listoActivo);
+            }
+        }
+
+        private void AplicarEstadoVisualBoton(Border btn, bool activo)
+        {
+            btn.Opacity = activo ? 1.0 : 0.45;
+            btn.Cursor = activo ? Cursors.Hand : Cursors.Arrow;
+        }
+
+        private void MostrarErrorPeticion(string texto)
+        {
+            bool hay = !string.IsNullOrEmpty(texto);
+            txtErrorPeticion.Text = texto ?? "";
+            txtErrorPeticion.Foreground = pincelAtencion;
+            txtErrorPeticion.Visibility = hay ? Visibility.Visible : Visibility.Collapsed;
+
+            txtErrorPregunta.Text = texto ?? "";
+            txtErrorPregunta.Foreground = pincelAtencion;
+            txtErrorPregunta.Visibility = hay ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void AplicarMensaje(DatosMensaje nuevo)
+        {
+            mensajeActual = nuevo;
+            destinosActuales.Clear();
+
+            string nuevaClaveSugerida = ClaveSugerida(nuevo != null ? nuevo.Sugerida : null);
+            bool cambioSugerida = !string.Equals(claveSugeridaActual, nuevaClaveSugerida, StringComparison.Ordinal);
+
+            if (nuevo == null)
+            {
+                if (cambioSugerida)
+                {
+                    claveSugeridaActual = null;
+                    enEnfriamientoSugerida = false;
+                    sugeridaPresionada = false;
+                    claveSugeridaAlPresionar = null;
+                    if (!enEnfriamiento) timerEnfriamiento.Stop();
+                }
+                panelMensaje.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            for (int i = 0; i < nuevo.Destinos.Count; i++)
+            {
+                destinosActuales.Add(nuevo.Destinos[i]);
+            }
+
+            panelMensaje.Visibility = Visibility.Visible;
+
+            if (cambioSugerida)
+            {
+                claveSugeridaActual = nuevaClaveSugerida;
+                sugeridaPresionada = false;
+                claveSugeridaAlPresionar = null;
+                if (nuevaClaveSugerida != null)
+                {
+                    IniciarEnfriamientoSugerida();
+                }
+                else
+                {
+                    enEnfriamientoSugerida = false;
+                    if (!enEnfriamiento) timerEnfriamiento.Stop();
+                }
+            }
+
+            if (nuevaClaveSugerida != null)
+            {
+                txtBtnSugerida.Text = nuevo.Sugerida.Boton;
+                btnSugerida.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                btnSugerida.Visibility = Visibility.Collapsed;
+            }
+
+            bool hayTextoEscrito = !string.IsNullOrEmpty(txtMensaje.Text);
+            DestinoMensaje encontrado = BuscarDestino(destinoElegidoId);
+            if (encontrado != null)
+            {
+                destinoElegidoNombre = encontrado.Nombre;
+            }
+            else if (!hayTextoEscrito)
+            {
+                if (destinosActuales.Count > 0)
+                {
+                    destinoElegidoId = destinosActuales[0].Id;
+                    destinoElegidoNombre = destinosActuales[0].Nombre;
+                }
+                else
+                {
+                    destinoElegidoId = null;
+                    destinoElegidoNombre = null;
+                }
+            }
+            // Si hay texto escrito y el destino desapareció, se conserva destinoElegidoId y su nombre.
+
+            ActualizarTextoDestino();
+            ActualizarEstadoBotonesMensaje();
+        }
+
+        private DestinoMensaje BuscarDestino(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            for (int i = 0; i < destinosActuales.Count; i++)
+            {
+                if (string.Equals(destinosActuales[i].Id, id, StringComparison.Ordinal))
+                {
+                    return destinosActuales[i];
+                }
+            }
+            return null;
+        }
+
+        private void CambiarDestinoSiguiente()
+        {
+            if (destinosActuales.Count <= 1) return;
+            int idx = -1;
+            for (int i = 0; i < destinosActuales.Count; i++)
+            {
+                if (string.Equals(destinosActuales[i].Id, destinoElegidoId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            int siguiente = (idx + 1) % destinosActuales.Count;
+            destinoElegidoId = destinosActuales[siguiente].Id;
+            destinoElegidoNombre = destinosActuales[siguiente].Nombre;
+            ActualizarTextoDestino();
+        }
+
+        private void ActualizarTextoDestino()
+        {
+            if (string.IsNullOrEmpty(destinoElegidoNombre))
+            {
+                btnDestino.Visibility = Visibility.Collapsed;
+                return;
+            }
+            btnDestino.Visibility = Visibility.Visible;
+            txtDestino.Text = "Para: " + destinoElegidoNombre;
+            btnDestino.Cursor = destinosActuales.Count > 1 ? Cursors.Hand : Cursors.Arrow;
+            btnDestino.ToolTip = destinosActuales.Count > 1 ? "Clic para cambiar de sesión" : null;
+        }
+
+        private void ActualizarEstadoBotonesMensaje()
+        {
+            AplicarEstadoVisualBoton(btnSugerida, !enviandoMensaje && !enEnfriamientoSugerida);
+            txtMensaje.IsEnabled = !enviandoMensaje;
+        }
+
+        private void ConectarBotonSugerida(Border btn)
+        {
+            btn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (enviandoMensaje || enEnfriamientoSugerida || string.IsNullOrEmpty(claveSugeridaActual)) return;
+                sugeridaPresionada = true;
+                claveSugeridaAlPresionar = claveSugeridaActual;
+                try { btn.CaptureMouse(); } catch { }
+            };
+
+            btn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                bool estaba = sugeridaPresionada;
+                string clavePres = claveSugeridaAlPresionar;
+                sugeridaPresionada = false;
+                claveSugeridaAlPresionar = null;
+                try { if (btn.IsMouseCaptured) btn.ReleaseMouseCapture(); } catch { }
+
+                if (!estaba || enviandoMensaje || enEnfriamientoSugerida) return;
+                if (string.IsNullOrEmpty(clavePres) || !string.Equals(clavePres, claveSugeridaActual, StringComparison.Ordinal)) return;
+
+                Point pos = e.GetPosition(btn);
+                if (pos.X < 0 || pos.Y < 0 || pos.X > btn.ActualWidth || pos.Y > btn.ActualHeight) return;
+
+                EnviarSugerida();
+            };
+
+            btn.LostMouseCapture += delegate
+            {
+                sugeridaPresionada = false;
+                claveSugeridaAlPresionar = null;
+            };
+        }
+
+        private void MostrarEstadoMensaje(string texto, bool esError)
+        {
+            bool hay = !string.IsNullOrEmpty(texto);
+            txtEstadoMensaje.Text = texto ?? "";
+            txtEstadoMensaje.Foreground = esError ? pincelAtencion : pincelSec;
+            txtEstadoMensaje.Visibility = hay ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void EnviarSugerida()
+        {
+            if (enviandoMensaje || mensajeActual == null || mensajeActual.Sugerida == null) return;
+            SugeridaMensaje sug = mensajeActual.Sugerida;
+            if (string.IsNullOrEmpty(sug.Sesion) || string.IsNullOrEmpty(sug.Texto)) return;
+
+            enviandoMensaje = true;
+            MostrarEstadoMensaje("", false);
+            ActualizarEstadoBotonesMensaje();
+            if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+            if (AlEnviarMensaje != null)
+            {
+                AlEnviarMensaje(sug.Sesion, sug.Texto, true);
+            }
+        }
+
+        private void EnviarMensajeEscrito()
+        {
+            if (enviandoMensaje) return;
+            string texto = (txtMensaje.Text ?? "").Trim();
+            if (texto.Length == 0) return;
+
+            DestinoMensaje activo = BuscarDestino(destinoElegidoId);
+            if (activo == null)
+            {
+                MostrarEstadoMensaje("Esa sesión está ocupada.", true);
+                if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+                return;
+            }
+
+            enviandoMensaje = true;
+            MostrarEstadoMensaje("", false);
+            ActualizarEstadoBotonesMensaje();
+            if (AlSoltarFocoCampo != null) AlSoltarFocoCampo();
+            if (AlEnviarMensaje != null)
+            {
+                AlEnviarMensaje(activo.Id, texto, false);
+            }
+        }
+
+        private Border CrearBotonBase(Brush fondo, Brush borde, Brush textoColor, string texto, out TextBlock txt)
+        {
+            Border b = new Border();
+            b.Background = fondo;
+            b.BorderBrush = borde;
+            b.BorderThickness = new Thickness(2);
+            b.CornerRadius = new CornerRadius(2);
+            b.Padding = new Thickness(10, 0, 10, 0);
+            b.Cursor = Cursors.Hand;
+            b.Focusable = false;
+
+            txt = new TextBlock();
+            txt.FontFamily = fuenteUi;
+            txt.FontSize = 14;
+            txt.FontWeight = FontWeights.SemiBold;
+            txt.Foreground = textoColor;
+            txt.Text = texto;
+            txt.HorizontalAlignment = HorizontalAlignment.Center;
+            txt.VerticalAlignment = VerticalAlignment.Center;
+            txt.TextWrapping = TextWrapping.Wrap;
+            txt.TextAlignment = TextAlignment.Center;
+            b.Child = txt;
+
+            if (borde == pincelBorde)
+            {
+                b.MouseEnter += delegate
+                {
+                    if (b.Opacity >= 0.99) b.BorderBrush = pincelAtencion;
+                };
+                b.MouseLeave += delegate
+                {
+                    b.BorderBrush = pincelBorde;
+                };
+            }
+
+            return b;
+        }
+
+        private void ConectarBotonPeticion(Border btn, Action<string> accion, bool esPrincipalPermiso)
+        {
+            btn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (!EstaBotonPeticionActivo(btn)) return;
+                if (string.IsNullOrEmpty(peticionIdActual)) return;
+                botonPresionado = btn;
+                idAlPresionar = peticionIdActual;
+                try { btn.CaptureMouse(); } catch { }
+            };
+
+            btn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Border pres = botonPresionado;
+                string idPres = idAlPresionar;
+                botonPresionado = null;
+                idAlPresionar = null;
+                try { if (btn.IsMouseCaptured) btn.ReleaseMouseCapture(); } catch { }
+
+                if (pres != btn) return;
+                if (string.IsNullOrEmpty(idPres) || !string.Equals(idPres, peticionIdActual, StringComparison.Ordinal)) return;
+                if (!EstaBotonPeticionActivo(btn)) return;
+
+                Point pos = e.GetPosition(btn);
+                if (pos.X < 0 || pos.Y < 0 || pos.X > btn.ActualWidth || pos.Y > btn.ActualHeight) return;
+
+                accion(idPres);
+            };
+
+            btn.LostMouseCapture += delegate
+            {
+                if (botonPresionado == btn)
+                {
+                    botonPresionado = null;
+                    idAlPresionar = null;
+                }
+            };
+        }
+
+        private void ConectarBotonSimple(Border btn, Action accion)
+        {
+            bool pres = false;
+            btn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (btn.Opacity < 0.99) return;
+                pres = true;
+                try { btn.CaptureMouse(); } catch { }
+            };
+            btn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                bool estaba = pres;
+                pres = false;
+                try { if (btn.IsMouseCaptured) btn.ReleaseMouseCapture(); } catch { }
+                if (!estaba || btn.Opacity < 0.99) return;
+                Point pos = e.GetPosition(btn);
+                if (pos.X < 0 || pos.Y < 0 || pos.X > btn.ActualWidth || pos.Y > btn.ActualHeight) return;
+                accion();
+            };
+            btn.LostMouseCapture += delegate { pres = false; };
+        }
+
+        private Border CrearCampoTexto(string ayuda, out TextBox tb, out TextBlock ph)
+        {
+            Border borde = new Border();
+            borde.Height = 36;
+            borde.Background = pincelFondoCampo;
+            borde.BorderBrush = pincelBorde;
+            borde.BorderThickness = new Thickness(2);
+            borde.CornerRadius = new CornerRadius(2);
+
+            Grid g = new Grid();
+
+            ph = new TextBlock();
+            ph.Text = ayuda;
+            ph.FontFamily = fuenteUi;
+            ph.FontSize = 14;
+            ph.Foreground = pincelSec;
+            ph.VerticalAlignment = VerticalAlignment.Center;
+            ph.Margin = new Thickness(8, 0, 8, 0);
+            ph.IsHitTestVisible = false;
+            ph.TextTrimming = TextTrimming.CharacterEllipsis;
+
+            tb = new TextBox();
+            tb.MaxLength = 2000;
+            tb.AcceptsReturn = false;
+            tb.Background = Brushes.Transparent;
+            tb.BorderThickness = new Thickness(0);
+            tb.Foreground = pincelTexto;
+            tb.CaretBrush = pincelTexto;
+            tb.FontFamily = fuenteUi;
+            tb.FontSize = 14;
+            tb.VerticalContentAlignment = VerticalAlignment.Center;
+            tb.Padding = new Thickness(6, 0, 6, 0);
+
+            g.Children.Add(ph);
+            g.Children.Add(tb);
+            borde.Child = g;
+            return borde;
+        }
+
+        private void ConectarCampoTexto(Border borde, TextBox tb, TextBlock ph, Action alEnter, Action alEscape)
+        {
+            tb.TextChanged += delegate
+            {
+                ph.Visibility = string.IsNullOrEmpty(tb.Text) ? Visibility.Visible : Visibility.Collapsed;
+            };
+            tb.GotKeyboardFocus += delegate
+            {
+                borde.BorderBrush = pincelAtencion;
+            };
+            tb.LostKeyboardFocus += delegate
+            {
+                borde.BorderBrush = pincelBorde;
+                if (!TieneCampoEnfocado() && AlSoltarFocoCampo != null)
+                {
+                    AlSoltarFocoCampo();
+                }
+            };
+            borde.PreviewMouseLeftButtonDown += delegate
+            {
+                if (AlPedirFocoCampo != null) AlPedirFocoCampo(tb);
+            };
+            tb.PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    alEnter();
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    alEscape();
+                }
+            };
+        }
+
+        private TextBlock CrearTextoAviso()
+        {
+            TextBlock tb = new TextBlock();
+            tb.FontFamily = fuenteUi;
+            tb.FontSize = 12;
+            tb.Foreground = pincelAtencion;
+            tb.TextWrapping = TextWrapping.Wrap;
+            tb.Margin = new Thickness(0, 6, 0, 0);
+            tb.Visibility = Visibility.Collapsed;
+            return tb;
+        }
+
+        private static void AplicarEstiloScrollDiscreto(ScrollViewer sv)
+        {
+            try
+            {
+                const string xaml =
+                    "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                    "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>" +
+                    "<Setter Property='Width' Value='6'/>" +
+                    "<Setter Property='MinWidth' Value='6'/>" +
+                    "<Setter Property='Background' Value='Transparent'/>" +
+                    "<Setter Property='Template'>" +
+                    "<Setter.Value>" +
+                    "<ControlTemplate TargetType='ScrollBar'>" +
+                    "<Grid Background='Transparent' Width='6'>" +
+                    "<Track x:Name='PART_Track' IsDirectionReversed='True'>" +
+                    "<Track.Thumb>" +
+                    "<Thumb>" +
+                    "<Thumb.Template>" +
+                    "<ControlTemplate TargetType='Thumb'>" +
+                    "<Border Background='#4A453D' CornerRadius='3' Margin='1,2,1,2'/>" +
+                    "</ControlTemplate>" +
+                    "</Thumb.Template>" +
+                    "</Thumb>" +
+                    "</Track.Thumb>" +
+                    "</Track>" +
+                    "</Grid>" +
+                    "</ControlTemplate>" +
+                    "</Setter.Value>" +
+                    "</Setter>" +
+                    "</Style>";
+                Style estilo = (Style)XamlReader.Parse(xaml);
+                sv.Resources.Add(typeof(ScrollBar), estilo);
+            }
+            catch
+            {
+                // Si no se puede aplicar el estilo, se usa la barra estándar.
             }
         }
 
@@ -582,6 +2454,7 @@ namespace LinkVentanita
         private double abajoGuardada;
         private bool presionado;
         private bool arrastrando;
+        private bool permitirActivacion;
         private Point puntoInicioCursor;
         private double inicioVentanaX;
         private double inicioVentanaY;
@@ -592,7 +2465,7 @@ namespace LinkVentanita
             rutaPosicion = string.IsNullOrEmpty(carpetaRecursos)
                 ? null
                 : System.IO.Path.Combine(carpetaRecursos, "posicion.json");
-            vista = new VistaVentanita(carpetaRecursos);
+            vista = new VistaVentanita(carpetaRecursos, false);
             CargarPosicionGuardada();
 
             WindowStyle = WindowStyle.None;
@@ -604,6 +2477,13 @@ namespace LinkVentanita
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.WidthAndHeight;
             Content = vista.Raiz;
+
+            vista.AlResponderPermiso = EnviarRespuestaPermiso;
+            vista.AlResponderPreguntas = EnviarRespuestaPreguntas;
+            vista.AlAbrirTerminal = delegate { RestaurarTerminal(); };
+            vista.AlEnviarMensaje = EnviarMensaje;
+            vista.AlPedirFocoCampo = ActivarParaEscribir;
+            vista.AlSoltarFocoCampo = DesactivarEscritura;
 
             vista.AplicarDatos(new DatosEstado());
 
@@ -624,6 +2504,7 @@ namespace LinkVentanita
             vista.Raiz.LostMouseCapture += AlPerderCaptura;
 
             SourceInitialized += AlInicializarFuente;
+            Deactivated += delegate { DesactivarEscritura(); };
             SizeChanged += delegate { Recolocar(); };
             SystemEvents.DisplaySettingsChanged += AlCambiarPantalla;
 
@@ -651,10 +2532,16 @@ namespace LinkVentanita
 
         public void DetenerTodo()
         {
+            bool estabaVisible = visibleActualmente;
+            visibleActualmente = false;
             try { timerTerminales.Stop(); } catch { }
             try { timerConsulta.Stop(); } catch { }
             try { timerAnimacion.Stop(); } catch { }
             try { SystemEvents.DisplaySettingsChanged -= AlCambiarPantalla; } catch { }
+            if (estabaVisible)
+            {
+                MandarSoltar(true);
+            }
         }
 
         private void AlInicializarFuente(object sender, EventArgs e)
@@ -677,12 +2564,53 @@ namespace LinkVentanita
 
         private IntPtr FiltroMensajes(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == Win32.WM_MOUSEACTIVATE)
+            if (msg == Win32.WM_MOUSEACTIVATE && !permitirActivacion)
             {
                 handled = true;
                 return new IntPtr(Win32.MA_NOACTIVATE);
             }
             return IntPtr.Zero;
+        }
+
+        private void ActivarParaEscribir(TextBox campo)
+        {
+            try
+            {
+                permitirActivacion = true;
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    int estilo = Win32.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
+                    estilo &= ~Win32.WS_EX_NOACTIVATE;
+                    Win32.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, estilo);
+                    Win32.SetForegroundWindow(hwnd);
+                }
+                Activate();
+                if (campo != null)
+                {
+                    campo.Focus();
+                    Keyboard.Focus(campo);
+                }
+            }
+            catch { }
+        }
+
+        private void DesactivarEscritura()
+        {
+            try
+            {
+                permitirActivacion = false;
+                Keyboard.ClearFocus();
+                FocusManager.SetFocusedElement(this, null);
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    int estilo = Win32.GetWindowLong(hwnd, Win32.GWL_EXSTYLE);
+                    estilo |= Win32.WS_EX_NOACTIVATE;
+                    Win32.SetWindowLong(hwnd, Win32.GWL_EXSTYLE, estilo);
+                }
+            }
+            catch { }
         }
 
         private void AlCambiarPantalla(object sender, EventArgs e)
@@ -697,6 +2625,7 @@ namespace LinkVentanita
         private void AlPresionarArrastre(object sender, MouseButtonEventArgs e)
         {
             if (e.Handled) return;
+            if (vista.EsZonaInteractiva(e.OriginalSource as DependencyObject)) return;
             e.Handled = true;
             try
             {
@@ -1002,7 +2931,9 @@ namespace LinkVentanita
             {
                 Show();
                 Recolocar();
+                vista.AlMostrarVentana();
                 ConsultarPanel();
+                ActualizarIntervaloConsulta();
                 timerConsulta.Start();
                 timerAnimacion.Start();
             }
@@ -1015,9 +2946,11 @@ namespace LinkVentanita
             visibleActualmente = false;
             try
             {
+                DesactivarEscritura();
                 timerConsulta.Stop();
                 timerAnimacion.Stop();
                 Hide();
+                MandarSoltar(false);
             }
             catch { }
         }
@@ -1118,11 +3051,20 @@ namespace LinkVentanita
             catch { }
         }
 
+        private void ActualizarIntervaloConsulta()
+        {
+            TimeSpan deseado = vista.TienePeticionActiva ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(2);
+            if (timerConsulta.Interval != deseado)
+            {
+                timerConsulta.Interval = deseado;
+            }
+        }
+
         private void ConsultarPanel()
         {
             if (!visibleActualmente || consultando) return;
             consultando = true;
-            string url = "http://127.0.0.1:" + puerto + "/api/ventanita";
+            string url = "http://127.0.0.1:" + puerto + "/api/ventanita?visible=1";
 
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -1133,8 +3075,8 @@ namespace LinkVentanita
                     HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                     req.Method = "GET";
                     req.Proxy = null;
-                    req.Timeout = 3000;
-                    req.ReadWriteTimeout = 3000;
+                    req.Timeout = 5000;
+                    req.ReadWriteTimeout = 5000;
                     req.KeepAlive = false;
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     {
@@ -1167,6 +3109,7 @@ namespace LinkVentanita
                         {
                             fallosSeguidos = 0;
                             vista.AplicarDatos(resultado);
+                            ActualizarIntervaloConsulta();
                         }
                         else
                         {
@@ -1174,6 +3117,7 @@ namespace LinkVentanita
                             if (fallosSeguidos >= 3)
                             {
                                 vista.AplicarDatos(DatosEstado.SinConexion());
+                                ActualizarIntervaloConsulta();
                             }
                         }
                     }));
@@ -1183,6 +3127,143 @@ namespace LinkVentanita
                     consultando = false;
                 }
             });
+        }
+
+        private void EnviarRespuestaPermiso(string id, string decision)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["id"] = id;
+            payload["decision"] = decision;
+            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
+            {
+                vista.NotificarResultadoRespuesta(id, ok, error);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void EnviarRespuestaPreguntas(string id, Dictionary<string, string> respuestas)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["id"] = id;
+            payload["respuestas"] = respuestas;
+            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
+            {
+                vista.NotificarResultadoRespuesta(id, ok, error);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void EnviarMensaje(string sesion, string texto, bool esSugerida)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["sesion"] = sesion;
+            payload["texto"] = texto;
+            EnviarPostJson("/api/ventanita/mensaje", payload, 15000, delegate(bool ok, string error)
+            {
+                vista.NotificarResultadoMensaje(ok, error, esSugerida);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void MandarSoltar(bool sincrono)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            if (sincrono)
+            {
+                string err;
+                EjecutarPostHttp("/api/ventanita/soltar", payload, 1500, out err);
+                return;
+            }
+            EnviarPostJson("/api/ventanita/soltar", payload, 5000, null);
+        }
+
+        private void EnviarPostJson(string ruta, Dictionary<string, object> payload, int timeoutMs, Action<bool, string> alTerminar)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                bool ok = EjecutarPostHttp(ruta, payload, timeoutMs, out error);
+                if (alTerminar != null)
+                {
+                    try
+                    {
+                        Dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            alTerminar(ok, error);
+                        }));
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        private bool EjecutarPostHttp(string ruta, Dictionary<string, object> payload, int timeoutMs, out string error)
+        {
+            error = null;
+            string url = "http://127.0.0.1:" + puerto + ruta;
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string json = ser.Serialize(payload);
+                byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.Proxy = null;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.KeepAlive = false;
+                req.ContentType = "application/json; charset=utf-8";
+                req.Headers.Add("X-Link", "1");
+                req.ContentLength = bytes.Length;
+
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return resp.StatusCode == HttpStatusCode.OK;
+                }
+            }
+            catch (WebException wex)
+            {
+                error = LeerErrorRespuesta(wex.Response as HttpWebResponse);
+                if (string.IsNullOrEmpty(error)) error = "El panel de Link no respondió.";
+                return false;
+            }
+            catch
+            {
+                error = "No se pudo conectar con Link.";
+                return false;
+            }
+        }
+
+        private static string LeerErrorRespuesta(HttpWebResponse resp)
+        {
+            if (resp == null) return null;
+            try
+            {
+                using (resp)
+                {
+                    Stream stream = resp.GetResponseStream();
+                    if (stream == null) return null;
+                    using (StreamReader lector = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        string cuerpo = lector.ReadToEnd();
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(cuerpo);
+                        object val;
+                        if (obj != null && obj.TryGetValue("error", out val) && val != null)
+                        {
+                            return val.ToString();
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
     }
 
@@ -1200,9 +3281,12 @@ namespace LinkVentanita
                 bool cerrar = false;
                 string capturaSalida = null;
                 string capturaDatos = null;
+                string capturaLuego = null;
                 string ajustarVentana = null;
                 string ajustarArea = null;
                 string rutaSalida = null;
+                int? escribirPid = null;
+                string revisarConsola = null;
 
                 for (int i = 0; i < args.Length; i++)
                 {
@@ -1225,15 +3309,45 @@ namespace LinkVentanita
                         capturaSalida = args[++i];
                         capturaDatos = args[++i];
                     }
+                    else if (a == "--luego" && i + 1 < args.Length)
+                    {
+                        capturaLuego = args[++i];
+                    }
                     else if (a == "--ajustar" && i + 2 < args.Length)
                     {
                         ajustarVentana = args[++i];
                         ajustarArea = args[++i];
                     }
+                    else if (a == "--escribir" && i + 1 < args.Length)
+                    {
+                        int pidVal;
+                        if (int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out pidVal))
+                        {
+                            escribirPid = pidVal;
+                        }
+                        else
+                        {
+                            escribirPid = -1;
+                        }
+                    }
+                    else if (a == "--revisar-consola" && i + 1 < args.Length)
+                    {
+                        revisarConsola = args[++i];
+                    }
                     else if (a == "--salida" && i + 1 < args.Length)
                     {
                         rutaSalida = args[++i];
                     }
+                }
+
+                if (revisarConsola != null && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarRevisarConsola(revisarConsola, rutaSalida);
+                }
+
+                if (escribirPid.HasValue && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarEscribir(escribirPid.Value, rutaSalida);
                 }
 
                 if (ajustarVentana != null && ajustarArea != null && !string.IsNullOrEmpty(rutaSalida))
@@ -1243,7 +3357,7 @@ namespace LinkVentanita
 
                 if (capturaSalida != null && capturaDatos != null)
                 {
-                    return EjecutarCaptura(capturaSalida, capturaDatos, recursos);
+                    return EjecutarCaptura(capturaSalida, capturaDatos, capturaLuego, rutaSalida, recursos);
                 }
 
                 if (cerrar)
@@ -1311,22 +3425,154 @@ namespace LinkVentanita
             return 0;
         }
 
-        private static int EjecutarCaptura(string rutaSalida, string rutaDatos, string recursos)
+        private static void GuardarResultadoConsola(string rutaSalida, string motivo)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            if (motivo == null)
+            {
+                res["ok"] = true;
+            }
+            else
+            {
+                res["ok"] = false;
+                res["motivo"] = motivo;
+            }
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string json = ser.Serialize(res);
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalida));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(rutaSalida, json, new UTF8Encoding(false));
+        }
+
+        private static int EjecutarEscribir(int pid, string rutaSalida)
+        {
+            string texto = "";
+            try
+            {
+                using (Stream stdin = Console.OpenStandardInput())
+                using (StreamReader lector = new StreamReader(stdin, new UTF8Encoding(false)))
+                {
+                    texto = lector.ReadToEnd();
+                }
+            }
+            catch
+            {
+                texto = "";
+            }
+
+            string motivo = EscritorConsola.EscribirEnProceso(pid, texto);
+            GuardarResultadoConsola(rutaSalida, motivo);
+            return 0;
+        }
+
+        private static int EjecutarRevisarConsola(string rutaEntrada, string rutaSalida)
+        {
+            string json = File.ReadAllText(rutaEntrada, Encoding.UTF8);
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
+            if (obj == null)
+            {
+                GuardarResultadoConsola(rutaSalida, "ocupada");
+                return 0;
+            }
+
+            List<string> listaFilas = new List<string>();
+            object crudoFilas;
+            if (obj.TryGetValue("filas", out crudoFilas) && crudoFilas != null)
+            {
+                IEnumerable en = crudoFilas as IEnumerable;
+                if (en != null && !(crudoFilas is string))
+                {
+                    foreach (object item in en)
+                    {
+                        listaFilas.Add(item != null ? item.ToString() : "");
+                    }
+                }
+            }
+
+            int cursorFila = LeerEntero(obj, "cursorFila", -1);
+            int cursorColumna = LeerEntero(obj, "cursorColumna", -1);
+            string fase = "antes";
+            object crudoFase;
+            if (obj.TryGetValue("fase", out crudoFase) && crudoFase != null)
+            {
+                fase = crudoFase.ToString();
+            }
+
+            string motivo;
+            if (string.Equals(fase, "despues", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fase, "enter", StringComparison.OrdinalIgnoreCase))
+            {
+                motivo = ReglasConsola.RevisarAntesDeEnter(listaFilas.ToArray(), cursorFila, cursorColumna);
+            }
+            else
+            {
+                motivo = ReglasConsola.RevisarAntesDeEscribir(listaFilas.ToArray(), cursorFila, cursorColumna);
+            }
+
+            GuardarResultadoConsola(rutaSalida, motivo);
+            return 0;
+        }
+
+        private static int LeerEntero(Dictionary<string, object> obj, string clave, int porDefecto)
+        {
+            object val;
+            if (!obj.TryGetValue(clave, out val) || val == null) return porDefecto;
+            try
+            {
+                return Convert.ToInt32(val, CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return porDefecto;
+            }
+        }
+
+        private static void ProcesarColaDispatcher()
+        {
+            DispatcherFrame marco = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(
+                DispatcherPriority.ContextIdle,
+                new Action(delegate { marco.Continue = false; }));
+            Dispatcher.PushFrame(marco);
+        }
+
+        private static void MedirYAcomodar(Grid raiz, out int ancho, out int alto)
+        {
+            raiz.Measure(new Size(VistaVentanita.AnchoTarjeta, double.PositiveInfinity));
+            Size tam = raiz.DesiredSize;
+            ancho = Math.Max((int)VistaVentanita.AnchoTarjeta, (int)Math.Ceiling(tam.Width));
+            alto = Math.Max(1, (int)Math.Ceiling(tam.Height));
+            raiz.Arrange(new Rect(0, 0, ancho, alto));
+            raiz.UpdateLayout();
+        }
+
+        private static int EjecutarCaptura(string rutaSalida, string rutaDatos, string rutaLuego, string rutaSalidaJson, string recursos)
         {
             string json = File.ReadAllText(rutaDatos, Encoding.UTF8);
             DatosEstado datos = DatosEstado.DesdeJson(json);
 
-            VistaVentanita vista = new VistaVentanita(recursos);
+            VistaVentanita vista = new VistaVentanita(recursos, true);
             vista.AplicarDatos(datos);
             vista.PintarCuadroEstatico();
 
             Grid raiz = vista.Raiz;
-            raiz.Measure(new Size(VistaVentanita.AnchoTarjeta, double.PositiveInfinity));
-            Size tam = raiz.DesiredSize;
-            int ancho = Math.Max((int)VistaVentanita.AnchoTarjeta, (int)Math.Ceiling(tam.Width));
-            int alto = Math.Max(1, (int)Math.Ceiling(tam.Height));
-            raiz.Arrange(new Rect(0, 0, ancho, alto));
-            raiz.UpdateLayout();
+            int ancho;
+            int alto;
+            MedirYAcomodar(raiz, out ancho, out alto);
+            ProcesarColaDispatcher();
+            MedirYAcomodar(raiz, out ancho, out alto);
+
+            if (!string.IsNullOrEmpty(rutaLuego))
+            {
+                string jsonLuego = File.ReadAllText(rutaLuego, Encoding.UTF8);
+                DatosEstado datosLuego = DatosEstado.DesdeJson(jsonLuego);
+                vista.AplicarDatos(datosLuego);
+                vista.PintarCuadroEstatico();
+                MedirYAcomodar(raiz, out ancho, out alto);
+                ProcesarColaDispatcher();
+                MedirYAcomodar(raiz, out ancho, out alto);
+            }
 
             RenderTargetBitmap rtb = new RenderTargetBitmap(ancho, alto, 96, 96, PixelFormats.Pbgra32);
             rtb.Render(raiz);
@@ -1339,6 +3585,17 @@ namespace LinkVentanita
             using (FileStream fs = new FileStream(rutaSalida, FileMode.Create, FileAccess.Write))
             {
                 encoder.Save(fs);
+            }
+
+            if (!string.IsNullOrEmpty(rutaSalidaJson))
+            {
+                Dictionary<string, object> estado = new Dictionary<string, object>();
+                estado["botonSi"] = vista.TextoBotonSi;
+                estado["siActivo"] = vista.BotonSiActivo;
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string dirJson = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalidaJson));
+                if (!string.IsNullOrEmpty(dirJson)) Directory.CreateDirectory(dirJson);
+                File.WriteAllText(rutaSalidaJson, ser.Serialize(estado), new UTF8Encoding(false));
             }
             return 0;
         }
