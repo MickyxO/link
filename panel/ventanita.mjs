@@ -176,7 +176,7 @@ export function datosVentanita(estado, extra = {}) {
     const animOcupado = Object.hasOwn(ESTADOS, 'pensando') ? 'pensando' : 'trabajando';
     return {
       animacion: animOcupado,
-      titulo: 'Claude está en eso',
+      titulo: 'Claude está analizando',
       detalle: nombreDeSesion(ses),
       meta: sesionesBusy.length > 1 ? `${sesionesBusy.length - 1} más trabajando` : '',
       atencion: false,

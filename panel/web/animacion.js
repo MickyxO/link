@@ -27,7 +27,7 @@ const CUADRO_FIJO = Object.freeze({
   trabajando: 3,
   revisando: 30,
   esperando: 4,
-  festejando: 9,
+  festejando: 66,
   mareado: 30,
   cansado: 6,
 });

@@ -481,6 +481,18 @@ function responderJson(req, res, codigo, datos, extras = {}) {
   responder(req, res, codigo, 'application/json; charset=utf-8', JSON.stringify(datos), extras);
 }
 
+function leerUsuario() {
+  try {
+    const datos = leerJson(path.join(rutaCasa(), 'usuario.json'), null);
+    if (!datos || typeof datos !== 'object' || Array.isArray(datos)) return { nombre: null };
+    if (typeof datos.nombre !== 'string') return { nombre: null };
+    const limpio = datos.nombre.replace(/[\r\n]+/g, ' ').trim().slice(0, 30).trim();
+    return { nombre: limpio || null };
+  } catch {
+    return { nombre: null };
+  }
+}
+
 function construirEstado(estadoFondo) {
   const ahoraMs = Date.now();
   const proyectos = [];
@@ -527,9 +539,11 @@ function construirEstado(estadoFondo) {
 
   encargos.sort((a, b) => (b.creado || '').localeCompare(a.creado || '') || b.id.localeCompare(a.id));
   const bitacora = leerJson(path.join(rutaCasa(), 'saludo.json'), null);
+  const usuario = leerUsuario();
 
   return {
     ahora: new Date(ahoraMs).toISOString(),
+    usuario,
     bitacora,
     mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs),
     avisos: avisosAutomaticos(encargos, proyectos),
@@ -655,7 +669,7 @@ function animacionDeEncargo(e, vivo, hechoMs, ahoraMs) {
   if (vivo) {
     return correcciones > 0
       ? { animacion: 'trabajando', etiqueta: 'Gemini está afinando detalles' }
-      : { animacion: 'trabajando', etiqueta: 'Gemini ya está en eso' };
+      : { animacion: 'trabajando', etiqueta: 'Gemini está chambeando' };
   }
   switch (e.estado) {
     case 'preparando':

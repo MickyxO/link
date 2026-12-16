@@ -101,10 +101,18 @@ export const ESTADOS_ASOMADO = {
     return { mira: [0, 0.5], parpado: f === 40 ? 1 : f < 36 ? 0.25 : 0, izq: {}, der: { sube: f < 36 ? tecleo(f, 9) : undefined },
       frente(L) { for (const a of [0, 1]) L.dib(77 + a, f % 12 < 6 ? 9 : 8, PREG, O); } };
   } },
-  festejando: { nombre: 'Brinca de gusto', cuando: 'Se integró un job', n: 36, pose(f) {
-    const b = Math.abs(seno(f, 18)), arriba = b > 0.5;
-    return { y: 2 - Math.round(4 * b), ojo: 'feliz', erizo: 0.06 * b, onda: 1, izq: { sube: arriba ? [2, 2, 2] : undefined }, der: { sube: arriba ? [2, 2, 2] : undefined },
-      detras(L) { for (let i = 0; i < 26; i++) { const x = (i * 37) % 90 + 1, y = ((i * 13 + f * 33 / 36 * (1 + i % 2)) % 33), c = [O, C, G][i % 3]; L.p(x, y, c); L.p(x + ((f + i) % 6 < 3 ? 1 : 0), y + ((f + i) % 6 < 3 ? 0 : 1), c); } } };
+  festejando: { nombre: 'Pone la última pieza', cuando: 'Se integró un job', n: 72, pose(f) {
+    const cae = f < 12, golpe = f === 12 || f === 13, gusto = f >= 24 && f < 62, sube = gusto && f % 12 < 4 ? [1, 1, 1] : undefined;
+    return { y: golpe ? 2 : gusto && f % 12 < 4 ? -1 : 0, onda: golpe ? 1.6 : 0.7, mira: cae ? [2.6, -2.6 + 3 * suave(f / 12)] : f < 24 ? [2.6, 1] : [0, 0], ojo: gusto && f < 50 ? 'feliz' : undefined, parpado: parpadea(f, 56), izq: { sube }, der: null,
+      frente(L) {
+        if (f >= 68 || (f >= 64 && f % 2)) return;
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          const ult = !r && !c, y = 15 + r * 6 - (ult && cae ? Math.round(22 * (1 - (f / 12) ** 2)) : 0), col = ult ? O : f >= 14 + (r + c) * 2 ? C : G;
+          for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) if (ult || j % 4 === 0 || i % 4 === 0) L.p(73 + c * 6 + i, y + j, col);
+          if (!ult && col === C) L.p(75 + c * 6, y + 2, O);
+        }
+        if (golpe) for (const [x, y] of [[70, 12], [71, 13], [75, 10], [75, 11], [80, 12], [79, 13]]) L.p(x, y, O);
+      } };
   } },
   mareado: { nombre: 'Se le resbala una mano', cuando: 'Algo falló o se cortó', n: 48, pose(f) {
     const a = seno(f, 24), r = f > 24 && f < 38;

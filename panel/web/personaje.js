@@ -150,6 +150,7 @@ const pasar = (f, v, x) => ((x - Math.round(f * v)) % 288 + 288) % 288 - 90;
 const caer = (t) => t < 0 ? null : t < 7 ? -Math.round(125 * (1 - (t / 7) ** 2)) : t < 12 ? -Math.round(5 * Math.sin((t - 7) / 5 * Math.PI)) : 0;
 const polvo = (L, x, w, t) => { if (t >= 7 && t < 12) for (const [s, b] of [[-1, x], [1, x + w]]) for (let i = 0; i < 3; i++) rect(L, b + s * (2 + i * 3 + t - 7), SUELO - 1 - i * 2 - (t - 7), 2, 2, i ? G : C); };
 
+const golpe = (L, v) => { for (const [a, b, c, d] of v) L.linea([a, b], [c, d], O, 1); };
 const letrero = (L, g) => { const luz = g > 6 && ![8, 9, 12].includes(g); rect(L, 112, 52, 3, 43, G); marco(L, 94, 32, 40, 21, luz ? O : G); palabra(L, 100, 39, 'LINK', luz ? C : G); if (luz && g < 20) for (const [a, b, c, d] of [[90, 30, 87, 27], [137, 30, 134, 27], [114, 28, 114, 24]]) L.linea([a, b], [c, d], O, 1); };
 export const ESTADOS = {
   entrada: { nombre: 'Entra y saluda', cuando: 'Abres el panel', n: 72, pose(f) {
@@ -194,14 +195,19 @@ export const ESTADOS = {
       atras: [(L) => { piso(L, -46, 138); reloj(L, -26, 14, f); caja(L, -42, 95, 24, 20); }, (L) => globo(L, 92, f % 18 < 9 ? 8 : 9, '¿SÍ?')],
       frente: [(L) => { if (golpe) for (const [a, b, c, d] of [[85, 91, 89, 89], [86, 95, 91, 95], [84, 87, 86, 84]]) L.linea([a, b], [c, d], O, 1); }] };
   } },
-  festejando: { nombre: 'Festeja', cuando: 'Se integró un encargo', n: 36, pose(f) {
-    const t = f % 18, h = t < 3 || t > 14 ? 0 : Math.sin((t - 3) / 12 * Math.PI), ag = t < 3 || t > 14;
-    const y = ag ? 4 : -Math.round(h * 17), w = 3 * seno(f, 6);
-    return { f, y, sy: ag ? 0.93 : 1.03, sx: ag ? 1.04 : 0.99, erizo: 0.05 * h, onda: 1, ojo: 'feliz', pieA: { x: 36 - 3 * h, y: 72 - h * 15, ang: 0.35 * h }, pieB: { x: 62 + 5 * h, y: 72 - h * 15, ang: -0.5 * h },
-      mano: { x: 8 + w, y: (ag ? 34 : 22) + y, abierta: true, ang: -0.3 }, mano2: { x: 86 - w, y: (ag ? 30 : 18) + y, abierta: true, ang: 0.3 },
-      atras: [(L) => { piso(L, -46, 138); for (let x = -46; x < 138; x++) L.p(x, -20 + Math.round(5 * Math.sin(((x + 46) % 46) / 46 * Math.PI)), G); for (let i = 0; i < 12; i++) { const x = -42 + i * 15.5, y = -18 + Math.round(5 * Math.sin(((x + 49) % 46) / 46 * Math.PI)); for (let j = 0; j < 6; j++) rect(L, x + Math.floor(j / 2), y + j, 7 - 2 * Math.floor(j / 2), 1, i % 2 ? O : C); }
-        caja(L, 102, 95, 26, 20, C); trofeo(L, 107, 75 - (ag ? 0 : Math.round(3 * h))); const gy = Math.round(3 * seno(f, 36)); for (const [a, b, c] of [[-34, 34, O], [-22, 24, C]]) { L.linea([a, b + 10 + gy], [-27, 94], G, 1); L.elipse(a, b + gy, 7, 9, 0, c); rect(L, a - 3, b - 4 + gy, 2, 3, c === O ? C : O); } },
-      (L) => { for (let i = 0; i < 30; i++) { const cx = (i * 37) % 180 - 44, cy = ((i * 53 + f * 120 / 36 * (1 + i % 2)) % 120) - 21; const c = [O, C, G][i % 3], a = (f + i) % 6 < 3; L.p(cx, cy, c); L.p(cx + (a ? 1 : 0), cy + (a ? 0 : 1), c); if (i % 4 === 0) { L.p(cx + 1, cy + 1, c); L.p(cx, cy + 1, c); } } }] };
+  festejando: { nombre: 'Pone la última pieza', cuando: 'Se integró un job', n: 96, pose(f) {
+    // Acomoda la pieza que faltaba, el muro se enciende y se sacude las manos.
+    const t = suave((f - 14) / 10), puesta = f >= 24, hit = f >= 24 && f < 28, sac = f >= 42 && f < 60, gusto = f >= 42 && f < 78, va = f >= 82 ? suave((f - 82) / 13) : 0;
+    const bx = mezcla(82, 92, t), by = mezcla(24, 50, t) - 8 * Math.sin(t * Math.PI), s = f % 6 < 3 ? 1 : -1;
+    const muro = (L, dx, lleno) => { for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { if (r === 0 && c === 0 && !lleno) continue; const luz = lleno && f >= 26 + (r + c) * 3; const x = 92 + c * 15 + dx; if (r === 0 && c === 0) { marco(L, x, 50, 15, 15, O); rect(L, x + 4, 54, 7, 7, O); } else { marco(L, x, 50 + r * 15, 15, 15, luz ? C : G); if (luz) rect(L, x + 6, 56 + r * 15, 3, 3, O); } } };
+    const q = { f, ...parado(), y: hit ? 2 : sac && s > 0 ? 1 : 0, giro: !puesta ? 0.03 + 0.05 * t : 0, onda: hit ? 1.8 : 0.6, mira: gusto ? (f > 62 ? [0, 0] : [0, 3]) : puesta ? [4.5, 1] : [4.5, mezcla(-4, 1.5, t)], ojo: f >= 62 && f < 74 ? 'feliz' : undefined, mano: { ...mano0 }, mano2: { x: 82, y: 58 } };
+    if (!puesta) q.mano2 = { x: bx - 2, y: by + 13 }; else if (f < 42) q.mano2 = { x: mezcla(90, 82, suave((f - 28) / 8)), y: mezcla(62, 58, suave((f - 28) / 8)) };
+    if (va) { const k = suave((f - 84) / 8); q.mano2 = { x: mezcla(82, 80, k), y: mezcla(58, 37, k) }; q.mira = [4.5, mezcla(1, -4, k)]; }
+    if (sac) { q.mano = { x: 42, y: 62 + 3 * s }; q.mano2 = { x: 53, y: 61 - 3 * s, abierta: true, ang: 0.4 }; }
+    q.atras = [(L) => { piso(L, -46, 138); caja(L, -40, 95, 26, 20); cactus(L, -36, 75); const d = Math.round(70 * va); if (va < 0.5) muro(L, d * 2, puesta); else muro(L, Math.round(140 * (1 - va)), false); }];
+    q.frente = [(L) => { const n = !puesta ? [bx, by] : va > 0.5 ? [82, mezcla(-30, 24, (va - 0.5) * 2)] : null; if (n) { marco(L, Math.round(n[0]), Math.round(n[1]), 15, 15, O); rect(L, Math.round(n[0]) + 4, Math.round(n[1]) + 4, 7, 7, O); }
+      if (hit) golpe(L, [[92, 48, 88, 44], [101, 46, 101, 41], [110, 48, 114, 44]]); if (sac) for (let i = 0; i < 3; i++) L.p(44 + i * 5, 72 + (f + i * 3) % 9, G); }];
+    return q;
   } },
   mareado: { nombre: 'Tropieza y se marea', cuando: 'Algo falló o se cortó', n: 72, pose(f) {
     const escena = (modo) => [(L) => { piso(L, -46, 138); mesa(L, 94, 95, 42); monitor(L, 99, 73, modo, f); const s = modo === 'codigo' ? 0 : 1; L.linea([115, 73], [115, 93], G); L.linea([115, 93], [92, 93], G); L.linea([92, 93], [86, 88 + 3 * s], G); L.linea([86, 88 + 3 * s], [80, 93], G); L.linea([80, 93], [-30, 93], G); rect(L, -36, 90, 6, 7, O); rect(L, -40, 91, 4, 1, C); rect(L, -40, 94, 4, 1, C); if (s && f % 6 < 3) for (const [a, b, c, d] of [[96, 42, 93, 38], [134, 42, 137, 38], [115, 41, 115, 36]]) L.linea([a, b], [c, d], O, 1); }];

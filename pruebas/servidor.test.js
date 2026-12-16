@@ -509,9 +509,29 @@ describe('servidor local del panel de Link', () => {
       fecha: '2026-12-15T00:30:00.000Z',
       automatico: true,
       animacion: 'trabajando',
-      etiqueta: 'Gemini ya está en eso',
+      etiqueta: 'Gemini está chambeando',
     });
     assert.deepEqual(conVivo.json.bitacora, saludo);
+  });
+
+  it('expone usuario.nombre desde usuario.json limpio y acotado, o null si falta o está dañado', async () => {
+    const sinArchivo = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(sinArchivo.status, 200);
+    assert.deepEqual(sinArchivo.json.usuario, { nombre: null });
+
+    guardarJson(path.join(home, 'usuario.json'), {
+      nombre: '  Alex\nConNombreMuyLargoParaProbarElLimiteDeTreinta  ',
+    });
+    const conNombre = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(conNombre.status, 200);
+    assert.equal(conNombre.json.usuario.nombre, 'Alex ConNombreMuyLargoParaProb');
+    assert.equal(conNombre.json.usuario.nombre.length <= 30, true);
+    assert.equal(/[\r\n]/.test(conNombre.json.usuario.nombre), false);
+
+    fs.writeFileSync(path.join(home, 'usuario.json'), '{ roto');
+    const danado = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(danado.status, 200);
+    assert.deepEqual(danado.json.usuario, { nombre: null });
   });
 });
 
@@ -578,7 +598,7 @@ describe('mensaje automático de Link', () => {
       fecha: '2026-12-15T01:40:00.000Z',
       automatico: true,
       animacion: 'trabajando',
-      etiqueta: 'Gemini ya está en eso',
+      etiqueta: 'Gemini está chambeando',
     });
   });
 

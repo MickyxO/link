@@ -386,13 +386,13 @@ test('datosVentanita: prioridades, destinos ordenados y sugerida solo si el job 
       mensaje: 'Gemini trabajando',
       enfoque: 'Link · Otro',
       animacion: 'trabajando',
-      etiqueta: 'Gemini ya está en eso',
+      etiqueta: 'Gemini está chambeando',
     },
   }, { sesiones: [sesIdleVieja] });
-  assert.equal(conJobVivo.titulo, 'Gemini ya está en eso');
+  assert.equal(conJobVivo.titulo, 'Gemini está chambeando');
   assert.equal(conJobVivo.mensaje.sugerida, null);
 
-  // Claude está en eso -> sugerida es null aunque haya sesión idle
+  // Claude está analizando -> sugerida es null aunque haya sesión idle
   const ocupadoConIdle = datosVentanita({
     proyectos: [{ id: 'link', nombre: 'Link' }],
     encargos: [{ id: 'link-015', proyecto: 'link', titulo: 'Avisos', estado: 'aprobado', espera: 'integrar', vivo: false, sesion: { id: 's-vieja' } }],
@@ -404,7 +404,7 @@ test('datosVentanita: prioridades, destinos ordenados y sugerida solo si el job 
       etiqueta: 'Todo bien por aquí',
     },
   }, { sesiones: [sesBusy, sesIdleVieja] });
-  assert.equal(ocupadoConIdle.titulo, 'Claude está en eso');
+  assert.equal(ocupadoConIdle.titulo, 'Claude está analizando');
   assert.equal(ocupadoConIdle.mensaje.sugerida, null);
 
   // Petición gana sobre todo y deja mensaje en null
@@ -434,7 +434,7 @@ test('datosVentanita: prioridades, destinos ordenados y sugerida solo si el job 
 
   // Sesión busy gana sobre reposo, pero no sobre error (mareado)
   const ocupado = datosVentanita({ mensaje: null, proyectos: [], encargos: [] }, { sesiones: [sesBusy] });
-  assert.equal(ocupado.titulo, 'Claude está en eso');
+  assert.equal(ocupado.titulo, 'Claude está analizando');
   assert.equal(ocupado.detalle, 'Ocupada');
   assert.ok(['pensando', 'trabajando'].includes(ocupado.animacion));
   assert.equal(ocupado.mensaje, null);

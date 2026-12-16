@@ -62,12 +62,12 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
       enfoque: 'Link · Límite gastado por modelo',
       automatico: true,
       animacion: 'trabajando',
-      etiqueta: 'Gemini ya está en eso',
+      etiqueta: 'Gemini está chambeando',
     },
   });
   assert.deepEqual(vivo, {
     animacion: 'trabajando',
-    titulo: 'Gemini ya está en eso',
+    titulo: 'Gemini está chambeando',
     detalle: 'Límite gastado por modelo',
     meta: 'Link · neon-low · 3 min 39 s',
     atencion: false,
@@ -87,7 +87,7 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
       enfoque: 'Mi App · Flujo completo',
       automatico: true,
       animacion: 'trabajando',
-      etiqueta: 'Gemini ya está en eso',
+      etiqueta: 'Gemini está chambeando',
     },
   });
   assert.equal(orch.meta, 'Mi App · orchestrator-neon · 45 s');

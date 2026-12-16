@@ -518,7 +518,7 @@ describe('funciones puras de la interfaz web de Link', () => {
 });
 
 describe('inicio: límites, delegación y saludo', async () => {
-  const { construirLimites, calcularDelegacion, formatearFalta, nivelUso, saludoPorHora } = await import('../panel/web/mando.js');
+  const { construirLimites, calcularDelegacion, formatearFalta, nivelUso, saludoInformal } = await import('../panel/web/mando.js');
   const ahora = Date.parse('2026-12-15T00:00:00Z');
 
   it('muestra el porcentaje usado de Claude y Gemini con la misma escala', () => {
@@ -558,15 +558,173 @@ describe('inicio: límites, delegación y saludo', async () => {
     assert.equal(calcularDelegacion([], '2026-12-14').porcentaje, null);
   });
 
-  it('formatea tiempos, niveles y saludos', () => {
+  it('formatea tiempos y niveles', () => {
     assert.equal(formatearFalta('2026-12-15T03:52:00Z', ahora), 'se reinicia en 3 h 52 min');
     assert.equal(formatearFalta('2026-12-14T00:00:00Z', ahora), 'ya se reinició');
     assert.equal(formatearFalta(null, ahora), null);
     assert.equal(nivelUso(95), 'critico');
     assert.equal(nivelUso(80), 'alto');
     assert.equal(nivelUso(null), 'sin-dato');
-    assert.equal(saludoPorHora(new Date(2026, 0, 1, 8)), 'Buenos días');
-    assert.equal(saludoPorHora(new Date(2026, 0, 1, 23)), 'Buenas noches');
+  });
+
+  it('saludoInformal cubre mañana, tarde, noche, sin nombre y sin repetir', () => {
+    const recolectar = (opts, n) => {
+      const vistos = new Set();
+      for (let i = 0; i < n; i++) {
+        vistos.add(saludoInformal({ ...opts, azar: () => i / n }));
+      }
+      return vistos;
+    };
+
+    const manana = recolectar({ nombre: 'Ana', fecha: new Date(2026, 0, 1, 8) }, 7);
+    assert.deepEqual(manana, new Set([
+      '¡Hola, Ana!',
+      '¡Bienvenido de vuelta, jefe!',
+      '¡Qué onda, Ana!',
+      '¿Qué armamos hoy, jefe?',
+      '¡Qué gusto verte, Ana!',
+      '¡Arriba, Ana!',
+      '¿Ya hubo café, jefe?',
+    ]));
+
+    const tarde = recolectar({ nombre: 'Ana', fecha: new Date(2026, 0, 1, 15) }, 5);
+    assert.deepEqual(tarde, new Set([
+      '¡Hola, Ana!',
+      '¡Bienvenido de vuelta, jefe!',
+      '¡Qué onda, Ana!',
+      '¿Qué armamos hoy, jefe?',
+      '¡Qué gusto verte, Ana!',
+    ]));
+
+    const noche23 = recolectar({ nombre: 'Ana', fecha: new Date(2026, 0, 1, 23) }, 7);
+    const noche02 = recolectar({ nombre: 'Ana', fecha: new Date(2026, 0, 1, 2) }, 7);
+    const esperadoNoche = new Set([
+      '¡Hola, Ana!',
+      '¡Bienvenido de vuelta, jefe!',
+      '¡Qué onda, Ana!',
+      '¿Qué armamos hoy, jefe?',
+      '¡Qué gusto verte, Ana!',
+      '¿Desvelándonos, jefe?',
+      'Otra noche de chamba, Ana',
+    ]);
+    assert.deepEqual(noche23, esperadoNoche);
+    assert.deepEqual(noche02, esperadoNoche);
+
+    // Sin nombre solo usa opciones sin {nombre} más «¡Hola!».
+    assert.deepEqual(
+      recolectar({ nombre: null, fecha: new Date(2026, 0, 1, 8) }, 4),
+      new Set(['¡Hola!', '¡Bienvenido de vuelta, jefe!', '¿Qué armamos hoy, jefe?', '¿Ya hubo café, jefe?']),
+    );
+    assert.deepEqual(
+      recolectar({ nombre: '', fecha: new Date(2026, 0, 1, 15) }, 3),
+      new Set(['¡Hola!', '¡Bienvenido de vuelta, jefe!', '¿Qué armamos hoy, jefe?']),
+    );
+    assert.deepEqual(
+      recolectar({ nombre: '   ', fecha: new Date(2026, 0, 1, 22) }, 4),
+      new Set(['¡Hola!', '¡Bienvenido de vuelta, jefe!', '¿Qué armamos hoy, jefe?', '¿Desvelándonos, jefe?']),
+    );
+
+    // Nunca repite anterior si hay otra opción.
+    for (let i = 0; i < 10; i++) {
+      const s = saludoInformal({
+        nombre: 'Ana',
+        fecha: new Date(2026, 0, 1, 15),
+        anterior: '¡Hola, Ana!',
+        azar: () => i / 10,
+      });
+      assert.notEqual(s, '¡Hola, Ana!');
+    }
+  });
+
+  it('crearVistaMando espera al estado para elegir el saludo y no lo cambia al actualizar', async () => {
+    const { crearVistaMando } = await import('../panel/web/mando.js');
+    const docPrevio = globalThis.document;
+    const lsPrevio = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const memoriaLs = new Map();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k) => (memoriaLs.has(k) ? memoriaLs.get(k) : null),
+        setItem: (k, v) => { memoriaLs.set(k, String(v)); },
+      },
+    });
+    const crearNodo = (tag) => ({
+      tag,
+      className: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      attrs: {},
+      children: [],
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { if (k === 'class') this.className = v; this.attrs[k] = v; },
+      removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+      contains() { return false; },
+      querySelector() { return null; },
+    });
+    const buscarClase = (n, cls) => {
+      if (!n || typeof n !== 'object') return null;
+      if (String(n.className || '').split(/\s+/).includes(cls)) return n;
+      for (const h of n.children || []) {
+        const r = buscarClase(h, cls);
+        if (r) return r;
+      }
+      return null;
+    };
+    globalThis.document = {
+      hidden: false,
+      activeElement: null,
+      createElement: crearNodo,
+      createElementNS: (_ns, tag) => crearNodo(tag),
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    try {
+      const vista = crearVistaMando({ abrirEncargo() {}, abrirProyecto() {}, abrirProyectoEnEncargos() {} });
+      const tituloSaludo = buscarClase(vista.elemento, 'inicio-saludo-hora');
+
+      // Antes de conocer el estado no muestra un saludo temporal.
+      vista.actualizar(null, { conectado: false });
+      assert.equal(tituloSaludo.textContent, '');
+
+      // Al llegar el primer estado elige el saludo una vez y lo guarda en localStorage.
+      vista.actualizar({
+        ahora: new Date(2026, 0, 1, 9, 0).toISOString(),
+        usuario: { nombre: 'Ana' },
+        proyectos: [],
+        encargos: [],
+      }, { conectado: true });
+      const primero = tituloSaludo.textContent;
+      assert.ok(primero.length > 0);
+      assert.equal(memoriaLs.get('link.saludoAnterior'), primero);
+
+      // Actualizaciones posteriores con otra hora, otro nombre o sin conexión no cambian el saludo.
+      vista.actualizar({
+        ahora: new Date(2026, 0, 1, 23, 30).toISOString(),
+        usuario: { nombre: 'Otro' },
+        proyectos: [],
+        encargos: [],
+      }, { conectado: true });
+      assert.equal(tituloSaludo.textContent, primero);
+
+      vista.actualizar({
+        ahora: new Date(2026, 0, 2, 14, 0).toISOString(),
+        usuario: { nombre: null },
+        proyectos: [],
+        encargos: [],
+      }, { conectado: false });
+      assert.equal(tituloSaludo.textContent, primero);
+    } finally {
+      globalThis.document = docPrevio;
+      if (lsPrevio) Object.defineProperty(globalThis, 'localStorage', lsPrevio);
+      else delete globalThis.localStorage;
+    }
   });
 
   it('normalizarNota resuelve objetos, textos sueltos, general, proyectos desconocidos y entradas vacías', async () => {

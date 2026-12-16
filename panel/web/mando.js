@@ -20,11 +20,43 @@ export { resumirUltimoEncargo };
 
 // ---------- Funciones puras (se prueban en pruebas/web.test.js) ----------
 
-export function saludoPorHora(fecha = new Date()) {
-  const h = fecha.getHours();
-  if (h >= 5 && h < 12) return 'Buenos días';
-  if (h >= 12 && h < 19) return 'Buenas tardes';
-  return 'Buenas noches';
+const CLAVE_SALUDO_ANTERIOR = 'link.saludoAnterior';
+
+export function saludoInformal({ nombre = null, fecha = new Date(), azar = Math.random, anterior = null } = {}) {
+  const d = fecha instanceof Date ? fecha : new Date(fecha);
+  const h = Number.isNaN(d.getTime()) ? new Date().getHours() : d.getHours();
+  const limpio = typeof nombre === 'string' ? nombre.trim() : '';
+  const candidatas = limpio
+    ? [
+      `¡Hola, ${limpio}!`,
+      '¡Bienvenido de vuelta, jefe!',
+      `¡Qué onda, ${limpio}!`,
+      '¿Qué armamos hoy, jefe?',
+      `¡Qué gusto verte, ${limpio}!`,
+    ]
+    : [
+      '¡Hola!',
+      '¡Bienvenido de vuelta, jefe!',
+      '¿Qué armamos hoy, jefe?',
+    ];
+
+  if (h >= 5 && h < 12) {
+    if (limpio) candidatas.push(`¡Arriba, ${limpio}!`);
+    candidatas.push('¿Ya hubo café, jefe?');
+  } else if (h >= 19 || h < 5) {
+    candidatas.push('¿Desvelándonos, jefe?');
+    if (limpio) candidatas.push(`Otra noche de chamba, ${limpio}`);
+  }
+
+  const opciones = anterior && candidatas.length > 1
+    ? candidatas.filter((s) => s !== anterior)
+    : candidatas;
+  const lista = opciones.length > 0 ? opciones : candidatas;
+  const r = Number(azar());
+  const idx = Number.isFinite(r)
+    ? Math.min(lista.length - 1, Math.max(0, Math.floor(r * lista.length)))
+    : 0;
+  return lista[idx];
 }
 
 export function formatearFalta(iso, ahoraMs = Date.now()) {
@@ -227,6 +259,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   let ultimoAhoraMs = Date.now();
   let consultandoLimites = false;
   let errorLimites = null;
+  let saludoElegido = null;
 
   const firmas = {};
   const cambio = (clave, valor) => {
@@ -269,14 +302,32 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     }
   }
 
+  function elegirSaludoUnaVez(estado, ahoraMs) {
+    if (saludoElegido !== null) return saludoElegido;
+    if (!estado || typeof estado !== 'object') return '';
+    let anterior = null;
+    try {
+      if (typeof localStorage !== 'undefined') anterior = localStorage.getItem(CLAVE_SALUDO_ANTERIOR);
+    } catch { /* sin localStorage */ }
+    saludoElegido = saludoInformal({
+      nombre: estado.usuario?.nombre ?? null,
+      fecha: new Date(ahoraMs),
+      anterior,
+    });
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(CLAVE_SALUDO_ANTERIOR, saludoElegido);
+    } catch { /* sin localStorage */ }
+    return saludoElegido;
+  }
+
   function pintarHeroe(estado, ahoraMs, anim, conectado) {
     const m = estado?.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
     const esPropio = conectado === false || (anim.id === 'cansado' && m?.animacion !== 'cansado');
     const textoBienvenida = 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
     const textoGlobo = anim.mensaje ?? textoBienvenida;
-    const hora = saludoPorHora(new Date(ahoraMs));
-    if (!cambio('heroe', [hora, anim.id, anim.texto, textoGlobo, esPropio, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
-    tituloSaludo.textContent = hora;
+    const saludo = elegirSaludoUnaVez(estado, ahoraMs);
+    if (!cambio('heroe', [saludo, anim.id, anim.texto, textoGlobo, esPropio, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
+    tituloSaludo.textContent = saludo;
     mensaje.textContent = textoGlobo;
     if (esPropio) {
       tituloEnfoque.textContent = '';
