@@ -80,7 +80,7 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 ### 5. Aprender
 Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. La regla es **global por defecto** (sin `--proyecto`); usa `--para error,node` (tipos y áreas) si solo sirve en ciertos casos, y guárdala en el proyecto (`--proyecto id --solo-aqui "motivo"`) únicamente cuando dependa de algo propio de él que no pueda ocurrir en otro. Un encargo normal no deja lección.
 
-**Tú también aprendes.** Si el error fue tuyo al planear, revisar o integrar, agrega `--mia planear|revisar|integrar`. `contexto` te muestra esos errores antes de escribir el encargo y `revisar` antes de aprobar: compruébalos uno por uno. Se ven en Memoria, en «Lo que aprendo de mis errores».
+**Tú también aprendes.** Si el error fue tuyo al planear, revisar o integrar, agrega `--mia planear|revisar|integrar`. `contexto` te muestra esos errores antes de escribir el encargo y `revisar` antes de aprobar: compruébalos uno por uno. Se ven en Memoria, en «Errores de Claude»; los que no llevan `--mia` salen en «Errores de Gemini».
 
 Mantén la lista corta, porque se lee en cada encargo. Si `leccion` avisa que se parece a otra, escribe una sola que cubra ambas y pasa `--reemplaza "parte de la anterior"`. Si una dejó de servir (ya hay una prueba que lo evita, cambió la herramienta), usa `archivar --texto "parte de la lección" --motivo "..."`. Nada se borra: queda en `lecciones-archivo.md`.
 

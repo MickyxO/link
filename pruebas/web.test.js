@@ -797,12 +797,12 @@ describe('memoria: apuntes con origen y temas por proyecto', async () => {
     assert.deepEqual(dividirTemas(''), []);
   });
 
-  it('separa los errores de Link y dice de quién fue cada corrección', () => {
-    const m = construirMemoria({ globales: { lecciones: '- [error] Un error mío: por esto (2026-12-16, web-001, claude:planear, #interfaz)\n- [error] De Gemini (2026-12-16, web-001)' } });
-    assert.deepEqual(m.propios.map((a) => [a.titulo, a.momento, a.encargo, a.tipos]), [['Un error mío', 'planear', 'web-001', ['interfaz']]]);
+  it('separa los errores de Claude y dice de quién fue cada corrección', () => {
+    const m = construirMemoria({ globales: { lecciones: '- [error] Error de Claude: por esto (2026-12-16, web-001, claude:planear, #interfaz)\n- [error] De Gemini (2026-12-16, web-001)' } });
+    assert.deepEqual(m.propios.map((a) => [a.titulo, a.momento, a.encargo, a.tipos]), [['Error de Claude', 'planear', 'web-001', ['interfaz']]]);
     assert.deepEqual(m.errores.map((a) => a.titulo), ['De Gemini']);
-    assert.deepEqual(repartirCorrecciones([{ correcciones: 3, correccionesUsuario: [2], correccionesClaude: [3] }, { correcciones: 1 }, {}]), { gemini: 2, link: 1, usuario: 1, total: 4 });
-    assert.deepEqual(repartirCorrecciones(null), { gemini: 0, link: 0, usuario: 0, total: 0 });
+    assert.deepEqual(repartirCorrecciones([{ correcciones: 3, correccionesUsuario: [2], correccionesClaude: [3] }, { correcciones: 1 }, {}]), { gemini: 2, claude: 1, usuario: 1, total: 4 });
+    assert.deepEqual(repartirCorrecciones(null), { gemini: 0, claude: 0, usuario: 0, total: 0 });
   });
 
   it('busca sin importar acentos y conserva la longitud para resaltar', () => {

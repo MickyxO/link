@@ -1194,7 +1194,7 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(21
 .propio-barra { grid-column: 1 / -1; height: 10px; border-radius: var(--radio-chico); background: var(--panel-elevado); overflow: hidden; }
 .propio-relleno { display: block; height: 100%; }
 .propio-gemini { background: var(--gemini); }
-.propio-link { background: var(--claude); }
+.propio-claude { background: var(--claude); }
 .propio-usuario { background: var(--acento); }
 .apunte-momento { font-weight: 600; color: var(--ambar); }
 .memoria-cabecera { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; }

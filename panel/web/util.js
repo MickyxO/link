@@ -999,17 +999,17 @@ export function dividirTemas(markdown) {
   return temas.map((t) => ({ titulo: t.titulo, texto: t.lineas.join('\n').trim() })).filter((t) => t.texto);
 }
 
-// De quién fue cada corrección pedida: falló Gemini, se equivocó Link en las instrucciones o el usuario cambió algo.
+// De quién fue cada corrección pedida: falló Gemini, se equivocó Claude en las instrucciones o el usuario cambió algo.
 export function repartirCorrecciones(encargos) {
-  const r = { gemini: 0, link: 0, usuario: 0, total: 0 };
+  const r = { gemini: 0, claude: 0, usuario: 0, total: 0 };
   for (const e of encargos || []) {
     const total = Number(e?.correcciones) || 0;
     const usuario = new Set(e?.correccionesUsuario || []).size;
-    const link = new Set(e?.correccionesClaude || []).size;
+    const claude = new Set(e?.correccionesClaude || []).size;
     r.total += total;
     r.usuario += usuario;
-    r.link += link;
-    r.gemini += Math.max(0, total - usuario - link);
+    r.claude += claude;
+    r.gemini += Math.max(0, total - usuario - claude);
   }
   return r;
 }

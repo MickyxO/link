@@ -5,8 +5,8 @@ import { construirMemoria, repartirCorrecciones, formatearDiaLargo, normalizarTe
 
 const FILTROS = [
   { id: 'todo', etiqueta: 'Todo' },
-  { id: 'errores', etiqueta: 'Errores' },
-  { id: 'propios', etiqueta: 'Mis errores' },
+  { id: 'errores', etiqueta: 'Errores de Gemini' },
+  { id: 'propios', etiqueta: 'Errores de Claude' },
   { id: 'aciertos', etiqueta: 'Aciertos' },
   { id: 'decisiones', etiqueta: 'Decisiones' },
   { id: 'proyectos', etiqueta: 'Proyectos' },
@@ -14,7 +14,7 @@ const FILTROS = [
 const MAX_VISIBLES = 6;
 const NOMBRE_TIPO = { mecanico: 'ajustes pequeños', pruebas: 'pruebas', interfaz: 'interfaz', codigo: 'código', error: 'corrección de fallos', funcionalidad: 'funcionalidades completas' };
 
-const MOMENTO = { planear: 'Fallé al planear', revisar: 'Fallé al revisar', integrar: 'Fallé al integrar' };
+const MOMENTO = { planear: 'Al planear', revisar: 'Al revisar', integrar: 'Al integrar' };
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
@@ -114,7 +114,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
       })
       : el('span', { className: 'mono', text: a.encargo || '' });
     return el('div', { className: 'apunte-pie' },
-      a.momento ? el('strong', { className: 'apunte-momento', text: MOMENTO[a.momento] || 'Fallé yo' }) : false,
+      a.momento ? el('strong', { className: 'apunte-momento', text: MOMENTO[a.momento] || 'De Claude' }) : false,
       a.origenNombre
         ? el('span', { className: 'apunte-origen' }, el('span', { text: 'Encontrado en' }), el('strong', { text: a.origenNombre }))
         : el('span', { text: 'Sin origen anotado' }),
@@ -162,12 +162,12 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
     );
   }
 
-  // Lo que Link aprende de sí mismo: de quién fueron las correcciones y los errores que fueron suyos.
+  // Errores de Claude al planear, revisar o integrar, y de quién fue cada corrección.
   function panelPropio(propios, encargos, aguja) {
     const c = repartirCorrecciones(encargos);
     const filas = [
       { nombre: 'Falló Gemini', valor: c.gemini, clase: 'gemini' },
-      { nombre: 'Me equivoqué yo', valor: c.link, clase: 'link' },
+      { nombre: 'Falló Claude', valor: c.claude, clase: 'claude' },
       { nombre: 'Pediste un cambio', valor: c.usuario, clase: 'usuario' },
     ];
     const reparto = el('div', { className: 'propio-reparto' },
@@ -180,20 +180,20 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
           el('strong', { className: 'cifras', text: String(f.valor) }),
           el('span', { className: 'propio-barra', 'aria-hidden': 'true' }, relleno));
       })) : false,
-      el('p', { text: 'Mis errores no le cuentan a Gemini al elegir modelo.' }),
+      el('p', { text: 'Los fallos de Claude no le cuentan a Gemini al elegir modelo.' }),
     );
-    return el('section', { className: 'panel memoria-bloque memoria-propio', 'aria-label': 'Lo que aprendo de mis errores' },
+    return el('section', { className: 'panel memoria-bloque memoria-propio', 'aria-label': 'Errores de Claude' },
       el('header', { className: 'memoria-cabecera tono-ambar' },
         el('span', { className: 'tarjeta-icono', 'aria-hidden': 'true' }, crearIcono('alerta')),
         el('div', { className: 'memoria-titulos' },
-          el('h2', { text: 'Lo que aprendo de mis errores' }),
-          el('p', { text: 'Aquí fallé yo, no Gemini. Los repaso antes de cada job y antes de aprobarlo.' }),
+          el('h2', { text: 'Errores de Claude' }),
+          el('p', { text: 'Al planear, revisar o integrar. Los repasa antes de cada job y antes de aprobarlo.' }),
         ),
         el('span', { className: 'grupo-cuenta cifras', text: String(propios.length) }),
       ),
       el('div', { className: 'propio-contenido' },
         reparto,
-        propios.length ? listaApuntes('propios', propios, aguja) : el('p', { className: 'memoria-vacio', text: 'Todavía no he anotado errores míos.' }),
+        propios.length ? listaApuntes('propios', propios, aguja) : el('p', { className: 'memoria-vacio', text: 'Todavía no hay errores de Claude anotados.' }),
       ),
     );
   }
@@ -341,7 +341,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
       cuerpo.append(panelPropio(propios, ultimosEncargos.filter((e) => origen === 'todos' || e.proyecto === origen), aguja));
     }
     const bErrores = conDatos('errores', errores) && bloque({
-      clave: 'errores', titulo: 'Errores que no hay que repetir', ayuda: 'Qué salió mal y cómo evitarlo en el próximo job.',
+      clave: 'errores', titulo: 'Errores de Gemini', ayuda: 'Al programar. Claude los tiene en cuenta al escribir las instrucciones del próximo job.',
       icono: 'alerta', tono: 'rojo', apuntes: errores, vacio,
     }, aguja);
     const lateral = [
