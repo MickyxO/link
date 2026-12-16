@@ -1331,6 +1331,15 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(21
 .uso-proyecto-valor strong { font-size: 14px; font-weight: 600; color: var(--texto); }
 .uso-proyecto .franja-detalle { margin: 8px 0 0; }
 
+/* ---------- Consumo: filas de límite y por modelo ---------- */
+.modelo-filas { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.modelo-fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 10px; }
+.modelo-nombre { font-size: 13px; color: var(--texto); overflow-wrap: anywhere; }
+.modelo-valor { font-size: 14px; font-weight: 600; color: var(--texto); white-space: nowrap; }
+.modelo-barra { grid-column: 1 / -1; height: 10px; background: var(--panel-elevado); border-radius: var(--radio-chico); overflow: hidden; }
+.modelo-barra > span { display: block; height: 100%; min-width: 3px; }
+.modelo-nota { margin: 16px 0 0; font-size: 13px; line-height: 1.5; color: var(--texto-sec); }
+
 /* La última columna suele ser una explicación: se parte en varias líneas en vez de cortarse. */
 .memoria-suelto .md-contenido td:last-child { min-width: 170px; white-space: normal; }
 

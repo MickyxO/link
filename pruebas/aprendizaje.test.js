@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
+import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, limiteDeEjecucion, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
 
 const TOPE = 'gemini-4-neon-high';
 const ALTO = 'gemini-4-neon-medium'; // punto de partida de «codigo»
@@ -153,6 +153,34 @@ describe('aprendizaje del modelo más ligero', () => {
       const sinCuota = (l) => l.map((e) => ({ ...e, ejecuciones: e.ejecuciones.map(({ cuota, ...x }) => x) }));
       assert.equal(recomendarModelo('codigo', sinCuota([...de(ALTO, 5, 2), ...de(MEDIO, 5, 2.4)])).modelo, MEDIO);
       assert.equal(recomendarModelo('codigo', sinCuota([...de(ALTO, 5, 2), ...de(MEDIO, 5, 4)])).modelo, ALTO);
+    });
+
+    it('limiteDeEjecucion usa cuota medida, luego precio aprendido, luego familia, y devuelve null sin dato', () => {
+      const uso1M = { input_tokens: 1_000_000 };
+      // Medido positivo y medido en 0
+      assert.deepEqual(limiteDeEjecucion({ modelo: MEDIO, cuota: { cincoHoras: 1.214 }, uso: uso1M }), { puntos: 1.214, medido: true });
+      assert.deepEqual(limiteDeEjecucion({ modelo: MEDIO, cuota: { cincoHoras: 0 } }), { puntos: 0, medido: true });
+
+      // cuota: null y sin uso
+      assert.deepEqual(limiteDeEjecucion({ modelo: 'gemini-4-neon-low', cuota: null, uso: uso1M }), { puntos: 9.3, medido: false });
+      assert.equal(limiteDeEjecucion({ modelo: 'gemini-4-neon-low', cuota: null }), null);
+      assert.equal(limiteDeEjecucion(null), null);
+
+      // Precio aprendido por encima del de familia
+      const aprendido = limiteDeEjecucion({ modelo: 'gemini-4-neon-low', uso: uso1M }, { 'gemini-4-neon-low': 15 / 1e6 });
+      assert.equal(aprendido.medido, false);
+      assert.ok(Math.abs(aprendido.puntos - 15) < 1e-9);
+
+      // Cada familia (hydrogen, neon, carbon) y orchestrator neon / carbon
+      assert.ok(Math.abs(limiteDeEjecucion({ modelo: 'gemini-4-hydrogen-medium', uso: uso1M }).puntos - 4.6) < 1e-9);
+      assert.ok(Math.abs(limiteDeEjecucion({ modelo: 'gemini-4-neon-high', uso: uso1M }).puntos - 9.3) < 1e-9);
+      assert.ok(Math.abs(limiteDeEjecucion({ modelo: 'gemini-4-carbon-high', uso: uso1M }).puntos - 33) < 1e-9);
+      assert.ok(Math.abs(limiteDeEjecucion({ modelo: 'gemini-pro-orchestrator-neon', uso: uso1M }).puntos - 9.3) < 1e-9);
+      assert.ok(Math.abs(limiteDeEjecucion({ modelo: 'gemini-pro-orchestrator', uso: uso1M }).puntos - 33) < 1e-9);
+
+      // Modelos sin precio
+      assert.equal(limiteDeEjecucion({ modelo: 'gemini-pro-orchestrator-argon', uso: uso1M }), null);
+      assert.equal(limiteDeEjecucion({ modelo: 'claude-opus-5-5-high', uso: uso1M }), null);
     });
   });
 

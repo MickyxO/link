@@ -163,11 +163,20 @@ describe('medición incremental de Claude y consumo por día', () => {
       salida: 80,
       cacheLeida: 30,
       cacheEscrita: 0,
+      limite: (200 + 80 * 5 + 30 * 0.1) * (9.3 / 1e6),
+      limiteMedido: 0,
+      limiteSinDato: 0,
     });
 
     const agyD2 = porDia.find((f) => f.fecha === d2 && f.modelo === 'gemini-pro-orchestrator-neon (mixto)');
     assert.equal(agyD2.proveedor, 'antigravity');
     assert.equal(agyD2.entrada, 300);
+    assert.equal(agyD2.limiteMedido, 0);
+    assert.equal(agyD2.limiteSinDato, 0);
+    assert.ok(Math.abs(agyD2.limite - (300 + 120 * 5 + 40 * 0.1) * (9.3 / 1e6)) < 1e-9);
+    assert.equal('limite' in claudeD1, false);
+    assert.equal('limiteMedido' in claudeD1, false);
+    assert.equal('limiteSinDato' in claudeD1, false);
 
     const sumado = consumo();
     const claudeTotal = sumado.find((x) => x.proyecto === 'mi-app' && x.modelo === 'claude-opus-4-6');

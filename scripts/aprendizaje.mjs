@@ -108,6 +108,36 @@ export function cuotaDeJob(e, precios) {
   return l.length && l.every((n) => n !== null) ? suma(l) : null;
 }
 
+// Referencias en puntos del límite de 5 h por millón de tokens ponderados, medidas en pruebas cortas;
+// el nivel (low, medium, high) no cambia el precio de cada token, solo cuántos usa. Solo para mostrar.
+const PRECIO_FAMILIA = {
+  hydrogen: 4.6 / 1e6,
+  neon: 9.3 / 1e6,
+  carbon: 33 / 1e6,
+};
+
+function familiaDeModelo(modelo) {
+  const m = String(modelo || '');
+  if (m === 'gemini-pro-orchestrator-neon') return 'neon';
+  if (m === 'gemini-pro-orchestrator') return 'carbon';
+  const match = /^gemini-4-([a-z]+)-[^-]+$/.exec(m);
+  return match && Object.hasOwn(PRECIO_FAMILIA, match[1]) ? match[1] : null;
+}
+
+// Puntos del límite de 5 horas gastados por una ejecución (medidos o estimados por tokens), o null si no se puede calcular.
+export function limiteDeEjecucion(r, precios = {}) {
+  if (!r) return null;
+  if (Number.isFinite(r.cuota?.cincoHoras) && r.cuota.cincoHoras >= 0) {
+    return { puntos: r.cuota.cincoHoras, medido: true };
+  }
+  if (!r.uso) return null;
+  const precio = Number.isFinite(precios?.[r.modelo])
+    ? precios[r.modelo]
+    : PRECIO_FAMILIA[familiaDeModelo(r.modelo)];
+  if (!Number.isFinite(precio)) return null;
+  return { puntos: tokensDeUso(r.uso) * precio, medido: false };
+}
+
 // Solo cuenta si se midió desde la planeación; una medida a medias haría ver barato lo que no lo es.
 export function claudeDeJob(e) {
   const c = e.claude;

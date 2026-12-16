@@ -5,10 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  COLORES_CLAUDE,
-  COLORES_GEMINI,
-  COLOR_OTROS,
-  ETIQUETA_OTROS,
+  COLOR_SIN_ASIGNAR,
   formatearCompacto,
   formatearEntero,
   formatearSegundos,
@@ -22,6 +19,8 @@ import {
   filtrarConsumo,
   construirSerieDiaria,
   agruparConsumoPorModelo,
+  agruparLimitePorModelo,
+  textoLimite,
   parsearDiffPorArchivo,
   parsearMarkdown,
   textoEspera,
@@ -31,7 +30,6 @@ import {
   calcularResumenKpis,
   sumarUsoEjecuciones,
   calcularDisenoColumnas,
-  calcularDisenoBarrasHorizontales,
 } from '../panel/web/util.js';
 import { anexar, el } from '../panel/web/dom.js';
 
@@ -66,7 +64,7 @@ describe('funciones puras de la interfaz web de Link', () => {
     assert.match(formatearEntero(1234567), /^1[.,\s]234[.,\s]567$/);
   });
 
-  it('asigna colores estables por familia, agrupa desde el 4.º en Otros y ordena Claude → Gemini → Otros', () => {
+  it('asigna colores fijos por catálogo sin «Otros», conserva 6+ modelos Gemini y no depende del orden ni del filtro', () => {
     const historial = [
       { fecha: '2026-12-10', proyecto: 'p1', modelo: 'claude-sonnet-5-5', salida: 10 },
       { fecha: '2026-12-09', proyecto: 'p1', modelo: 'claude-opus-5-5', salida: 20 },
@@ -74,84 +72,97 @@ describe('funciones puras de la interfaz web de Link', () => {
       { fecha: '2026-12-11', proyecto: 'p2', modelo: 'gemini-4-carbon-high', salida: 40 },
       { fecha: '2026-12-12', proyecto: 'p2', modelo: 'claude-haiku-5-5', salida: 50 },
       { fecha: '2026-12-12', proyecto: 'p2', modelo: 'gemini-4-hydrogen-medium', salida: 60 },
-      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'claude-legacy-4', salida: 70 },
-      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'gemini-3-flash', salida: 80 },
+      { fecha: '2026-12-12', proyecto: 'p2', modelo: 'gemini-4-hydrogen-low', salida: 15 },
+      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'gemini-4-neon-low', salida: 25 },
+      { fecha: '2026-12-13', proyecto: 'p2', modelo: 'gemini-4-carbon-medium', salida: 35 },
+      { fecha: '2026-12-14', proyecto: 'p2', modelo: 'gemini-pro-orchestrator-neon (mixto)', salida: 45 },
       { fecha: '2026-12-14', proyecto: 'p2', modelo: 'modelo-externo', salida: 15 },
     ];
 
     const paleta = asignarColoresModelos(historial);
+    const paletaInvertida = asignarColoresModelos([...historial].reverse());
 
-    // Claude: orden cronológico (opus el 09, sonnet el 10, haiku el 12).
-    assert.equal(paleta.resolver('claude-opus-5-5').color, COLORES_CLAUDE[0]);
-    assert.equal(paleta.resolver('claude-sonnet-5-5').color, COLORES_CLAUDE[1]);
-    assert.equal(paleta.resolver('claude-haiku-5-5').color, COLORES_CLAUDE[2]);
+    assert.equal(paleta.resolver('claude-opus-5-5').color, '#EEE0CB');
+    assert.equal(paleta.resolver('claude-sonnet-5-5').color, '#C08A35');
+    assert.equal(paleta.resolver('claude-haiku-5-5').color, '#7D5F45');
+    assert.equal(paleta.resolver('gemini-4-hydrogen-low').color, '#8FE0D6');
+    assert.equal(paleta.resolver('gemini-4-hydrogen-medium').color, '#3FB0A5');
+    assert.equal(paleta.resolver('gemini-4-neon-low').color, '#9CC0FF');
+    assert.equal(paleta.resolver('gemini-4-neon-high').color, '#4161AF');
+    assert.equal(paleta.resolver('gemini-4-carbon-medium').color, '#DE74B4');
+    assert.equal(paleta.resolver('gemini-4-carbon-high').color, '#A8457F');
+    assert.equal(paleta.resolver('gemini-pro-orchestrator-neon (mixto)').color, '#C6A6FF');
+    assert.equal(paleta.resolver('gemini-pro-orchestrator-neon').color, '#C6A6FF');
+    assert.deepEqual(
+      { serie: paleta.resolver('modelo-externo').serie, color: paleta.resolver('modelo-externo').color },
+      { serie: 'modelo-externo', color: COLOR_SIN_ASIGNAR },
+    );
+    assert.equal(paleta.resolver('').serie, '(sin modelo)');
 
-    // Gemini: el 2026-12-11 empatan carbon y neon (desempate determinista alfabético), luego hydrogen el 12.
-    assert.equal(paleta.resolver('gemini-4-carbon-high').color, COLORES_GEMINI[0]);
-    assert.equal(paleta.resolver('gemini-4-neon-high').color, COLORES_GEMINI[1]);
-    assert.equal(paleta.resolver('gemini-4-hydrogen-medium').color, COLORES_GEMINI[2]);
-
-    // El 4.º de cada familia y cualquier otra familia van a "Otros".
-    for (const m of ['claude-legacy-4', 'gemini-3-flash', 'modelo-externo']) {
-      assert.deepEqual(
-        { serie: paleta.resolver(m).serie, color: paleta.resolver(m).color },
-        { serie: ETIQUETA_OTROS, color: COLOR_OTROS },
-      );
-    }
-
-    // Orden de series agrupado por familia: primero Claude, luego Gemini, luego Otros.
+    // El orden de fechas no altera los colores ni el orden del catálogo.
+    assert.deepEqual(paleta.series, paletaInvertida.series);
     assert.deepEqual(paleta.series.map((s) => s.nombre), [
       'claude-opus-5-5',
       'claude-sonnet-5-5',
       'claude-haiku-5-5',
-      'gemini-4-carbon-high',
-      'gemini-4-neon-high',
+      'gemini-4-hydrogen-low',
       'gemini-4-hydrogen-medium',
-      ETIQUETA_OTROS,
+      'gemini-4-neon-low',
+      'gemini-4-neon-high',
+      'gemini-4-carbon-medium',
+      'gemini-4-carbon-high',
+      'gemini-pro-orchestrator-neon (mixto)',
+      'modelo-externo',
     ]);
 
-    // Al filtrar a solo p2, los colores asignados desde el historial completo se mantienen estables y Otros suma bien.
+    // Al filtrar a solo p2, los colores se mantienen idénticos y nunca aparece «Otros».
     const soloP2 = historial.filter((f) => f.proyecto === 'p2');
     const barras = agruparConsumoPorModelo(soloP2, 'salida', paleta);
-    const otros = barras.find((b) => b.etiqueta === ETIQUETA_OTROS);
-    const hydrogen = barras.find((b) => b.etiqueta === 'gemini-4-hydrogen-medium');
-    assert.equal(otros.valor, 165);
-    assert.equal(otros.color, COLOR_OTROS);
-    assert.equal(hydrogen.color, COLORES_GEMINI[2]);
+    assert.equal(barras.some((b) => b.etiqueta === 'Otros'), false);
+    assert.equal(barras.find((b) => b.etiqueta === 'gemini-4-carbon-high').color, '#A8457F');
+    assert.equal(barras.find((b) => b.etiqueta === 'modelo-externo').color, COLOR_SIN_ASIGNAR);
 
-    // En la serie diaria apilada también se agrupan Claude primero, Gemini después y Otros al final.
     const serie = construirSerieDiaria(soloP2, { periodo: '7d', medida: 'salida', colores: paleta, hoy: '2026-12-14' });
     assert.deepEqual(serie.seriesActivas.map((s) => s.nombre), [
       'claude-haiku-5-5',
-      'gemini-4-carbon-high',
+      'gemini-4-hydrogen-low',
       'gemini-4-hydrogen-medium',
-      ETIQUETA_OTROS,
+      'gemini-4-neon-low',
+      'gemini-4-carbon-medium',
+      'gemini-4-carbon-high',
+      'gemini-pro-orchestrator-neon (mixto)',
+      'modelo-externo',
     ]);
   });
 
-  it('ningún modelo claude-* recibe color de Gemini ni ningún gemini-* recibe color de Claude', () => {
-    const historial = [
-      { fecha: '2026-12-09', modelo: 'gemini-4-neon-high', salida: 10 },
-      { fecha: '2026-12-10', modelo: 'claude-haiku-5-5', salida: 10 },
-      { fecha: '2026-12-11', modelo: 'gemini-4-carbon-high', salida: 10 },
-      { fecha: '2026-12-12', modelo: 'claude-sonnet-5-5', salida: 10 },
-      { fecha: '2026-12-13', modelo: 'claude-opus-5-5', salida: 10 },
-      { fecha: '2026-12-14', modelo: 'gemini-4-hydrogen-medium', salida: 10 },
-    ];
-    const paleta = asignarColoresModelos(historial);
-    const setClaude = new Set(COLORES_CLAUDE);
-    const setGemini = new Set(COLORES_GEMINI);
+  it('agruparLimitePorModelo y textoLimite ordenan, detectan estimados, manejan null y formatean textos', () => {
+    assert.equal(textoLimite(null), 'Sin dato');
+    assert.equal(textoLimite(0), '0 %');
+    assert.equal(textoLimite(0.4, true), '<1 %');
+    assert.equal(textoLimite(2, false), '2 %');
+    assert.equal(textoLimite(87.2, true), '≈ 87 %');
+    assert.match(textoLimite(1250, true), /^≈ 1[.,\s]250 %$/);
 
-    for (const { modelo } of historial) {
-      const { color } = paleta.resolver(modelo);
-      if (modelo.startsWith('claude')) {
-        assert.equal(setClaude.has(color), true, `${modelo} debe usar un color de Claude`);
-        assert.equal(setGemini.has(color), false, `${modelo} no debe usar un color de Gemini`);
-      } else if (modelo.startsWith('gemini')) {
-        assert.equal(setGemini.has(color), true, `${modelo} debe usar un color de Gemini`);
-        assert.equal(setClaude.has(color), false, `${modelo} no debe usar un color de Claude`);
-      }
-    }
+    // Vacío o solo Claude
+    assert.deepEqual(agruparLimitePorModelo([]), { filas: [], total: 0, estimado: false });
+    assert.deepEqual(agruparLimitePorModelo([{ proveedor: 'claude', modelo: 'claude-opus-5-5', salida: 100 }]), { filas: [], total: 0, estimado: false });
+
+    const filas = [
+      { proveedor: 'claude', modelo: 'claude-opus-5-5', limite: 999 },
+      { proveedor: 'antigravity', modelo: 'gemini-4-neon-low', limite: 10, limiteMedido: 10, limiteSinDato: 0 },
+      { proveedor: 'antigravity', modelo: 'gemini-4-carbon-high', limite: 87.2, limiteMedido: 20, limiteSinDato: 0 },
+      { proveedor: 'antigravity', modelo: 'gemini-4-hydrogen-low', limite: 10, limiteMedido: 10, limiteSinDato: 0 },
+      { proveedor: 'antigravity', modelo: 'gemini-pro-orchestrator-argon', limite: 0, limiteMedido: 0, limiteSinDato: 2 },
+    ];
+    const r = agruparLimitePorModelo(filas);
+    assert.equal(r.estimado, true);
+    assert.ok(Math.abs(r.total - 107.2) < 1e-9);
+    assert.deepEqual(r.filas.map((f) => [f.etiqueta, f.puntos, f.estimado]), [
+      ['gemini-4-carbon-high', 87.2, true],
+      ['gemini-4-hydrogen-low', 10, false],
+      ['gemini-4-neon-low', 10, false],
+      ['gemini-pro-orchestrator-argon', null, true],
+    ]);
   });
 
   it('filtra por periodo (7d, 30d, todo) y solo incluye sin-fecha en todo', () => {
@@ -479,15 +490,6 @@ describe('funciones puras de la interfaz web de Link', () => {
     const d375_30 = calcularDisenoColumnas(325, 30, { altoTotal: 260 });
     assert.equal(d375_30.anchoTotal, 325);
     assert.ok(d375_30.anchoCol >= 4 && d375_30.slot - d375_30.anchoCol >= 2);
-
-    // Barras horizontales: 1:1 al ancho real tanto en escritorio como en 375 px.
-    const b1440 = calcularDisenoBarrasHorizontales(640, 3);
-    assert.equal(b1440.anchoTotal, 640);
-    assert.ok(b1440.anchoPlot > 300);
-
-    const b375 = calcularDisenoBarrasHorizontales(325, 3);
-    assert.equal(b375.anchoTotal, 325);
-    assert.ok(b375.padIzq + b375.anchoPlot + b375.padDer <= 325);
   });
 
   it('evita patrones regresivos en panel/web (append con null, viewBox estirado y arranque repetido)', () => {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { aLaPrimera, cuotaDeJob, fallosDeGemini, preciosDeCuota } from './aprendizaje.mjs';
+import { aLaPrimera, cuotaDeJob, fallosDeGemini, limiteDeEjecucion, preciosDeCuota } from './aprendizaje.mjs';
 
 export const CASA = process.env.LINK_HOME || path.join(os.homedir(), 'Link');
 export const AGY = process.env.LINK_AGY || path.join(os.homedir(), '.gemini', 'bin', 'agy.exe');
@@ -344,12 +344,18 @@ export function consumoPorDia() {
     let fila = tabla.get(clave);
     if (!fila) {
       fila = { fecha, proyecto: pid, modelo, proveedor, entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0 };
+      if (proveedor === 'antigravity') {
+        fila.limite = 0;
+        fila.limiteMedido = 0;
+        fila.limiteSinDato = 0;
+      }
       tabla.set(clave, fila);
     }
     fila.entrada += vals[0] || 0;
     fila.salida += vals[1] || 0;
     fila.cacheLeida += vals[2] || 0;
     fila.cacheEscrita += vals[3] || 0;
+    return fila;
   };
 
   if (guardado && typeof guardado === 'object') {
@@ -376,13 +382,23 @@ export function consumoPorDia() {
     }
   }
 
-  for (const id of idsProyectos()) {
-    for (const e of encargosDe(id)) {
+  const encargosPorProyecto = idsProyectos().map((id) => [id, encargosDe(id)]);
+  const precios = preciosDeCuota(encargosPorProyecto.flatMap(([, lista]) => lista));
+
+  for (const [id, encargos] of encargosPorProyecto) {
+    for (const e of encargos) {
       for (const r of e.ejecuciones || []) {
         if (!r.uso) continue;
         const modelo = (r.modelo || '').includes('orchestrator') ? `${r.modelo} (mixto)` : (r.modelo || '');
         const fecha = fechaLocal(r.fecha);
-        sumar(fecha, id, modelo, 'antigravity', [r.uso.input_tokens || 0, r.uso.output_tokens || 0, r.uso.cache_read_tokens || 0, 0]);
+        const fila = sumar(fecha, id, modelo, 'antigravity', [r.uso.input_tokens || 0, r.uso.output_tokens || 0, r.uso.cache_read_tokens || 0, 0]);
+        const lim = limiteDeEjecucion(r, precios);
+        if (lim) {
+          fila.limite += lim.puntos;
+          if (lim.medido) fila.limiteMedido += lim.puntos;
+        } else {
+          fila.limiteSinDato++;
+        }
       }
     }
   }

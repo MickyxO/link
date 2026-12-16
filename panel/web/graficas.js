@@ -8,7 +8,6 @@ import {
   formatearDiaCorto,
   formatearDiaLargo,
   calcularDisenoColumnas,
-  calcularDisenoBarrasHorizontales,
 } from './util.js';
 
 function escalaBonita(maximo) {
@@ -41,21 +40,6 @@ function rutaBarraRedondeadaArriba(x, y, w, h, radio = 4) {
     `L ${(x2 - r).toFixed(2)} ${y.toFixed(2)}`,
     `Q ${x2.toFixed(2)} ${y.toFixed(2)} ${x2.toFixed(2)} ${(y + r).toFixed(2)}`,
     `L ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-    'Z',
-  ].join(' ');
-}
-
-function rutaBarraRedondeadaDerecha(x, y, w, h, radio = 4) {
-  const r = Math.max(0, Math.min(radio, h / 2, w));
-  const x2 = x + w;
-  const y2 = y + h;
-  return [
-    `M ${x.toFixed(2)} ${y.toFixed(2)}`,
-    `L ${(x2 - r).toFixed(2)} ${y.toFixed(2)}`,
-    `Q ${x2.toFixed(2)} ${y.toFixed(2)} ${x2.toFixed(2)} ${(y + r).toFixed(2)}`,
-    `L ${x2.toFixed(2)} ${(y2 - r).toFixed(2)}`,
-    `Q ${x2.toFixed(2)} ${y2.toFixed(2)} ${(x2 - r).toFixed(2)} ${y2.toFixed(2)}`,
-    `L ${x.toFixed(2)} ${y2.toFixed(2)}`,
     'Z',
   ].join(' ');
 }
@@ -301,136 +285,6 @@ export function crearGraficaColumnasApiladas(contenedor) {
         fechaActiva = null;
       }
     }
-  }
-
-  if (typeof ResizeObserver === 'function') {
-    const observador = new ResizeObserver(() => {
-      const nuevoAncho = medirAnchoContenedor(contenedor);
-      if (nuevoAncho > 0 && Math.abs(nuevoAncho - ultimoAncho) >= 2 && ultimosDatos) {
-        dibujar();
-      }
-    });
-    observador.observe(contenedor);
-  }
-
-  return {
-    actualizar(datos) {
-      ultimosDatos = datos;
-      dibujar();
-    },
-  };
-}
-
-export function crearGraficaBarrasHorizontales(contenedor) {
-  let ultimosDatos = null;
-  let ultimoAncho = 0;
-
-  function dibujar() {
-    if (!ultimosDatos) return;
-    const { filas, etiquetaMedida, colorPorDefecto = '#DA572A' } = ultimosDatos;
-    limpiar(contenedor);
-
-    if (!Array.isArray(filas) || filas.length === 0) {
-      contenedor.append(el('p', { className: 'estado-vacio', text: 'Sin datos para este filtro.' }));
-      return;
-    }
-
-    const maxVal = Math.max(...filas.map((f) => f.valor), 0);
-    if (maxVal <= 0) {
-      contenedor.append(el('p', { className: 'estado-vacio', text: 'Sin datos para este filtro.' }));
-      return;
-    }
-
-    const anchoContenedor = medirAnchoContenedor(contenedor);
-    ultimoAncho = anchoContenedor;
-    const d = calcularDisenoBarrasHorizontales(anchoContenedor, filas.length);
-    const {
-      anchoTotal, altoTotal, padIzq, padArr, altoFila, altoBarra, anchoPlot, altoPlot, maxCaracteresEtiqueta,
-    } = d;
-
-    const { techo, pasos } = escalaBonita(maxVal);
-
-    const svg = svgEl('svg', {
-      className: 'grafica-svg grafica-barras-h',
-      width: anchoTotal,
-      height: altoTotal,
-      viewBox: `0 0 ${anchoTotal} ${altoTotal}`,
-      role: 'img',
-      'aria-label': `Distribución de ${etiquetaMedida}`,
-    });
-
-    const maxEtiquetasX = Math.max(2, Math.floor(anchoPlot / 64));
-    const ultimoIdx = pasos.length - 1;
-    const pasoX = ultimoIdx > 0 ? Math.max(1, Math.ceil(ultimoIdx / (maxEtiquetasX - 1))) : 1;
-    const xInicio = padIzq;
-    const xFin = padIzq + anchoPlot;
-
-    pasos.forEach((val, idx) => {
-      const x = padIzq + (val / techo) * anchoPlot;
-      svg.append(
-        svgEl('line', {
-          x1: x.toFixed(1),
-          y1: padArr,
-          x2: x.toFixed(1),
-          y2: padArr + altoPlot,
-          stroke: 'rgba(238, 224, 203, 0.14)',
-          'stroke-opacity': val === 0 ? '0.95' : '0.45',
-          'stroke-width': '1',
-        }),
-      );
-      const esExtremo = idx === 0 || idx === ultimoIdx;
-      const cabeIntermedio = !esExtremo && idx % pasoX === 0 && (x - xInicio) >= 52 && (xFin - x) >= 60;
-      if (esExtremo || cabeIntermedio) {
-        svg.append(
-          svgEl('text', {
-            className: 'grafica-eje-texto cifras',
-            x: x.toFixed(1),
-            y: padArr + altoPlot + 18,
-            'text-anchor': idx === 0 ? 'start' : idx === ultimoIdx ? 'end' : 'middle',
-            text: formatearCompacto(val),
-          }),
-        );
-      }
-    });
-
-    const recortar = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
-
-    filas.forEach((fila, i) => {
-      const yCentro = padArr + i * altoFila + altoFila / 2;
-      const yBarra = yCentro - altoBarra / 2;
-      const wBarra = Math.max(3, (fila.valor / techo) * anchoPlot);
-      const color = fila.color || colorPorDefecto;
-
-      const grupo = svgEl('g', {
-        className: 'barra-h-fila',
-        tabindex: '0',
-        'aria-label': `${fila.etiqueta}: ${formatearEntero(fila.valor)} de ${etiquetaMedida}`,
-      },
-        svgEl('title', { text: `${fila.etiqueta}: ${formatearEntero(fila.valor)} (${etiquetaMedida})` }),
-        svgEl('text', {
-          className: 'barra-h-etiqueta',
-          x: padIzq - 8,
-          y: (yCentro + 4).toFixed(1),
-          'text-anchor': 'end',
-          text: recortar(fila.etiqueta, maxCaracteresEtiqueta),
-        }),
-        svgEl('path', {
-          d: rutaBarraRedondeadaDerecha(padIzq, yBarra, wBarra, altoBarra, 4),
-          fill: color,
-        }),
-        svgEl('text', {
-          className: 'barra-h-valor cifras',
-          x: (padIzq + wBarra + 6).toFixed(1),
-          y: (yCentro + 4).toFixed(1),
-          'text-anchor': 'start',
-          text: formatearCompacto(fila.valor),
-        }),
-      );
-
-      svg.append(grupo);
-    });
-
-    contenedor.append(el('div', { className: 'grafica-scroll' }, svg));
   }
 
   if (typeof ResizeObserver === 'function') {

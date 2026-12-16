@@ -1085,18 +1085,6 @@ body {
   outline: 2px solid var(--cian);
 }
 
-.barra-h-etiqueta {
-  fill: var(--texto);
-  font-family: var(--fuente-ui);
-  font-size: 12px;
-}
-
-.barra-h-valor {
-  fill: var(--texto-sec);
-  font-family: var(--fuente-ui);
-  font-size: 12px;
-}
-
 .grafica-tooltip {
   position: absolute;
   top: 8px;

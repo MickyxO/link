@@ -1,6 +1,6 @@
 // Vista 2 y 3: Consumo de tokens (gráficas + tabla) y comparativa de Modelos.
 import { el, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
-import { crearGraficaColumnasApiladas, crearGraficaBarrasHorizontales } from './graficas.js';
+import { crearGraficaColumnasApiladas } from './graficas.js';
 import {
   MEDIDAS_CONSUMO,
   PERIODOS_CONSUMO,
@@ -9,6 +9,8 @@ import {
   construirSerieDiaria,
   agruparConsumoPorProyecto,
   agruparConsumoPorModelo,
+  agruparLimitePorModelo,
+  textoLimite,
   formatearEntero,
   formatearCompacto,
   formatearSegundos,
@@ -120,7 +122,30 @@ export function crearVistaConsumo() {
     contDiaria,
   );
 
-  // Paneles de barras horizontales: por proyecto y por modelo
+  // Paneles de dos columnas: límite de Gemini gastado y por modelo
+  const contLimite = el('div');
+  const subLimite = el('span', { className: 'panel-meta cifras' });
+  const panelLimite = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-limite' },
+    el('header', { className: 'panel-cabecera' },
+      el('h2', { id: 'tit-consumo-limite', className: 'panel-titulo', text: 'Límite de Gemini gastado' }),
+      subLimite,
+    ),
+    contLimite,
+  );
+
+  const contBarrasModelo = el('div');
+  const subModelo = el('span', { className: 'panel-meta' });
+  const panelBarrasModelo = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-modelo' },
+    el('header', { className: 'panel-cabecera' },
+      el('h2', { id: 'tit-consumo-modelo', className: 'panel-titulo', text: 'Por modelo' }),
+      subModelo,
+    ),
+    contBarrasModelo,
+  );
+
+  const filaModelos = el('div', { className: 'consumo-dos-col' }, panelLimite, panelBarrasModelo);
+
+  // Panel de uso por proyecto a todo el ancho
   const contUsoProyecto = el('div', { className: 'uso-proyectos' });
   const subProyecto = el('span', { className: 'panel-meta' });
   const panelBarrasProyecto = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-proyecto' },
@@ -130,17 +155,6 @@ export function crearVistaConsumo() {
     ),
     contUsoProyecto,
   );
-
-  const contBarrasModelo = el('div', { className: 'grafica-host' });
-  const graficaBarrasModelo = crearGraficaBarrasHorizontales(contBarrasModelo);
-  const panelBarrasModelo = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-modelo' },
-    el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-modelo', className: 'panel-titulo', text: 'Por modelo' }),
-    ),
-    contBarrasModelo,
-  );
-
-  const filaBarras = el('div', { className: 'consumo-dos-col' }, panelBarrasProyecto, panelBarrasModelo);
 
   // Tabla con todas las medidas (sin sumar medidas distintas entre sí)
   const contTablaConsumo = el('div', { className: 'tabla-scroll' });
@@ -162,7 +176,28 @@ export function crearVistaConsumo() {
     contTablaModelos,
   );
 
-  raiz.append(barraFiltros, franja, notaSinFecha, panelDiaria, filaBarras, panelTablaConsumo, panelModelos, notaFija);
+  raiz.append(barraFiltros, franja, notaSinFecha, filaModelos, panelDiaria, panelBarrasProyecto, panelTablaConsumo, panelModelos, notaFija);
+
+  function pintarFilasModelo(contenedor, filas) {
+    const maximo = Math.max(...filas.map((f) => (Number.isFinite(f.valor) && f.valor > 0 ? f.valor : 0)), 0);
+    const lista = el('ul', { className: 'modelo-filas' },
+      filas.map((f) => {
+        const tieneRelleno = maximo > 0 && Number.isFinite(f.valor) && f.valor > 0;
+        let relleno = false;
+        if (tieneRelleno) {
+          relleno = el('span');
+          relleno.style.width = `${(f.valor / maximo) * 100}%`;
+          relleno.style.backgroundColor = f.color;
+        }
+        return el('li', { className: 'modelo-fila' },
+          el('span', { className: 'modelo-nombre', text: f.etiqueta }),
+          el('strong', { className: 'modelo-valor cifras', text: f.texto, ...(f.titulo ? { title: f.titulo } : {}) }),
+          el('span', { className: 'modelo-barra', 'aria-hidden': 'true' }, relleno),
+        );
+      }),
+    );
+    contenedor.append(lista);
+  }
 
   // Dos barras por proyecto, todas con la misma escala para poder compararlas entre sí.
   function pintarUsoProyectos(filas, nombres) {
@@ -291,7 +326,41 @@ export function crearVistaConsumo() {
       notaSinFecha.hidden = true;
     }
 
-    // 1. Gráfica diaria de columnas apiladas
+    // 1. Límite de Gemini gastado y Por modelo (en dos columnas)
+    const limite = agruparLimitePorModelo(filtrado.filasFiltradas, colores);
+    limpiar(contLimite);
+    if (limite.filas.length === 0) {
+      subLimite.textContent = '';
+      contLimite.append(el('p', { className: 'estado-vacio', text: 'Gemini no gastó límite en este periodo.' }));
+    } else {
+      subLimite.textContent = `${textoLimite(limite.total, limite.estimado)} en total`;
+      pintarFilasModelo(contLimite, limite.filas.map((f) => ({
+        etiqueta: f.etiqueta,
+        color: f.color,
+        valor: f.puntos,
+        texto: textoLimite(f.puntos, f.estimado),
+      })));
+      const textoNota = '100 % es un límite de 5 horas completo. Como suma todo el periodo, puede pasar de 100 %.'
+        + (limite.estimado ? ' El signo ≈ indica un cálculo hecho con los tokens, porque no se midió directamente.' : '');
+      contLimite.append(el('p', { className: 'modelo-nota', text: textoNota }));
+    }
+
+    subModelo.textContent = etiquetaMedida;
+    const porModelo = agruparConsumoPorModelo(filtrado.filasFiltradas, filtros.medida, colores);
+    limpiar(contBarrasModelo);
+    if (porModelo.length === 0) {
+      contBarrasModelo.append(el('p', { className: 'estado-vacio', text: 'Sin datos para este filtro.' }));
+    } else {
+      pintarFilasModelo(contBarrasModelo, porModelo.map((f) => ({
+        etiqueta: f.etiqueta,
+        color: f.color,
+        valor: f.valor,
+        texto: formatearCompacto(f.valor),
+        titulo: formatearEntero(f.valor),
+      })));
+    }
+
+    // 2. Gráfica diaria de columnas apiladas
     const serie = construirSerieDiaria(filtrado.filasConFecha, {
       periodo: filtros.periodo,
       medida: filtros.medida,
@@ -303,15 +372,9 @@ export function crearVistaConsumo() {
       etiquetaMedida,
     });
 
-    // 2. Barras horizontales por proyecto y por modelo (en "todo" incluyen sin-fecha)
+    // 3. Claude y Gemini por proyecto (en "todo" incluye sin-fecha)
     subProyecto.textContent = etiquetaMedida;
     pintarUsoProyectos(agruparConsumoPorProyecto(filtrado.filasFiltradas, filtros.medida), nombresProyectos);
-
-    const porModelo = agruparConsumoPorModelo(filtrado.filasFiltradas, filtros.medida, colores);
-    graficaBarrasModelo.actualizar({
-      filas: porModelo,
-      etiquetaMedida,
-    });
 
     // 3. Tabla con todas las medidas por separado
     limpiar(contTablaConsumo);

@@ -1,21 +1,25 @@
 // Funciones puras para el panel de Link: formato, colores, series, diff y Markdown.
 // Sin efectos secundarios ni dependencia del DOM para poder probarlas en Node.
 
-// Paleta por familia validada para fondo oscuro y daltonismo (máximo 3 por familia + Otros).
-export const COLORES_CLAUDE = [
-  '#EEE0CB',
-  '#C08A35',
-  '#7D5F45',
-];
+// Catálogo ordenado de colores fijos por modelo, validados para fondo oscuro y daltonismo.
+// El orden define también el orden de las series apiladas y la leyenda.
+export const COLOR_SIN_ASIGNAR = '#88837B';
 
-export const COLORES_GEMINI = [
-  '#9CC0FF',
-  '#628FEE',
-  '#4161AF',
+export const CATALOGO_COLORES = [
+  { coincide: (m) => m.startsWith('claude-opus-'), color: '#EEE0CB' },
+  { coincide: (m) => m.startsWith('claude-sonnet-'), color: '#C08A35' },
+  { coincide: (m) => m.startsWith('claude-haiku-'), color: '#7D5F45' },
+  { coincide: (m) => m === 'gemini-4-hydrogen-low', color: '#8FE0D6' },
+  { coincide: (m) => m === 'gemini-4-hydrogen-medium', color: '#3FB0A5' },
+  { coincide: (m) => m === 'gemini-4-hydrogen-high', color: '#1F7A73' },
+  { coincide: (m) => m === 'gemini-4-neon-low', color: '#9CC0FF' },
+  { coincide: (m) => m === 'gemini-4-neon-medium', color: '#628FEE' },
+  { coincide: (m) => m === 'gemini-4-neon-high', color: '#4161AF' },
+  { coincide: (m) => m === 'gemini-4-carbon-low', color: '#F7C0DF' },
+  { coincide: (m) => m === 'gemini-4-carbon-medium', color: '#DE74B4' },
+  { coincide: (m) => m === 'gemini-4-carbon-high', color: '#A8457F' },
+  { coincide: (m) => m === 'gemini-pro-orchestrator-neon' || m === 'gemini-pro-orchestrator-neon (mixto)', color: '#C6A6FF' },
 ];
-
-export const COLOR_OTROS = '#88837B';
-export const ETIQUETA_OTROS = 'Otros';
 
 export const MEDIDAS_CONSUMO = [
   { id: 'salida', etiqueta: 'Salida' },
@@ -207,56 +211,37 @@ export function formatearRelativo(iso, ahoraMs = Date.now()) {
   return formatearFechaHora(iso);
 }
 
-// Asigna colores estables por familia (Claude en crema/dorado, Gemini en azul) según primer uso cronológico.
-// Hasta 3 modelos por familia reciben su paleta; del 4.º en adelante y otras familias se agrupan en "Otros".
+function infoColorModelo(modelo) {
+  const nombre = String(modelo || '').trim() || '(sin modelo)';
+  const idx = CATALOGO_COLORES.findIndex((c) => c.coincide(nombre));
+  if (idx >= 0) return { serie: nombre, color: CATALOGO_COLORES[idx].color, orden: idx };
+  return { serie: nombre, color: COLOR_SIN_ASIGNAR, orden: CATALOGO_COLORES.length };
+}
+
+// Cada modelo tiene un color fijo del catálogo, sin agrupar en "Otros".
 export function asignarColoresModelos(consumoTotal) {
-  const filas = Array.isArray(consumoTotal) ? [...consumoTotal] : [];
-  filas.sort((a, b) => {
-    const fa = esFechaValida(a?.fecha) ? a.fecha : '9999-99-99';
-    const fb = esFechaValida(b?.fecha) ? b.fecha : '9999-99-99';
-    if (fa !== fb) return fa.localeCompare(fb);
-    return String(a?.modelo || '').localeCompare(String(b?.modelo || ''));
-  });
-
-  const mapa = new Map();
-  const seriesClaude = [];
-  const seriesGemini = [];
-  let hayOtros = false;
-  const ordenOtros = COLORES_CLAUDE.length + COLORES_GEMINI.length;
-
-  for (const fila of filas) {
-    const modelo = String(fila?.modelo || '').trim();
-    if (!modelo || mapa.has(modelo)) continue;
-    const familia = proveedorDeModelo(modelo);
-    if (familia === 'claude' && seriesClaude.length < COLORES_CLAUDE.length) {
-      const idx = seriesClaude.length;
-      const color = COLORES_CLAUDE[idx];
-      mapa.set(modelo, { serie: modelo, color, orden: idx });
-      seriesClaude.push({ nombre: modelo, color });
-    } else if (familia === 'gemini' && seriesGemini.length < COLORES_GEMINI.length) {
-      const idx = seriesGemini.length;
-      const color = COLORES_GEMINI[idx];
-      mapa.set(modelo, { serie: modelo, color, orden: COLORES_CLAUDE.length + idx });
-      seriesGemini.push({ nombre: modelo, color });
-    } else {
-      mapa.set(modelo, { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: ordenOtros });
-      hayOtros = true;
-    }
+  const nombres = new Set();
+  for (const fila of Array.isArray(consumoTotal) ? consumoTotal : []) {
+    nombres.add(String(fila?.modelo || '').trim() || '(sin modelo)');
   }
 
-  const series = [...seriesClaude, ...seriesGemini];
-  if (hayOtros) {
-    series.push({ nombre: ETIQUETA_OTROS, color: COLOR_OTROS });
+  const ordenados = [...nombres]
+    .map((m) => infoColorModelo(m))
+    .sort((a, b) => a.orden - b.orden || a.serie.localeCompare(b.serie));
+
+  const mapa = new Map();
+  const series = [];
+  for (const info of ordenados) {
+    mapa.set(info.serie, info);
+    series.push({ nombre: info.serie, color: info.color });
   }
 
   return {
     mapa,
     series,
     resolver(modelo) {
-      const m = String(modelo || '').trim();
-      const encontrado = mapa.get(m);
-      if (encontrado) return encontrado;
-      return { serie: ETIQUETA_OTROS, color: COLOR_OTROS, orden: ordenOtros };
+      const m = String(modelo || '').trim() || '(sin modelo)';
+      return mapa.get(m) || infoColorModelo(m);
     },
   };
 }
@@ -425,13 +410,21 @@ export function construirSerieDiaria(filasConFecha, { periodo = '7d', medida = '
     mapaDia.set(serie, (mapaDia.get(serie) || 0) + valor);
   }
 
-  // Orden estable de series activas según el orden global de la paleta.
+  // Orden estable de series activas según el orden global del catálogo.
   const seriesActivas = [];
+  const agregadas = new Set();
   for (const s of paleta.series) {
-    if (seriesUsadas.has(s.nombre)) seriesActivas.push(s);
+    if (seriesUsadas.has(s.nombre)) {
+      seriesActivas.push(s);
+      agregadas.add(s.nombre);
+    }
   }
-  if (seriesUsadas.has(ETIQUETA_OTROS) && !seriesActivas.some((s) => s.nombre === ETIQUETA_OTROS)) {
-    seriesActivas.push({ nombre: ETIQUETA_OTROS, color: COLOR_OTROS });
+  const faltantes = [...seriesUsadas]
+    .filter((nombre) => !agregadas.has(nombre))
+    .map((nombre) => paleta.resolver(nombre))
+    .sort((a, b) => a.orden - b.orden || a.serie.localeCompare(b.serie));
+  for (const info of faltantes) {
+    seriesActivas.push({ nombre: info.serie, color: info.color });
   }
 
   const dias = [];
@@ -489,6 +482,56 @@ export function agruparConsumoPorModelo(filas, medida = 'salida', colores) {
   }
   return [...mapa.values()]
     .sort((a, b) => b.valor - a.valor || a.etiqueta.localeCompare(b.etiqueta));
+}
+
+export function agruparLimitePorModelo(filas, colores) {
+  const lista = Array.isArray(filas) ? filas : [];
+  const paleta = colores || asignarColoresModelos(lista);
+  const mapa = new Map();
+
+  for (const f of lista) {
+    if (f?.proveedor !== 'antigravity') continue;
+    const { serie, color } = paleta.resolver(f.modelo);
+    let acc = mapa.get(serie);
+    if (!acc) {
+      acc = { etiqueta: serie, color, puntos: 0, medido: 0, conDato: false, sinDato: false };
+      mapa.set(serie, acc);
+    }
+    const limSin = Number(f.limiteSinDato) || 0;
+    if (Number.isFinite(f.limite)) {
+      if (f.limite > 0 || limSin === 0) acc.conDato = true;
+      acc.puntos += f.limite;
+      acc.medido += Number.isFinite(f.limiteMedido) ? f.limiteMedido : 0;
+    } else {
+      acc.sinDato = true;
+    }
+    if (limSin > 0) acc.sinDato = true;
+  }
+
+  let total = 0;
+  let estimadoTotal = false;
+  const resultado = [...mapa.values()].map((acc) => {
+    const puntos = acc.conDato ? acc.puntos : null;
+    const estimado = acc.sinDato || (acc.conDato && Math.abs(acc.puntos - acc.medido) > 1e-9);
+    if (puntos !== null) total += puntos;
+    if (estimado) estimadoTotal = true;
+    return { etiqueta: acc.etiqueta, color: acc.color, puntos, estimado };
+  }).sort((a, b) => {
+    if (a.puntos === null && b.puntos === null) return a.etiqueta.localeCompare(b.etiqueta);
+    if (a.puntos === null) return 1;
+    if (b.puntos === null) return -1;
+    return b.puntos - a.puntos || a.etiqueta.localeCompare(b.etiqueta);
+  });
+
+  return { filas: resultado, total, estimado: estimadoTotal };
+}
+
+export function textoLimite(puntos, estimado = false) {
+  if (puntos === null || puntos === undefined || !Number.isFinite(Number(puntos))) return 'Sin dato';
+  const n = Number(puntos);
+  if (n <= 0) return '0 %';
+  if (n < 1) return '<1 %';
+  return `${estimado ? '≈ ' : ''}${formatearEntero(n)} %`;
 }
 
 export function extraerCuotaGemini(cuota) {
@@ -880,36 +923,6 @@ export function calcularDisenoColumnas(anchoContenedor, numDias, { altoTotal = 2
     slot,
     anchoCol,
     gapSeg: 2,
-  };
-}
-
-export function calcularDisenoBarrasHorizontales(anchoContenedor, numFilas) {
-  const anchoMedido = Math.floor(Number(anchoContenedor) || 0);
-  const anchoTotal = anchoMedido > 0 ? Math.max(220, anchoMedido) : 440;
-  const padIzq = Math.min(168, Math.max(92, Math.round(anchoTotal * 0.36)));
-  const padDer = 56;
-  const padArr = 8;
-  const padAba = 26;
-  const altoFila = 30;
-  const altoBarra = 14;
-  const filas = Math.max(1, Math.floor(Number(numFilas) || 0));
-  const anchoPlot = Math.max(64, anchoTotal - padIzq - padDer);
-  const altoPlot = filas * altoFila;
-  const altoTotal = padArr + altoPlot + padAba;
-  const maxCaracteresEtiqueta = Math.max(10, Math.floor((padIzq - 14) / 7));
-
-  return {
-    anchoTotal,
-    altoTotal,
-    padIzq,
-    padDer,
-    padArr,
-    padAba,
-    altoFila,
-    altoBarra,
-    anchoPlot,
-    altoPlot,
-    maxCaracteresEtiqueta,
   };
 }
 
