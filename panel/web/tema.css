@@ -356,6 +356,46 @@ input[type="text"]:focus-visible {
   background: var(--panel);
 }
 
+/* Cuadro para pedirle algo a Link */
+.pedido { grid-column: 1 / -1; padding: 14px 16px; border-color: rgba(238, 224, 203, 0.28); }
+.pedido:focus-within { border-color: var(--acento-fuerte); }
+.pedido-texto {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  padding: 4px 2px;
+  border: 0;
+  outline: 0 !important;
+  background: none;
+  color: var(--texto);
+  font-family: var(--fuente-ui);
+  font-size: 16px;
+  line-height: 1.5;
+  resize: none;
+}
+.pedido-texto::placeholder { color: var(--texto-sec); opacity: 1; }
+.pedido-pie { display: flex; align-items: center; gap: 10px 14px; margin-top: 8px; }
+.pedido-proyecto { flex: none; max-width: 240px; min-height: 40px; }
+.pedido-estado { flex: 1; min-width: 0; margin: 0; font-size: 13px; line-height: 1.4; color: var(--texto-sec); overflow-wrap: anywhere; }
+.pedido-ok { color: var(--verde); }
+.pedido-aviso { color: var(--ambar); }
+.pedido-error { color: var(--rojo); }
+.pedido-enviar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid var(--acento);
+  border-radius: var(--radio-chico);
+  background: var(--acento);
+  color: #0E0E0E;
+  cursor: pointer;
+}
+.pedido-enviar:hover:not(:disabled) { background: var(--acento-fuerte); border-color: var(--acento-fuerte); }
+.pedido-enviar:disabled { border-color: var(--linea); background: none; color: var(--texto-sec); cursor: default; }
+
 .personaje-zona {
   display: flex;
   flex-direction: column;
@@ -989,6 +1029,9 @@ button.sigue-item:hover { border-color: var(--linea-activa); background: rgba(21
   }
   .barra-nav::-webkit-scrollbar { display: none; }
   .vista-inicio > * { grid-column: 1 / -1 !important; }
+  .pedido-pie { flex-wrap: wrap; }
+  .pedido-proyecto { flex: 1; min-width: 0; max-width: none; }
+  .pedido-estado { flex-basis: 100%; order: 1; }
   .inicio-titulo { font-size: 30px; }
   .cifras-fila { grid-template-columns: minmax(0, 1fr); }
   .cifra { padding: 14px 16px; }

@@ -867,8 +867,10 @@ function continuarEncargo(id, { lanzar = true } = {}) {
   return [200, { ok: true, modo: plan.modo, donde, comando: info.comando }];
 }
 
-async function abrirNuevaSesionProyecto(req, idProyecto, { lanzar = true } = {}) {
-  const p = buscarProyecto(idProyecto);
+// Sin proyecto es una consulta general: se abre en una carpeta propia y vacía, no en la de los datos de Link.
+async function abrirNuevaSesion(req, idProyecto, { lanzar = true } = {}) {
+  const general = idProyecto === null;
+  const p = general ? { ruta: path.join(rutaCasa(), 'consultas') } : buscarProyecto(idProyecto);
   if (!p) return [404, { error: 'Proyecto no encontrado.' }];
   let datos;
   try {
@@ -880,10 +882,11 @@ async function abrirNuevaSesionProyecto(req, idProyecto, { lanzar = true } = {})
     if (typeof datos.tarea !== 'string') return [400, { error: 'La tarea debe ser texto.' }];
     if (datos.tarea.length > MAX_TAREA) return [400, { error: 'La tarea no puede superar los 4000 caracteres.' }];
   }
-  if (!p.ruta || !fs.existsSync(p.ruta)) return [409, { error: 'No se encontró la carpeta del proyecto.' }];
+  if (!general && (!p.ruta || !fs.existsSync(p.ruta))) return [409, { error: 'No se encontró la carpeta del proyecto.' }];
   const exe = ubicarClaude();
   if (!exe) return [409, { error: 'No se encontró Claude Code en esta computadora.' }];
-  const plan = planNueva(p.ruta, datos.tarea || '');
+  if (general) fs.mkdirSync(p.ruta, { recursive: true });
+  const plan = planNueva(p.ruta, datos.tarea || '', { conLink: !general });
   const { plan: planSeguro, tareaOmitida } = prepararPlanParaExe(exe, plan);
   const donde = lanzar ? lanzarTerminal(exe, planSeguro) : 'prueba';
   return [200, { ok: true, donde, copia: false, tareaOmitida }];
@@ -1123,10 +1126,14 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
           if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
           return responderJson(req, res, ...continuarEncargo(mCont[1], { lanzar: !opcionesServidor.sinLanzar }));
         }
+        if (ruta === '/api/sesiones') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...await abrirNuevaSesion(req, null, { lanzar: !opcionesServidor.sinLanzar }));
+        }
         const mNueva = /^\/api\/proyectos\/([^/]+)\/sesiones$/.exec(ruta);
         if (mNueva) {
           if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
-          return responderJson(req, res, ...await abrirNuevaSesionProyecto(req, mNueva[1], { lanzar: !opcionesServidor.sinLanzar }));
+          return responderJson(req, res, ...await abrirNuevaSesion(req, mNueva[1], { lanzar: !opcionesServidor.sinLanzar }));
         }
         const mRetomar = /^\/api\/proyectos\/([^/]+)\/sesiones\/([^/]+)\/retomar$/.exec(ruta);
         if (mRetomar) {

@@ -347,6 +347,12 @@ describe('planes de sesión, escape de Windows Terminal y protección .cmd', () 
     assert.deepEqual(reciente.args, ['--resume', UUID_1, '--fork-session']);
   });
 
+  it('una consulta general va sin /link y un guion inicial no se vuelve opción', () => {
+    assert.deepEqual(planNueva('C:\\c', 'bájame mis tareas', { conLink: false }).args, ['bájame mis tareas']);
+    assert.deepEqual(planNueva('C:\\c', ' --dangerously-skip-permissions hola', { conLink: false }).args, ['dangerously-skip-permissions hola']);
+    assert.deepEqual(planNueva('C:\\c', ' - ', { conLink: false }).args, []);
+  });
+
   it('arma planNueva vacío, con /link, con comando / propio y limpia saltos, control y comillas', () => {
     assert.deepEqual(planNueva('C:\\demo').args, []);
     assert.deepEqual(planNueva('C:\\demo', '   \n\t  ').args, []);
@@ -515,6 +521,19 @@ describe('rutas HTTP de sesiones por proyecto', () => {
     const noExiste = await peticion({ puerto, ruta: '/api/proyectos/inexistente/sesiones' });
     assert.equal(noExiste.status, 404);
     assert.equal(typeof noExiste.json.error, 'string');
+  });
+
+  it('POST /api/sesiones abre una consulta general en su propia carpeta', async () => {
+    const pedir = (mas = {}) => peticion({ puerto, ruta: '/api/sesiones', metodo: 'POST', cabeceras: { 'X-Link': '1' }, cuerpo: JSON.stringify({ tarea: 'hola' }), ...mas });
+    assert.equal((await pedir({ cabeceras: {} })).status, 403);
+    assert.equal((await pedir({ cabeceras: { 'X-Link': '1', Origin: 'http://sitio.ajeno' } })).status, 403);
+    assert.equal((await pedir({ cuerpo: JSON.stringify({ tarea: 'x'.repeat(4001) }) })).status, 400);
+    assert.equal(fs.existsSync(path.join(home, 'consultas')), false);
+    const ok = await pedir();
+    assert.deepEqual([ok.status, ok.json.ok], [200, true]);
+    assert.equal(fs.existsSync(path.join(home, 'consultas')), true);
+    process.env.LINK_CLAUDE = path.join(base, 'no-existe.exe');
+    assert.equal((await pedir()).status, 409);
   });
 
   it('POST /api/proyectos/<id>/sesiones valida origen, cabecera, JSON, límites, carpeta, Claude y .cmd', async () => {

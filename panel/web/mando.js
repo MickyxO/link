@@ -4,6 +4,7 @@ import { el, svgEl, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
 import { crearConsolaActividad } from './consola.js';
 import { resumirUltimoEncargo, crearBloqueAvance } from './avance.js';
 import { elegirAnimacion, crearPersonaje } from './animacion.js';
+import { crearPedido } from './pedido.js';
 import {
   infoEstado,
   calcularResumenKpis,
@@ -168,6 +169,8 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     ),
   );
 
+  const pedido = crearPedido();
+
   // Cifras clave.
   const crearCifra = (etiqueta) => {
     const valor = el('div', { className: 'cifra-valor cifras' });
@@ -218,7 +221,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     detallePasos,
   );
 
-  raiz.append(heroe, seccionCifras, rejillaLimites, tarjetaSigue, tarjetaProyectos, tarjetaIdeas, tarjetaActividad);
+  raiz.append(heroe, pedido.elemento, seccionCifras, rejillaLimites, tarjetaSigue, tarjetaProyectos, tarjetaIdeas, tarjetaActividad);
 
   let ultimoEstadoLocal = null;
   let ultimoAhoraMs = Date.now();
@@ -520,6 +523,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     pintarHeroe(estado, ahoraMs, anim, conectado);
     pintarLimites(estado, ahoraMs);
     pintarCifras(estado, hoy);
+    pedido.actualizar(estado?.proyectos);
     pintarSigue(estado);
     pintarProyectos(estado, ahoraMs);
     pintarActividad(estado);

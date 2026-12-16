@@ -762,6 +762,18 @@ describe('consumo: textos claros de la franja', async () => {
   });
 });
 
+describe('pedido desde Inicio', async () => {
+  const { destinoPedido, esEnvio } = await import('../panel/web/pedido.js');
+  it('elige la ruta según el proyecto y cae en General si no existe', () => {
+    const lista = [{ id: 'web', nombre: 'Mi Web' }];
+    assert.deepEqual([destinoPedido('web', lista).url, destinoPedido('web', lista).invitacion], ['/api/proyectos/web/sesiones', '¿Qué hacemos en Mi Web?']);
+    for (const [id, l] of [['', lista], ['borrado', lista], ['web', null]]) assert.deepEqual([destinoPedido(id, l).id, destinoPedido(id, l).url], ['', '/api/sesiones']);
+  });
+  it('Enter envía, Mayús+Enter no y tampoco un acento a medio escribir', () => {
+    assert.deepEqual([{ key: 'Enter' }, { key: 'Enter', shiftKey: true }, { key: 'Enter', isComposing: true }, { key: 'a' }].map(esEnvio), [true, false, false, false]);
+  });
+});
+
 describe('memoria: apuntes con origen y temas por proyecto', async () => {
   const { construirMemoria, repartirCorrecciones, extraerApuntes, partirApunte, dividirTemas, normalizarTexto } = await import('../panel/web/util.js');
   it('separa la regla, el porqué y la procedencia', () => {

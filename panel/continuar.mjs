@@ -109,20 +109,23 @@ export function planRetomar(sesion) {
   };
 }
 
-export function planNueva(ruta, tarea = '') {
+// Con «conLink: false» el texto va tal cual: una consulta general no necesita cargar la skill.
+export function planNueva(ruta, tarea = '', { conLink = true } = {}) {
   const limpia = String(tarea || '')
     .replace(/[\x00-\x1f\x7f]+/g, ' ')
     .replace(/"/g, '”')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/[\\\s]+$/, '');
-  const args = limpia ? [limpia.startsWith('/') ? limpia : `/link ${limpia}`] : [];
+    .replace(/[\\\s]+$/, '')
+    // Un guion al inicio se leería como una opción del programa y no como texto.
+    .replace(/^[-\s]+/, '');
+  const args = limpia ? [limpia.startsWith('/') || !conLink ? limpia : `/link ${limpia}`] : [];
   return {
     modo: 'nueva',
     cwd: ruta,
     args,
     descripcion: limpia
-      ? 'Abre una sesión nueva de Claude en el proyecto con la tarea indicada.'
+      ? 'Abre una sesión nueva de Claude con la tarea indicada.'
       : 'Abre una sesión nueva de Claude en el proyecto.',
   };
 }
