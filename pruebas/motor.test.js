@@ -108,7 +108,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal(codigo.status, 0, codigo.stderr);
     assert.doesNotMatch(codigo.stdout, /Revisar las pantallas/);
     assert.match(codigo.stdout, /1 de otros tipos de encargo, omitidas/);
-    assert.match(codigo.stdout, /\| codigo \| gemini-4-neon-high \| todavía no \|/);
+    assert.match(codigo.stdout, /\| codigo \| normal \| todas \| gemini-4-neon-high \| todavía no \|/);
     assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'interfaz').stdout, /Revisar las pantallas/);
     assert.match(correr('contexto', '--proyecto', 'app').stdout, /Revisar las pantallas/);
   });
@@ -244,6 +244,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
         '--proyecto', 'demo',
         '--titulo', titulo,
         '--tipo', 'codigo',
+        '--area', 'node',
         '--modelo', 'gemini-4-neon-high',
         '--instrucciones', fInstr,
       ], {
@@ -305,6 +306,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
       '--proyecto', 'demo',
       '--titulo', 'Caso ENOENT',
       '--tipo', 'codigo',
+      '--area', 'node',
       '--modelo', 'gemini-4-neon-high',
       '--instrucciones', fInstr,
     ], { env: envHijo, encoding: 'utf8', windowsHide: true });
@@ -347,5 +349,270 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const sinAnimacion = correrSaludo({ mensaje: 'Mensaje nuevo sin campo animacion' });
     assert.equal(sinAnimacion.animacion, null);
     assert.equal(sinAnimacion.mensaje, 'Mensaje nuevo sin campo animacion');
+  });
+
+  it('encargar exige --area válida y valida --nivel antes de crear carpetas o ramas, y guarda ambos en encargo.json', () => {
+    const repo = path.join(base, 'repo-area');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Area\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+
+    const fInstr = path.join(base, 'instr-area.md');
+    fs.writeFileSync(fInstr, '# Encargo con área\n\nTexto suficientemente largo para superar el mínimo de caracteres requerido por el motor de Link.\n');
+
+    const dEncargos = path.join(home, 'proyectos', 'demo', 'encargos');
+    const dTrabajo = path.join(home, 'trabajo');
+
+    // Sin --area falla sin crear nada.
+    const sinArea = correr('encargar', '--proyecto', 'demo', '--titulo', 'Sin area', '--tipo', 'codigo', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
+    assert.equal(sinArea.status, 1);
+    assert.match(sinArea.stderr, /--area/);
+    assert.deepEqual(fs.readdirSync(dEncargos), []);
+    assert.equal(fs.existsSync(dTrabajo), false);
+    assert.equal(git('branch', '--list', 'link/*').stdout.trim(), '');
+
+    // Con --area inválida o --nivel inválido tampoco crea nada.
+    const areaMala = correr('encargar', '--proyecto', 'demo', '--titulo', 'Area mala', '--tipo', 'codigo', '--area', 'backend', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
+    assert.equal(areaMala.status, 1);
+    assert.deepEqual(fs.readdirSync(dEncargos), []);
+
+    const nivelMalo = correr('encargar', '--proyecto', 'demo', '--titulo', 'Nivel malo', '--tipo', 'codigo', '--area', 'node', '--nivel', 'dificil', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
+    assert.equal(nivelMalo.status, 1);
+    assert.deepEqual(fs.readdirSync(dEncargos), []);
+
+    // Con --area válida (nivel por defecto normal) y con --nivel sencillo se guardan en encargo.json.
+    assert.equal(correr('encargar', '--proyecto', 'demo', '--titulo', 'Normal por defecto', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr).status, 0);
+    const e1 = JSON.parse(fs.readFileSync(path.join(dEncargos, 'demo-001', 'encargo.json'), 'utf8'));
+    assert.equal(e1.area, 'node');
+    assert.equal(e1.nivel, 'normal');
+
+    assert.equal(correr('encargar', '--proyecto', 'demo', '--titulo', 'Sencillo explícito', '--tipo', 'error', '--area', 'web', '--nivel', 'sencillo', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr).status, 0);
+    const e2 = JSON.parse(fs.readFileSync(path.join(dEncargos, 'demo-002', 'encargo.json'), 'utf8'));
+    assert.equal(e2.area, 'web');
+    assert.equal(e2.nivel, 'sencillo');
+  });
+
+  it('clasificar actualiza solo area y nivel sin tocar la sesión, registra clasificado y actualiza modelos.md y contexto', () => {
+    const repo = path.join(base, 'repo-clasificar');
+    fs.mkdirSync(repo, { recursive: true });
+    spawnSync('git', ['init', '-q', repo], { windowsHide: true });
+
+    const envConSesion = {
+      ...envHijo,
+      CLAUDE_CODE_SESSION_ID: '99999999-9999-4999-8999-999999999999',
+    };
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envConSesion, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+
+    // Encargo antiguo real: sin area ni nivel y con una sesión previa que NO debe alterarse.
+    const sesionOriginal = { id: '11111111-1111-4111-8111-111111111111', fecha: '2026-12-10T10:00:00.000Z' };
+    const fEnc1 = path.join(home, 'proyectos', 'demo', 'encargos', 'demo-001', 'encargo.json');
+    fs.mkdirSync(path.dirname(fEnc1), { recursive: true });
+    const encAntiguo = {
+      id: 'demo-001',
+      proyecto: 'demo',
+      titulo: 'Encargo antiguo cerrado',
+      tipo: 'codigo',
+      modeloInicial: 'gemini-4-neon-medium',
+      creado: '2026-12-10T09:00:00.000Z',
+      cerrado: '2026-12-10T10:00:00.000Z',
+      estado: 'integrado',
+      correcciones: 0,
+      sesion: sesionOriginal,
+      ejecuciones: [],
+    };
+    fs.writeFileSync(fEnc1, JSON.stringify(encAntiguo, null, 2));
+
+    const r1 = correr('clasificar', '--encargo', 'demo-001', '--area', 'node');
+    assert.equal(r1.status, 0, r1.stderr);
+    const tras1 = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.deepEqual(tras1, { ...encAntiguo, area: 'node' });
+
+    // Con --nivel lo establece; una llamada posterior sin --nivel conserva el que tenía.
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--area', 'node', '--nivel', 'sencillo').status, 0);
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--area', 'datos').status, 0);
+    const tras3 = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.equal(tras3.area, 'datos');
+    assert.equal(tras3.nivel, 'sencillo');
+    assert.deepEqual(tras3.sesion, sesionOriginal);
+
+    // Registro de eventos y modelos.md actualizado con las 6 columnas y la combinación cerrada.
+    const eventos = fs.readFileSync(path.join(home, 'registro.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const evClasif = eventos.filter((e) => e.evento === 'clasificado');
+    assert.equal(evClasif.length, 3);
+    assert.equal(evClasif.at(-1).encargo, 'demo-001');
+    assert.equal(evClasif.at(-1).area, 'datos');
+    assert.equal(evClasif.at(-1).nivel, 'sencillo');
+
+    const modelosMd = fs.readFileSync(path.join(home, 'modelos.md'), 'utf8');
+    assert.match(modelosMd, /\| Tipo \| Nivel \| Área \| Usar \| Probar uno más ligero \| Por qué \|/);
+    assert.match(modelosMd, /\| codigo \| normal \| todas \| gemini-4-neon-high \|/);
+    assert.match(modelosMd, /\| codigo \| sencillo \| datos \| gemini-4-neon-medium \| todavía no \| acertó a la primera 1 vez \|/);
+
+    // contexto: --area y --nivel requieren --tipo.
+    assert.equal(correr('contexto', '--proyecto', 'demo', '--area', 'datos').status, 1);
+    assert.equal(correr('contexto', '--proyecto', 'demo', '--nivel', 'sencillo').status, 1);
+    const ctxExacto = correr('contexto', '--proyecto', 'demo', '--tipo', 'codigo', '--area', 'datos', '--nivel', 'sencillo');
+    assert.equal(ctxExacto.status, 0, ctxExacto.stderr);
+    assert.match(ctxExacto.stdout, /\| codigo \| sencillo \| datos \| gemini-4-neon-medium \|/);
+    assert.doesNotMatch(ctxExacto.stdout, /\| codigo \| normal \| todas \|/);
+  });
+
+  it('leccion es global por defecto, exige --solo-aqui con --proyecto y avisa si hay parecida en otro proyecto', () => {
+    const repo = path.join(base, 'repo-lec');
+    fs.mkdirSync(repo, { recursive: true });
+    spawnSync('git', ['init', '-q', repo], { windowsHide: true });
+
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+
+    // Global por defecto (sin --global ni --proyecto) y --para con tipo y área mezclados.
+    const g1 = correr('leccion', '--tipo', 'error', '--texto', 'Cerrar conexiones colgadas antes de salir del proceso', '--para', 'error,node');
+    assert.equal(g1.status, 0, g1.stderr);
+    assert.match(fs.readFileSync(path.join(home, 'lecciones.md'), 'utf8'), /Cerrar conexiones.*#error, #node/);
+
+    // --global y --proyecto juntos: error.
+    const juntas = correr('leccion', '--global', '--proyecto', 'demo', '--solo-aqui', 'motivo', '--tipo', 'error', '--texto', 'Algo incompatible');
+    assert.equal(juntas.status, 1);
+
+    // --proyecto sin --solo-aqui: falla sugiriendo anotarla global con --para, sin escribir en el proyecto.
+    const sinSolo = correr('leccion', '--proyecto', 'demo', '--tipo', 'error', '--texto', 'Validar folio interno del esquema viejo en recepción');
+    assert.equal(sinSolo.status, 1);
+    assert.match(sinSolo.stderr, /--solo-aqui/);
+    assert.match(sinSolo.stderr, /global/i);
+    assert.match(sinSolo.stderr, /--para/);
+    assert.doesNotMatch(fs.readFileSync(path.join(home, 'proyectos', 'demo', 'lecciones.md'), 'utf8'), /folio interno/);
+
+    // --proyecto con --solo-aqui: guarda el motivo solo en registro.jsonl, no en lecciones.md.
+    const motivoExclusivo = 'depende de la tabla legacy exclusiva de demo';
+    const conSolo = correr('leccion', '--proyecto', 'demo', '--solo-aqui', motivoExclusivo, '--tipo', 'error', '--texto', 'Validar folio interno del esquema viejo en recepción');
+    assert.equal(conSolo.status, 0, conSolo.stderr);
+    const mdProy = fs.readFileSync(path.join(home, 'proyectos', 'demo', 'lecciones.md'), 'utf8');
+    assert.match(mdProy, /Validar folio interno/);
+    assert.equal(mdProy.includes(motivoExclusivo), false);
+
+    const eventos = fs.readFileSync(path.join(home, 'registro.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const evProy = eventos.find((e) => e.evento === 'leccion' && e.proyecto === 'demo');
+    assert.equal(evProy.motivo, motivoExclusivo);
+
+    // Una lección global parecida a la de otro proyecto avisa de cuál y de qué proyecto, sin bloquear.
+    const globalParecida = correr('leccion', '--tipo', 'error', '--texto', 'Antes de cerrar, validar folio interno del esquema viejo en recepción');
+    assert.equal(globalParecida.status, 0, globalParecida.stderr);
+    assert.match(globalParecida.stdout, /demo/);
+    assert.match(globalParecida.stdout, /Validar folio interno del esquema viejo/);
+    assert.match(fs.readFileSync(path.join(home, 'lecciones.md'), 'utf8'), /Antes de cerrar, validar folio interno/);
+
+    // archivar no cambia: sin --proyecto ni --global sigue fallando.
+    assert.equal(correr('archivar', '--texto', 'Cerrar conexiones', '--motivo', 'prueba').status, 1);
+  });
+
+  it('saludo guarda notas por proyecto, conserva otros proyectos y textos sueltos, vacía selectivamente y rechaza proyectos inexistentes', () => {
+    fs.mkdirSync(path.join(home, 'proyectos', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'app', 'proyecto.json'), JSON.stringify({ id: 'app', nombre: 'Mi App', ruta: base, verificaciones: [] }));
+    fs.mkdirSync(path.join(home, 'proyectos', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'web', 'proyecto.json'), JSON.stringify({ id: 'web', nombre: 'Portal Web', ruta: base, verificaciones: [] }));
+
+    // Estado inicial real con textos sueltos antiguos.
+    const fSaludo = path.join(home, 'saludo.json');
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      fecha: '2026-12-14T00:00:00.000Z',
+      mensaje: 'Inicial',
+      pendientes: ['Confirmar impresora y medida de las etiquetas'],
+      sugerencias: ['Sugerencia antigua suelta'],
+    }));
+
+    const fEntrada = path.join(base, 'bitacora.json');
+    const correrSaludo = (obj) => {
+      fs.writeFileSync(fEntrada, JSON.stringify(obj));
+      return spawnSync(process.execPath, [LINK_MJS, 'saludo', '--archivo', fEntrada], {
+        env: envHijo,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+    };
+
+    // 1. Guarda notas de app (con proyecto en la raíz) y conserva textos antiguos.
+    const rApp = correrSaludo({
+      proyecto: 'app',
+      pendientes: ['Configurar pagos'],
+      sugerencias: ['Activar caché'],
+    });
+    assert.equal(rApp.status, 0, rApp.stderr);
+    let actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.deepEqual(actual.pendientes, [
+      'Confirmar impresora y medida de las etiquetas',
+      { proyecto: 'app', texto: 'Configurar pagos' },
+    ]);
+    assert.deepEqual(actual.sugerencias, [
+      'Sugerencia antigua suelta',
+      { proyecto: 'app', texto: 'Activar caché' },
+    ]);
+
+    // 2. Guarda notas de web y general sin mandar sugerencias: conserva app, textos sueltos y todas las sugerencias.
+    const rMixto = correrSaludo({
+      pendientes: [
+        { proyecto: 'web', texto: 'Revisar portada' },
+        { proyecto: 'general', texto: 'Actualizar Node' },
+      ],
+    });
+    assert.equal(rMixto.status, 0, rMixto.stderr);
+    actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.deepEqual(actual.pendientes, [
+      'Confirmar impresora y medida de las etiquetas',
+      { proyecto: 'app', texto: 'Configurar pagos' },
+      { proyecto: 'web', texto: 'Revisar portada' },
+      { proyecto: 'general', texto: 'Actualizar Node' },
+    ]);
+    assert.equal(actual.sugerencias.length, 2);
+
+    // 3. Vacía solo los pendientes de app con {"proyecto":"app","pendientes":[]}; sus sugerencias y los demás proyectos siguen.
+    const rVaciar = correrSaludo({ proyecto: 'app', pendientes: [] });
+    assert.equal(rVaciar.status, 0, rVaciar.stderr);
+    actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.deepEqual(actual.pendientes, [
+      'Confirmar impresora y medida de las etiquetas',
+      { proyecto: 'web', texto: 'Revisar portada' },
+      { proyecto: 'general', texto: 'Actualizar Node' },
+    ]);
+    assert.deepEqual(actual.sugerencias, [
+      'Sugerencia antigua suelta',
+      { proyecto: 'app', texto: 'Activar caché' },
+    ]);
+
+    // 4. Límites por proyecto (6 pendientes y 4 sugerencias): recorta y avisa cuántas no se guardaron.
+    const rLimite = correrSaludo({
+      proyecto: 'app',
+      pendientes: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'],
+      sugerencias: ['s1', 's2', 's3', 's4', 's5'],
+    });
+    assert.equal(rLimite.status, 0, rLimite.stderr);
+    assert.match(rLimite.stdout, /2 pendiente/);
+    assert.match(rLimite.stdout, /1 sugerencia/);
+    actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.equal(actual.pendientes.filter((x) => x?.proyecto === 'app').length, 6);
+    assert.equal(actual.sugerencias.filter((x) => x?.proyecto === 'app').length, 4);
+
+    // 5. Proyecto faltante o inexistente falla y NO escribe nada en saludo.json.
+    const respaldo = fs.readFileSync(fSaludo, 'utf8');
+    const rInexistente = correrSaludo({ proyecto: 'fantasma', pendientes: ['No entra'] });
+    assert.equal(rInexistente.status, 1);
+    assert.match(rInexistente.stderr, /fantasma/);
+    assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo);
+
+    const rElemInexistente = correrSaludo({ pendientes: [{ proyecto: 'no-existe', texto: 'Tampoco' }] });
+    assert.equal(rElemInexistente.status, 1);
+    assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo);
+
+    const rSinProyecto = correrSaludo({ pendientes: ['Texto sin proyecto en raíz'] });
+    assert.equal(rSinProyecto.status, 1);
+    assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo);
   });
 });

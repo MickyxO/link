@@ -16,30 +16,33 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 - **Proyecto sin registrar:** ofrece registrarlo; sin registro no hay pruebas ni memoria.
 - **Consumo o avance:** `resumen [--proyecto id]`. Explica lo importante, no pegues la tabla cruda. Los tokens de caché leída cuestan mucho menos que los demás: no los sumes juntos. Orchestrator mezcla modelos y agy solo da el total.
 - **Panel:** si el usuario pide ver el panel, el tablero o "Link en pantalla", ejecuta `panel` y dale la URL `http://127.0.0.1:4777`. Es local; sus acciones son actualizar a mano los límites de Claude y abrir Claude en una terminal para continuar un encargo, retomar una sesión o empezar una nueva (aprobar, integrar y descartar se hacen por chat). Se instala como app desde el navegador (ícono de instalar en la barra de direcciones). Para que arranque con Windows, el usuario ejecuta en su propia terminal `node <carpeta de la skill>/scripts/link.mjs panel --al-iniciar` (`--quitar-inicio` lo revierte). `panel --detener` lo apaga.
-- **Bitácora del panel:** al terminar una sesión de trabajo con Link, deja tu mensaje para el inicio del panel. Si tienes `get_usage`, consulta primero los límites del plan de Claude y copia su `plan` dentro de `claude` (la ventana de 5 horas y la semanal), porque el panel no puede leerlos solo. Escribe un JSON con `mensaje` (2 o 3 frases: dónde quedamos y qué conviene hacer ahora), `enfoque` (proyecto y tema, corto), `animacion` (debe corresponder a lo que dice `mensaje`: `reposo` si todo está en orden, `esperando` si falta una respuesta o decisión del usuario, `festejando` si se acaba de terminar o integrar algo, `trabajando` si sigue un trabajo en curso, `preparando` si se está preparando el siguiente paso, `revisando` si se están revisando cambios, `mareado` si algo falló o necesita ayuda, `cansado` si queda poco límite), `pendientes` (lo que quedó a la mitad y no es un encargo: los encargos sin cerrar el panel ya los muestra) y `sugerencias` (máximo 4, útiles y concretas). Después ejecuta `saludo --archivo <json>`. Háblale al usuario de tú y con palabras sencillas.
+- **Bitácora del panel:** al terminar una sesión de trabajo con Link, deja tu mensaje para el inicio del panel. Si tienes `get_usage`, consulta primero los límites del plan de Claude y copia su `plan` dentro de `claude` (la ventana de 5 horas y la semanal), porque el panel no puede leerlos solo. Escribe un JSON con `mensaje` (2 o 3 frases: dónde quedamos y qué conviene hacer ahora), `enfoque` (proyecto y tema, corto), `animacion` (debe corresponder a lo que dice `mensaje`: `reposo` si todo está en orden, `esperando` si falta una respuesta o decisión del usuario, `festejando` si se acaba de terminar o integrar algo, `trabajando` si sigue un trabajo en curso, `preparando` si se está preparando el siguiente paso, `revisando` si se están revisando cambios, `mareado` si algo falló o necesita ayuda, `cansado` si queda poco límite), `pendientes` (máximo 6 por proyecto; lo que quedó a la mitad y no es un encargo: los encargos sin cerrar el panel ya los muestra) y `sugerencias` (máximo 4 por proyecto, útiles y concretas). Cada nota es `{ "proyecto": "id", "texto": "..." }` (`"general"` si no pertenece a uno solo), o un texto simple si el JSON lleva `"proyecto"` en la raíz; al guardar solo se reemplazan las notas de los proyectos mencionados y se conservan las de los demás (`{"proyecto":"id","pendientes":[]}` vacía solo ese proyecto). Después ejecuta `saludo --archivo <json>`. Háblale al usuario de tú y con palabras sencillas.
 
 ## Flujo
 
 ### 1. Analizar
-Ejecuta `contexto --proyecto id --tipo tipo` (tipos en el paso 2): trae solo las lecciones y modelos que vienen al caso, para no gastar tokens en el resto. Sin `--tipo` trae todo. Incluye lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
+Ejecuta `contexto --proyecto id --tipo tipo [--area area] [--nivel nivel]` (tipos, áreas y niveles en el paso 2): trae solo las lecciones y modelos que vienen al caso, para no gastar tokens en el resto. Sin `--tipo` trae todo. Incluye lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
 
 Gemini puede leer los archivos secretos del proyecto original (`.env` y similares): el usuario lo autorizó. Lo que no puede hacer es commit, push, merge ni publicar; eso ocurre solo después de tu aprobación.
 
 Los cambios sin commit del usuario no llegan a la copia aislada. Si el encargo depende de ellos, acuerda con el usuario qué hacer antes de seguir.
 
 ### 2. Encargar
-Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.md](references/encargo.md) y elige el modelo:
+Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.md](references/encargo.md) y elige tipo, área, nivel y modelo:
 
-| `--tipo` | Para | Modelo inicial |
-|---|---|---|
-| `mecanico` | textos, renombrar, ajustes pequeños | `gemini-4-hydrogen-medium` |
-| `pruebas` | agregar pruebas | `gemini-4-hydrogen-high` |
-| `interfaz` | pantallas y estilos | `gemini-4-neon-medium` |
-| `codigo` | lógica en uno o varios archivos | `gemini-4-neon-high` |
-| `error` | encontrar y corregir un fallo | `gemini-4-carbon-high` |
-| `funcionalidad` | algo completo de punta a punta | `gemini-pro-orchestrator-neon` |
+| `--tipo` | Para | Normal (inicial) | Sencillo (inicial) |
+|---|---|---|---|
+| `mecanico` | textos, renombrar, ajustes pequeños | `gemini-4-hydrogen-medium` | `gemini-4-hydrogen-low` |
+| `pruebas` | agregar pruebas | `gemini-4-hydrogen-high` | `gemini-4-hydrogen-medium` |
+| `interfaz` | pantallas y estilos | `gemini-4-neon-medium` | `gemini-4-hydrogen-high` |
+| `codigo` | lógica en uno o varios archivos | `gemini-4-neon-high` | `gemini-4-neon-medium` |
+| `error` | encontrar y corregir un fallo | `gemini-4-carbon-high` | `gemini-4-neon-medium` |
+| `funcionalidad` | algo completo de punta a punta | `gemini-pro-orchestrator-neon` | `gemini-4-carbon-high` |
 
-Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`, que se ajusta sola con los resultados. Tras 3 aciertos seguidos propone en "Probar uno más ligero" el escalón anterior. Pruébalo solo si el encargo es de bajo riesgo (pequeño, fácil de revisar y con pruebas); si no, usa el normal. Con 2 aciertos el ligero se adopta; si necesita correcciones, se vuelve al anterior y se esperan 5 aciertos antes de reintentar. Si el modelo en uso falla 2 veces seguidas, sube un escalón.
+- **`--area` (obligatoria):** `node` (servidor o scripts Node), `web` (pantallas de navegador), `movil` (app móvil), `datos` (SQL y migraciones) o `general` (varias a la vez). Para encargos anteriores sin área usa `clasificar --encargo id --area area [--nivel nivel]`.
+- **`--nivel` (opcional, `normal` por defecto):** usa `sencillo` solo cuando la causa sea conocida o el cambio esté acotado, toque pocos archivos y sea comprobable con pruebas; en duda, `normal`.
+
+Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`, que se ajusta sola por tipo, nivel y área con los resultados. Tras 3 aciertos seguidos propone en "Probar uno más ligero" el escalón anterior. Pruébalo solo si el encargo es de bajo riesgo (pequeño, fácil de revisar y con pruebas); si no, usa el normal. Con 2 aciertos el ligero se adopta; si necesita correcciones, se vuelve al anterior y se esperan 5 aciertos antes de reintentar. Si el modelo en uso falla 2 veces seguidas, sube un escalón.
 
 Link también mide qué modelo de Claude planeó cada encargo. Si `contexto` trae una recomendación sobre Claude, cuéntasela al usuario: el modelo de la sesión solo lo cambia él.
 
@@ -63,7 +66,7 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 `--pese-a` solo sirve si el usuario aceptó el bloqueo o comprobaste que es un falso positivo. `descartar` borra la copia: úsalo con permiso del usuario.
 
 ### 5. Aprender
-Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. Usa `--global` si aplica a cualquier proyecto y `--para interfaz,codigo` si solo sirve en ciertos tipos de encargo. Un encargo normal no deja lección.
+Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. La regla es **global por defecto** (sin `--proyecto`); usa `--para error,node` (tipos y áreas) si solo sirve en ciertos casos, y guárdala en el proyecto (`--proyecto id --solo-aqui "motivo"`) únicamente cuando dependa de algo propio de él que no pueda ocurrir en otro. Un encargo normal no deja lección.
 
 Mantén la lista corta, porque se lee en cada encargo. Si `leccion` avisa que se parece a otra, escribe una sola que cubra ambas y pasa `--reemplaza "parte de la anterior"`. Si una dejó de servir (ya hay una prueba que lo evita, cambió la herramienta), usa `archivar --texto "parte de la lección" --motivo "..."`. Nada se borra: queda en `lecciones-archivo.md`.
 

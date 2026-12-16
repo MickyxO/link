@@ -566,6 +566,125 @@ describe('inicio: límites, delegación y saludo', async () => {
     assert.equal(saludoPorHora(new Date(2026, 0, 1, 8)), 'Buenos días');
     assert.equal(saludoPorHora(new Date(2026, 0, 1, 23)), 'Buenas noches');
   });
+
+  it('normalizarNota resuelve objetos, textos sueltos, general, proyectos desconocidos y entradas vacías', async () => {
+    const { normalizarNota, crearVistaMando } = await import('../panel/web/mando.js');
+    const proyectos = [
+      { id: 'roomly', nombre: 'Roomly' },
+      { id: 'cerrajeria', nombre: 'Cerrajería JMG' },
+    ];
+
+    assert.deepEqual(
+      normalizarNota({ proyecto: 'roomly', texto: '  Revisar pasarela de pagos  ' }, proyectos),
+      { texto: 'Revisar pasarela de pagos', proyecto: 'Roomly' },
+    );
+    assert.deepEqual(
+      normalizarNota('Confirmar impresora y medida de las etiquetas', proyectos),
+      { texto: 'Confirmar impresora y medida de las etiquetas', proyecto: null },
+    );
+    assert.deepEqual(
+      normalizarNota({ proyecto: 'general', texto: 'Actualizar versión de Node' }, proyectos),
+      { texto: 'Actualizar versión de Node', proyecto: 'General' },
+    );
+    assert.deepEqual(
+      normalizarNota({ proyecto: 'viejo-app', texto: 'Respaldar base' }, proyectos),
+      { texto: 'Respaldar base', proyecto: 'viejo-app' },
+    );
+    assert.equal(normalizarNota('', proyectos), null);
+    assert.equal(normalizarNota('   ', proyectos), null);
+    assert.equal(normalizarNota({ proyecto: 'roomly', texto: '   ' }, proyectos), null);
+    assert.equal(normalizarNota(null, proyectos), null);
+
+    // Comprobación en DOM simulado: etiquetas <small>, textos sueltos sin <small>, numeración de sugerencias y repintado si cambia el nombre.
+    const docPrevio = globalThis.document;
+    const crearNodo = (tag) => ({
+      tag,
+      className: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      attrs: {},
+      children: [],
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { if (k === 'class') this.className = v; this.attrs[k] = v; },
+      removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+      contains() { return false; },
+      querySelector() { return null; },
+    });
+    const buscarClase = (n, cls) => {
+      if (!n || typeof n !== 'object') return null;
+      if (String(n.className || '').split(/\s+/).includes(cls)) return n;
+      for (const h of n.children || []) {
+        const r = buscarClase(h, cls);
+        if (r) return r;
+      }
+      return null;
+    };
+    const textosDe = (n) => {
+      if (!n || typeof n !== 'object') return [];
+      if (n.tipo === 'texto') return [n.textContent];
+      const propios = n.textContent ? [n.textContent] : [];
+      return [...propios, ...(n.children || []).flatMap(textosDe)];
+    };
+    globalThis.document = {
+      hidden: false,
+      activeElement: null,
+      createElement: crearNodo,
+      createElementNS: (_ns, tag) => crearNodo(tag),
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    try {
+      const vista = crearVistaMando({ abrirEncargo() {}, abrirProyecto() {}, abrirProyectoEnEncargos() {} });
+      const listaSigue = buscarClase(vista.elemento, 'sigue-lista');
+      const listaIdeas = buscarClase(vista.elemento, 'ideas-lista');
+
+      const bitacora = {
+        pendientes: [
+          'Confirmar impresora y medida de las etiquetas',
+          { proyecto: 'roomly', texto: 'Revisar pagos' },
+          { proyecto: 'general', texto: 'Actualizar Node' },
+        ],
+        sugerencias: [
+          { proyecto: 'roomly', texto: 'Agregar filtro mensual' },
+          'Sugerencia suelta antigua',
+        ],
+      };
+
+      vista.actualizar({ ahora: '2026-12-16T18:00:00Z', proyectos: [{ id: 'roomly', nombre: 'Roomly' }], bitacora, avisos: [], encargos: [] });
+      // Texto suelto antiguo no lleva <small>; objetos sí llevan <small> con el nombre visible.
+      const itemsSigue = listaSigue.children;
+      assert.equal(itemsSigue.length, 3);
+      assert.equal(buscarClase(itemsSigue[0], 'sigue-texto').children.some((c) => c.tag === 'small'), false);
+      assert.equal(buscarClase(itemsSigue[1], 'sigue-texto').children.find((c) => c.tag === 'small')?.textContent, 'Roomly');
+      assert.equal(buscarClase(itemsSigue[2], 'sigue-texto').children.find((c) => c.tag === 'small')?.textContent, 'General');
+
+      const itemsIdeas = listaIdeas.children;
+      assert.equal(itemsIdeas.length, 2);
+      assert.equal(buscarClase(itemsIdeas[0], 'idea-num').textContent, '01');
+      assert.equal(buscarClase(itemsIdeas[0], 'sigue-texto').children.find((c) => c.tag === 'small')?.textContent, 'Roomly');
+      assert.equal(buscarClase(itemsIdeas[1], 'idea-num').textContent, '02');
+      assert.equal(buscarClase(itemsIdeas[1], 'sigue-texto').children.some((c) => c.tag === 'small'), false);
+
+      // Si cambia el nombre del proyecto en estado.proyectos, la firma de cambio(...) lo detecta y repinta.
+      vista.actualizar({ ahora: '2026-12-16T18:00:00Z', proyectos: [{ id: 'roomly', nombre: 'Roomly App' }], bitacora, avisos: [], encargos: [] });
+      assert.equal(buscarClase(listaSigue.children[1], 'sigue-texto').children.find((c) => c.tag === 'small')?.textContent, 'Roomly App');
+      assert.equal(buscarClase(listaIdeas.children[0], 'sigue-texto').children.find((c) => c.tag === 'small')?.textContent, 'Roomly App');
+
+      // Ningún nodo muestra "null" ni "undefined".
+      for (const t of [...textosDe(listaSigue), ...textosDe(listaIdeas)]) {
+        assert.doesNotMatch(t, /\b(null|undefined)\b/);
+      }
+    } finally {
+      globalThis.document = docPrevio;
+    }
+  });
 });
 
 describe('inicio: resumen claro del último encargo', async () => {

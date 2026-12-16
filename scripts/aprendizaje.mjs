@@ -18,6 +18,22 @@ export const MODELO_INICIAL = {
   funcionalidad: 'gemini-pro-orchestrator-neon',
 };
 
+// Áreas de código: servidor/scripts Node, navegador, app móvil, SQL/migraciones o varias a la vez.
+export const AREAS = ['node', 'web', 'movil', 'datos', 'general'];
+
+// Niveles: sencillo cuando la causa es conocida o el cambio es acotado, en pocos archivos y comprobable con pruebas.
+export const NIVELES = ['sencillo', 'normal'];
+
+// Punto de partida para encargos de nivel sencillo.
+export const MODELO_SENCILLO = {
+  mecanico: 'gemini-4-hydrogen-low',
+  pruebas: 'gemini-4-hydrogen-medium',
+  interfaz: 'gemini-4-hydrogen-high',
+  codigo: 'gemini-4-neon-medium',
+  error: 'gemini-4-neon-medium',
+  funcionalidad: 'gemini-4-carbon-high',
+};
+
 const ACIERTOS_PARA_PROBAR = 3;
 const ACIERTOS_PARA_ADOPTAR = 2;
 const ESPERA_TRAS_FALLO = 5;
@@ -33,19 +49,27 @@ const cambioDeModelo = (e) => (e.ejecuciones || []).some((r) => !String(r.clase 
 
 // Recorre los encargos cerrados en orden y deduce el modelo adoptado y si toca probar uno más ligero.
 // No guarda estado propio: con los mismos encargos siempre da el mismo resultado.
-export function recomendarModelo(tipo, encargos) {
-  const inicial = MODELO_INICIAL[tipo];
-  if (!inicial) return null;
+export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal' } = {}) {
+  if (!NIVELES.includes(nivel)) return null;
+  const partida = (nivel === 'sencillo' ? MODELO_SENCILLO : MODELO_INICIAL)[tipo];
+  if (!partida) return null;
+
+  const delNivel = encargos
+    .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && cerrado(e) && !cambioDeModelo(e))
+    .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
+
+  const areaPedida = area || null;
+  const propios = areaPedida ? delNivel.filter((e) => e.area === areaPedida) : null;
+  const sinPropios = Boolean(areaPedida && !propios.length);
+  const historia = !areaPedida || sinPropios ? delNivel : propios;
+  const inicial = propios?.length && ESCALERA.includes(propios[0].modeloInicial) ? propios[0].modeloInicial : partida;
+
   let i = ESCALERA.indexOf(inicial);
   let racha = 0;
   let fallos = 0;
   let aciertosPrueba = 0;
   let meta = ACIERTOS_PARA_PROBAR;
   let motivo = 'punto de partida, todavía sin resultados suficientes';
-
-  const historia = encargos
-    .filter((e) => e.tipo === tipo && cerrado(e) && !cambioDeModelo(e))
-    .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
 
   for (const e of historia) {
     const bien = aLaPrimera(e);
@@ -71,7 +95,8 @@ export function recomendarModelo(tipo, encargos) {
     }
   }
   const probar = i > 0 && (racha >= meta || aciertosPrueba > 0) ? ESCALERA[i - 1] : null;
-  return { tipo, modelo: ESCALERA[i], probar, motivo };
+  if (sinPropios) motivo += `; todavía sin resultados propios en ${areaPedida}`;
+  return { tipo, area: areaPedida, nivel, modelo: ESCALERA[i], probar, motivo };
 }
 
 const pesoClaude = (m) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((x) => String(m).includes(x));
@@ -125,11 +150,17 @@ export function tiposDeLeccion(texto) {
   return [...procedencia.matchAll(/#([a-z]+)/g)].map((m) => m[1]);
 }
 
-export function filtrarLecciones(texto, tipo) {
+export function filtrarLecciones(texto, tipo, area = null) {
   const partes = separarLecciones(texto);
   const queda = (p) => {
-    const tipos = p.leccion ? tiposDeLeccion(p.texto) : [];
-    return !tipos.length || tipos.includes(tipo);
+    if (!p.leccion) return true;
+    const etiquetas = tiposDeLeccion(p.texto);
+    if (!etiquetas.length) return true;
+    const tipos = etiquetas.filter((x) => Object.hasOwn(MODELO_INICIAL, x));
+    const areas = etiquetas.filter((x) => AREAS.includes(x));
+    const okTipo = !tipo || !tipos.length || tipos.includes(tipo);
+    const okArea = !area || area === 'general' || !areas.length || areas.includes(area);
+    return okTipo && okArea;
   };
   return { texto: unirLecciones(partes.filter(queda)).trim(), omitidas: partes.filter((p) => !queda(p)).length };
 }

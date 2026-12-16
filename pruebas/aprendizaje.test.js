@@ -74,3 +74,128 @@ describe('lecciones vigentes', () => {
     assert.equal(leccionesParecidas('Comprobar en el código que el pendiente siga abierto', hay).length, 0);
   });
 });
+
+describe('aprendizaje por área y nivel y filtro combinado de lecciones', async () => {
+  const { AREAS, NIVELES, MODELO_INICIAL, MODELO_SENCILLO } = await import('../scripts/aprendizaje.mjs');
+
+  it('exporta AREAS, NIVELES y MODELO_SENCILLO y mantiene separado el nivel sencillo del normal', () => {
+    assert.deepEqual(AREAS, ['node', 'web', 'movil', 'datos', 'general']);
+    assert.deepEqual(NIVELES, ['sencillo', 'normal']);
+    assert.deepEqual(MODELO_SENCILLO, {
+      mecanico: 'gemini-4-hydrogen-low',
+      pruebas: 'gemini-4-hydrogen-medium',
+      interfaz: 'gemini-4-hydrogen-high',
+      codigo: 'gemini-4-neon-medium',
+      error: 'gemini-4-neon-medium',
+      funcionalidad: 'gemini-4-carbon-high',
+    });
+    assert.equal(recomendarModelo('codigo', [], { nivel: 'inventado' }), null);
+
+    // Encargos reales antiguos (sin area ni nivel) cuentan como normal y nunca se mezclan con sencillo.
+    const antiguos = varios(3, ALTO, true);
+    const rNormal = recomendarModelo('codigo', antiguos);
+    assert.equal(rNormal.modelo, ALTO);
+    assert.equal(rNormal.probar, MEDIO);
+    assert.equal(rNormal.area, null);
+    assert.equal(rNormal.nivel, 'normal');
+
+    const rSencilloVacio = recomendarModelo('codigo', antiguos, { nivel: 'sencillo' });
+    assert.equal(rSencilloVacio.modelo, MEDIO);
+    assert.equal(rSencilloVacio.probar, null);
+    assert.equal(rSencilloVacio.area, null);
+    assert.equal(rSencilloVacio.nivel, 'sencillo');
+    assert.match(rSencilloVacio.motivo, /punto de partida/);
+
+    // Fallos en sencillo suben el modelo de sencillo sin alterar el nivel normal.
+    const conFallosSencillos = [
+      ...antiguos,
+      ...varios(2, 'gemini-4-neon-medium', false, { area: 'node', nivel: 'sencillo' }),
+    ];
+    const rSencilloSubio = recomendarModelo('codigo', conFallosSencillos, { nivel: 'sencillo' });
+    assert.equal(rSencilloSubio.modelo, ALTO);
+    assert.equal(recomendarModelo('codigo', conFallosSencillos).probar, MEDIO);
+  });
+
+  it('área sin datos propios usa la recomendación general del nivel y lo indica en el motivo', () => {
+    const historia = [
+      // Antiguos sin área + otra área (web): 3 aciertos seguidos en normal.
+      ...varios(2, ALTO, true),
+      cerrar(ALTO, true, { area: 'web', nivel: 'normal' }),
+      // Encargos en node que NO son utilizables (abierto o con cambio de modelo).
+      cerrar(MEDIO, true, { area: 'node', nivel: 'normal', estado: 'por-revisar' }),
+      cerrar(ALTO, true, { area: 'node', nivel: 'normal', ejecuciones: [{ clase: 'encargo', modelo: ALTO }, { clase: 'continuacion', modelo: MEDIO }] }),
+    ];
+
+    const general = recomendarModelo('codigo', historia, { nivel: 'normal' });
+    const sinDatosNode = recomendarModelo('codigo', historia, { area: 'node', nivel: 'normal' });
+    assert.equal(sinDatosNode.modelo, general.modelo);
+    assert.equal(sinDatosNode.probar, general.probar);
+    assert.equal(sinDatosNode.area, 'node');
+    assert.equal(sinDatosNode.nivel, 'normal');
+    assert.equal(sinDatosNode.motivo, `${general.motivo}; todavía sin resultados propios en node`);
+  });
+
+  it('área con datos usa solo los suyos y arranca en el modeloInicial del primero', () => {
+    const historia = [
+      // En general / web falló neon-high dos veces y subió a carbon-high.
+      ...varios(2, ALTO, false),
+      ...varios(2, ALTO, false, { area: 'web', nivel: 'normal' }),
+      // En node se empezó directamente con neon-medium y acertó 3 veces seguidas.
+      ...varios(3, MEDIO, true, { area: 'node', nivel: 'normal' }),
+    ];
+
+    const rWeb = recomendarModelo('codigo', historia, { area: 'web', nivel: 'normal' });
+    assert.equal(rWeb.modelo, 'gemini-4-carbon-high');
+
+    const rNode = recomendarModelo('codigo', historia, { area: 'node', nivel: 'normal' });
+    assert.equal(rNode.area, 'node');
+    assert.equal(rNode.nivel, 'normal');
+    assert.equal(rNode.modelo, MEDIO);
+    assert.equal(rNode.probar, 'gemini-4-neon-low');
+    assert.doesNotMatch(rNode.motivo, /todavía sin resultados propios/);
+
+    // Si el primer encargo del área tiene un modelo fuera de ESCALERA, arranca en el punto de partida del nivel.
+    const raro = [cerrar('modelo-externo', true, { area: 'datos', nivel: 'sencillo' })];
+    const rDatos = recomendarModelo('error', raro, { area: 'datos', nivel: 'sencillo' });
+    assert.equal(rDatos.modelo, MODELO_SENCILLO.error);
+    assert.equal(MODELO_INICIAL.error, 'gemini-4-carbon-high');
+  });
+
+  it('filtra lecciones por tipo y área combinados, respetando general y sin etiquetas', () => {
+    const md = [
+      '# Lecciones',
+      '',
+      '- [error] Siempre aplica sin etiquetas (2026-12-15, link-001)',
+      '- [error] Solo fallos de cualquier área (2026-12-15, #error)',
+      '- [error] Cualquier tipo pero solo en Node (2026-12-15, #node)',
+      '- [error] Fallo específico de Node (2026-12-15, #error, #node)',
+      '- [error] Fallo específico de Web (2026-12-15, #error, #web)',
+    ].join('\n');
+
+    // Con tipo error y área node: oculta la de #web.
+    const rErrorNode = filtrarLecciones(md, 'error', 'node');
+    assert.equal(rErrorNode.omitidas, 1);
+    assert.match(rErrorNode.texto, /Siempre aplica/);
+    assert.match(rErrorNode.texto, /Solo fallos/);
+    assert.match(rErrorNode.texto, /solo en Node/);
+    assert.match(rErrorNode.texto, /específico de Node/);
+    assert.doesNotMatch(rErrorNode.texto, /específico de Web/);
+
+    // Con tipo codigo y área node: oculta las 3 etiquetadas con #error.
+    const rCodigoNode = filtrarLecciones(md, 'codigo', 'node');
+    assert.equal(rCodigoNode.omitidas, 3);
+    assert.match(rCodigoNode.texto, /Siempre aplica/);
+    assert.match(rCodigoNode.texto, /solo en Node/);
+    assert.doesNotMatch(rCodigoNode.texto, /Solo fallos/);
+
+    // Sin área o con área general: las etiquetas de área no ocultan nada.
+    const rSinArea = filtrarLecciones(md, 'error');
+    assert.equal(rSinArea.omitidas, 0);
+    assert.match(rSinArea.texto, /específico de Web/);
+
+    const rGeneral = filtrarLecciones(md, 'error', 'general');
+    assert.equal(rGeneral.omitidas, 0);
+    assert.match(rGeneral.texto, /específico de Node/);
+    assert.match(rGeneral.texto, /específico de Web/);
+  });
+});

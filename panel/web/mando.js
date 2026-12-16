@@ -95,6 +95,23 @@ export function nivelUso(usado) {
   return 'normal';
 }
 
+export function normalizarNota(nota, proyectos = []) {
+  if (typeof nota === 'string') {
+    const texto = nota.trim();
+    return texto ? { texto, proyecto: null } : null;
+  }
+  if (!nota || typeof nota !== 'object' || Array.isArray(nota)) return null;
+  const texto = typeof nota.texto === 'string' ? nota.texto.trim() : '';
+  if (!texto) return null;
+  const id = typeof nota.proyecto === 'string' ? nota.proyecto.trim() : '';
+  if (!id) return { texto, proyecto: null };
+  if (id === 'general') return { texto, proyecto: 'General' };
+  const lista = Array.isArray(proyectos) ? proyectos : [];
+  const p = lista.find((x) => x?.id === id);
+  const nombre = typeof p?.nombre === 'string' && p.nombre.trim() ? p.nombre.trim() : id;
+  return { texto, proyecto: nombre };
+}
+
 
 // ---------- Logos (trazos simples, solo para identificar a cada proveedor) ----------
 
@@ -364,9 +381,14 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   }
 
   function pintarSigue(estado) {
+    const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
     const avisos = Array.isArray(estado?.avisos) ? estado.avisos : [];
-    const notas = Array.isArray(estado?.bitacora?.pendientes) ? estado.bitacora.pendientes : [];
-    const ideas = Array.isArray(estado?.bitacora?.sugerencias) ? estado.bitacora.sugerencias : [];
+    const notas = (Array.isArray(estado?.bitacora?.pendientes) ? estado.bitacora.pendientes : [])
+      .map((n) => normalizarNota(n, proyectos))
+      .filter(Boolean);
+    const ideas = (Array.isArray(estado?.bitacora?.sugerencias) ? estado.bitacora.sugerencias : [])
+      .map((n) => normalizarNota(n, proyectos))
+      .filter(Boolean);
     if (cambio('sigue', [avisos, notas])) {
       limpiar(listaSigue);
       for (const a of avisos) {
@@ -386,7 +408,10 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
         listaSigue.append(el('li', {},
           el('div', { className: 'sigue-item sigue-nota' },
             el('span', { className: 'sigue-punto', 'aria-hidden': 'true' }),
-            el('span', { className: 'sigue-texto', text: n }),
+            el('span', { className: 'sigue-texto' },
+              el('span', { text: n.texto }),
+              n.proyecto ? el('small', { text: n.proyecto }) : false,
+            ),
           ),
         ));
       }
@@ -394,9 +419,12 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     }
     if (cambio('ideas', ideas)) {
       limpiar(listaIdeas);
-      ideas.forEach((t, i) => listaIdeas.append(el('li', { className: 'idea' },
+      ideas.forEach((n, i) => listaIdeas.append(el('li', { className: 'idea' },
         el('span', { className: 'idea-num cifras', text: String(i + 1).padStart(2, '0') }),
-        el('span', { text: t }),
+        el('span', { className: 'sigue-texto' },
+          el('span', { text: n.texto }),
+          n.proyecto ? el('small', { text: n.proyecto }) : false,
+        ),
       )));
       if (!ideas.length) listaIdeas.append(el('li', { className: 'vacio', text: 'Link anotará aquí sus sugerencias al terminar cada sesión.' }));
     }

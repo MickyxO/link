@@ -798,6 +798,16 @@ body {
   gap: 8px;
 }
 
+.sigue-item,
+.idea {
+  min-width: 0;
+}
+
+.sigue-texto > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .espera-vacio {
   display: flex;
   align-items: center;

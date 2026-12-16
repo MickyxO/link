@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude } from './datos.mjs';
-import { MODELO_INICIAL, recomendarModelo, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -52,6 +52,9 @@ function args(lista) {
 }
 const pedir = (o, k) => (typeof o[k] === 'string' && o[k].trim() ? o[k] : fallar(`Falta --${k}`));
 const lista = (v) => (v === undefined ? [] : [].concat(v));
+const validarTipo = (t) => (Object.hasOwn(MODELO_INICIAL, t) ? t : fallar(`--tipo no reconoce "${t}". Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`));
+const validarArea = (a) => (AREAS.includes(a) ? a : fallar(`--area no reconoce "${a}". Áreas: ${AREAS.join(', ')}`));
+const validarNivel = (n) => (NIVELES.includes(n) ? n : fallar(`--nivel no reconoce "${n}". Niveles: ${NIVELES.join(', ')}`));
 
 function git(cwd, a, { tolerar = false, crudo = false } = {}) {
   const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true });
@@ -302,6 +305,11 @@ function dejarInstrucciones(x, archivo, nombre) {
 
 async function encargar(o) {
   const p = proyecto(pedir(o, 'proyecto'));
+  const titulo = pedir(o, 'titulo');
+  const tipo = validarTipo(pedir(o, 'tipo'));
+  const area = validarArea(pedir(o, 'area'));
+  const nivel = o.nivel === undefined ? 'normal' : validarNivel(pedir(o, 'nivel'));
+  const modeloInicial = pedir(o, 'modelo');
   const instrucciones = pedir(o, 'instrucciones');
   if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
@@ -310,7 +318,7 @@ async function encargar(o) {
   const num = Math.max(0, ...fs.readdirSync(d0).map((x) => Number(/(\d+)$/.exec(x)?.[1] || 0))) + 1;
   const id = `${p.id}-${String(num).padStart(3, '0')}`;
   const e = {
-    id, proyecto: p.id, titulo: pedir(o, 'titulo'), tipo: pedir(o, 'tipo'), modeloInicial: pedir(o, 'modelo'), creado: ahora(),
+    id, proyecto: p.id, titulo, tipo, area, nivel, modeloInicial, creado: ahora(),
     base: git(p.ruta, ['rev-parse', 'HEAD']), ramaDestino, rama: `link/${id}`, copia: path.join(CASA, 'trabajo', id),
     estado: 'preparando', correcciones: 0, ejecuciones: [], revisiones: [],
   };
@@ -337,6 +345,18 @@ async function encargar(o) {
   const rotas = Object.entries(e.lineaBase).filter(([, b]) => !b.ok).map(([k]) => k);
   if (rotas.length) console.log(`AVISO: ya fallaban antes del cambio: ${rotas.join(', ')}`);
   await trabajar(x, 'encargo', e.modeloInicial, 'Lee completo el archivo .link/encargo.md y realiza el encargo que describe, de principio a fin. Lee también CLAUDE.md si existe: son las reglas del proyecto. Para listar, buscar y leer usa solo tus herramientas de archivos: cualquier comando de terminal que no esté autorizado en el encargo (ls, dir, Get-ChildItem, cat, grep...) corta tu turno.');
+}
+
+function clasificar(o) {
+  const { d, e, p } = ubicar(pedir(o, 'encargo'));
+  const area = validarArea(pedir(o, 'area'));
+  const nivel = o.nivel === undefined ? null : validarNivel(pedir(o, 'nivel'));
+  e.area = area;
+  if (nivel !== null) e.nivel = nivel;
+  guardarJson(path.join(d, 'encargo.json'), e);
+  registrarEvento({ evento: 'clasificado', proyecto: p.id, encargo: e.id, area: e.area, nivel: e.nivel || 'normal' });
+  actualizarModelos();
+  console.log(`Encargo ${e.id} clasificado: área ${e.area}, nivel ${e.nivel || 'normal'}.`);
 }
 
 async function corregir(o) {
@@ -505,12 +525,20 @@ function guardarArchivadas(f, retiradas, motivo) {
 }
 
 function leccion(o) {
+  if (o.global && o.proyecto !== undefined) fallar('No uses --global y --proyecto juntos.');
+  const esGlobal = o.proyecto === undefined;
+  const p = esGlobal ? null : proyecto(pedir(o, 'proyecto'));
+  const soloAqui = esGlobal
+    ? null
+    : (typeof o['solo-aqui'] === 'string' && o['solo-aqui'].trim()
+      ? o['solo-aqui'].replace(/\s+/g, ' ').trim()
+      : fallar('Con --proyecto falta --solo-aqui "motivo" que explique por qué no puede pasar en otro proyecto. Si puede ocurrir en otros, anótala global (sin --proyecto) y usa --para.'));
   const texto = pedir(o, 'texto').replace(/\s+/g, ' ').trim();
   const tipo = ['error', 'acierto'].includes(o.tipo) ? o.tipo : fallar('--tipo debe ser error o acierto');
-  const para = o.para === undefined ? [] : pedir(o, 'para').split(',').map((x) => x.trim()).filter(Boolean);
-  const raros = para.filter((x) => !Object.hasOwn(MODELO_INICIAL, x));
-  if (raros.length) fallar(`--para no reconoce: ${raros.join(', ')}. Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`);
-  const f = archivoLecciones(o);
+  const para = o.para === undefined ? [] : [...new Set(pedir(o, 'para').split(',').map((x) => x.trim()).filter(Boolean))];
+  const raros = para.filter((x) => !Object.hasOwn(MODELO_INICIAL, x) && !AREAS.includes(x));
+  if (raros.length) fallar(`--para no reconoce: ${raros.join(', ')}. Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}. Áreas: ${AREAS.join(', ')}`);
+  const f = esGlobal ? path.join(CASA, 'lecciones.md') : path.join(dirProyecto(p.id), 'lecciones.md');
   const previo = leerTexto(f, '# Lecciones\n\n');
   const partes = separarLecciones(previo);
   const retiradas = [...new Set(lista(o.reemplaza).map((x) => (typeof x === 'string' ? buscarLeccion(partes, x) : fallar('Falta el texto de --reemplaza'))))];
@@ -518,10 +546,18 @@ function leccion(o) {
   if (quedan.some((x) => x.leccion && x.texto.includes(texto))) return console.log('Esa lección ya estaba anotada.');
   const parecidas = o.forzar ? [] : leccionesParecidas(texto, quedan.filter((x) => x.leccion).map((x) => x.texto));
   if (parecidas.length) fallar(`Se parece a:\n${parecidas.join('\n')}\nÚnelas en una sola con --reemplaza "parte de la anterior", o usa --forzar si de verdad son distintas.`);
+  if (esGlobal) {
+    for (const pid of idsProyectos()) {
+      const deProyecto = separarLecciones(leerTexto(path.join(dirProyecto(pid), 'lecciones.md'))).filter((x) => x.leccion).map((x) => x.texto);
+      const parecidasProy = [...new Set([...deProyecto.filter((x) => x.includes(texto)), ...leccionesParecidas(texto, deProyecto)])];
+      if (parecidasProy.length) console.log(`AVISO: en el proyecto "${pid}" hay lección(es) parecida(s):\n${parecidasProy.join('\n')}`);
+    }
+  }
+  fs.mkdirSync(path.dirname(f), { recursive: true });
   if (retiradas.length) guardarArchivadas(f, retiradas, 'unida en una lección nueva');
   const origen = [ahora().slice(0, 10), typeof o.encargo === 'string' && o.encargo, ...para.map((x) => `#${x}`)].filter(Boolean).join(', ');
   fs.writeFileSync(f, `${unirLecciones(quedan).trimEnd()}\n\n- [${tipo}] ${texto} (${origen})\n`.replace(/(\n- .*)\n\n(?=- )/g, '$1\n'));
-  registrarEvento({ evento: 'leccion', proyecto: o.global ? null : o.proyecto, tipo, texto });
+  registrarEvento({ evento: 'leccion', proyecto: esGlobal ? null : p.id, tipo, texto, ...(soloAqui ? { motivo: soloAqui } : {}) });
   const n = quedan.filter((x) => x.leccion).length + 1;
   console.log(`Anotada en ${f} (${n} vigentes${retiradas.length ? `, ${retiradas.length} archivada(s)` : ''}).${n > 20 ? ' Son muchas: une las parecidas y archiva las que ya no sirvan.' : ''}`);
 }
@@ -548,17 +584,62 @@ function saludo(o) {
   const f = pedir(o, 'archivo');
   let d;
   try { d = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { fallar(`No se pudo leer ${f}: ${e.message}`); }
+  if (!d || typeof d !== 'object' || Array.isArray(d)) fallar(`${f} debe contener un objeto JSON.`);
   const texto = (v, max = 400) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null);
-  const textos = (v) => (Array.isArray(v) ? v.map((x) => texto(x, 240)).filter(Boolean).slice(0, 6) : []);
+  const registrados = new Set(idsProyectos());
+  const validarProyectoNota = (v) => {
+    const id = typeof v === 'string' ? v.trim() : '';
+    if (!id) fallar('Cada pendiente o sugerencia debe indicar su proyecto (en el elemento o en "proyecto" de la raíz).');
+    if (id !== 'general' && !registrados.has(id)) {
+      fallar(`El proyecto "${id}" no está registrado. Registrados: ${[...registrados].join(', ') || 'ninguno'} (o usa "general").`);
+    }
+    return id;
+  };
+  const proyectoRaiz = d.proyecto === undefined ? null : validarProyectoNota(d.proyecto);
+  const fusionarNotas = (campo, entrada, anteriores, tope) => {
+    const base = Array.isArray(anteriores) ? anteriores : [];
+    if (entrada === undefined) return { lista: base, omitidas: 0 };
+    if (!Array.isArray(entrada)) fallar(`"${campo}" debe ser un arreglo.`);
+    const mencionados = new Set(proyectoRaiz ? [proyectoRaiz] : []);
+    const cuenta = new Map();
+    const nuevas = [];
+    let omitidas = 0;
+    for (const item of entrada) {
+      let pid;
+      let crudo;
+      if (typeof item === 'string') {
+        if (!proyectoRaiz) validarProyectoNota('');
+        pid = proyectoRaiz;
+        crudo = item;
+      } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+        pid = item.proyecto !== undefined ? validarProyectoNota(item.proyecto) : (proyectoRaiz || validarProyectoNota(''));
+        if (item.texto !== undefined && typeof item.texto !== 'string') fallar(`El texto de cada elemento en "${campo}" debe ser texto.`);
+        crudo = item.texto ?? '';
+      } else {
+        fallar(`Cada elemento de "${campo}" debe ser { "proyecto", "texto" } o un texto con "proyecto" en la raíz.`);
+      }
+      mencionados.add(pid);
+      const limpio = texto(crudo, 240);
+      if (!limpio) continue;
+      const n = (cuenta.get(pid) || 0) + 1;
+      cuenta.set(pid, n);
+      if (n <= tope) nuevas.push({ proyecto: pid, texto: limpio });
+      else omitidas++;
+    }
+    const conservadas = base.filter((x) => !(x && typeof x === 'object' && mencionados.has(x.proyecto)));
+    return { lista: [...conservadas, ...nuevas], omitidas };
+  };
   const anim = typeof d.animacion === 'string' ? d.animacion.trim() : '';
   const previo = leerJson(path.join(CASA, 'saludo.json'), {});
+  const pend = fusionarNotas('pendientes', d.pendientes, previo.pendientes, 6);
+  const sug = fusionarNotas('sugerencias', d.sugerencias, previo.sugerencias, 4);
   const nuevo = {
     fecha: ahora(),
     mensaje: texto(d.mensaje, 600) ?? previo.mensaje ?? null,
     enfoque: texto(d.enfoque, 120) ?? previo.enfoque ?? null,
     animacion: ANIMACIONES_SALUDO.has(anim) ? anim : null,
-    pendientes: d.pendientes ? textos(d.pendientes) : previo.pendientes || [],
-    sugerencias: d.sugerencias ? textos(d.sugerencias) : previo.sugerencias || [],
+    pendientes: pend.lista,
+    sugerencias: sug.lista,
     claude: previo.claude || null,
   };
   const ventanas = Array.isArray(d.claude?.windows) ? d.claude.windows : Array.isArray(d.claude?.ventanas) ? d.claude.ventanas : null;
@@ -574,6 +655,11 @@ function saludo(o) {
     };
   }
   guardarJson(path.join(CASA, 'saludo.json'), nuevo);
+  const sobrantes = [
+    pend.omitidas ? `${pend.omitidas} pendiente(s) (máximo 6 por proyecto)` : '',
+    sug.omitidas ? `${sug.omitidas} sugerencia(s) (máximo 4 por proyecto)` : '',
+  ].filter(Boolean);
+  if (sobrantes.length) console.log(`AVISO: no se guardaron ${sobrantes.join(' y ')}.`);
   console.log(`Bitácora actualizada: ${nuevo.pendientes.length} pendientes, ${nuevo.sugerencias.length} sugerencias${nuevo.claude ? ', límites de Claude guardados' : ''}.`);
 }
 
@@ -581,15 +667,38 @@ const todosLosEncargos = () => idsProyectos().flatMap(encargosDe);
 const tablaMd = (cabecera, filas) => [`| ${cabecera.join(' | ')} |`, `|${'---|'.repeat(cabecera.length)}`, ...filas.map((x) => `| ${x.join(' | ')} |`)].join('\n');
 
 // Resultados medidos y lo que se concluye de ellos, de un solo tipo o de todos.
-function informeModelos(soloTipo = null) {
+function informeModelos(soloTipo = null, { area = null, nivel = null } = {}) {
   const encargos = todosLosEncargos();
   const tipos = Object.keys(MODELO_INICIAL).filter((t) => !soloTipo || t === soloTipo);
+  const cerradosConArea = encargos.filter((e) => ['aprobado', 'integrado'].includes(e.estado) && e.area);
+  const ordenNivel = (n) => (n === 'normal' ? 0 : 1);
+  const recomendaciones = [];
+  for (const t of tipos) {
+    if (area) {
+      recomendaciones.push(recomendarModelo(t, encargos, { area, nivel: nivel || 'normal' }));
+    } else {
+      recomendaciones.push(recomendarModelo(t, encargos, { area: null, nivel: nivel || 'normal' }));
+      const vistos = new Set();
+      const pares = [];
+      for (const e of cerradosConArea) {
+        const n = e.nivel || 'normal';
+        if (e.tipo !== t || (nivel && n !== nivel)) continue;
+        const k = `${n}|${e.area}`;
+        if (!vistos.has(k)) { vistos.add(k); pares.push({ nivel: n, area: e.area }); }
+      }
+      pares.sort((a, b) => ordenNivel(a.nivel) - ordenNivel(b.nivel) || AREAS.indexOf(a.area) - AREAS.indexOf(b.area) || a.area.localeCompare(b.area));
+      for (const par of pares) recomendaciones.push(recomendarModelo(t, encargos, par));
+    }
+  }
   const medidos = estadisticas().filter((x) => !soloTipo || x.tipo === soloTipo);
   const claude = estadisticasClaude(encargos).filter((x) => !soloTipo || x.tipo === soloTipo);
   const consejos = tipos.map((t) => [t, sugerirClaude(t, encargos)]).filter(([, c]) => c);
   return [
     '### Modelo de Gemini que conviene ahora',
-    tablaMd(['Tipo', 'Usar', 'Probar uno más ligero', 'Por qué'], tipos.map((t) => recomendarModelo(t, encargos)).map((r) => [r.tipo, r.modelo, r.probar || 'todavía no', r.motivo])),
+    tablaMd(
+      ['Tipo', 'Nivel', 'Área', 'Usar', 'Probar uno más ligero', 'Por qué'],
+      recomendaciones.filter(Boolean).map((r) => [r.tipo, r.nivel, r.area || 'todas', r.modelo, r.probar || 'todavía no', r.motivo]),
+    ),
     '### Resultados medidos de Gemini',
     medidos.length ? tablaMd(['Tipo', 'Modelo inicial', 'Encargos', 'A la primera', 'Correcciones', 'Terminó Claude', 'Entrada/encargo', 'Salida/encargo', 'Seg/encargo'],
       medidos.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.correcciones, x.claude, miles(x.entrada / x.n), miles(x.salida / x.n), Math.round(x.segundos / x.n)])) : 'Todavía no hay encargos cerrados.',
@@ -611,13 +720,15 @@ function actualizarModelos() {
 function contexto(o) {
   const p = proyecto(pedir(o, 'proyecto'));
   const d = dirProyecto(p.id);
-  const tipo = o.tipo === undefined ? null : pedir(o, 'tipo');
-  if (tipo && !Object.hasOwn(MODELO_INICIAL, tipo)) fallar(`--tipo no reconoce "${tipo}". Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`);
+  const tipo = o.tipo === undefined ? null : validarTipo(pedir(o, 'tipo'));
+  if ((o.area !== undefined || o.nivel !== undefined) && !tipo) fallar('--area y --nivel solo se pueden usar junto con --tipo.');
+  const area = o.area === undefined ? null : validarArea(pedir(o, 'area'));
+  const nivel = o.nivel === undefined ? null : validarNivel(pedir(o, 'nivel'));
   actualizarModelos();
   // Con --tipo solo se leen las lecciones que vienen al caso: menos tokens en cada encargo.
   const mostrarLecciones = (t, f) => {
     if (!tipo) return mostrar(t, f);
-    const r = filtrarLecciones(leerTexto(f), tipo);
+    const r = filtrarLecciones(leerTexto(f), tipo, area);
     console.log(`\n##### ${t} (${f})\n${r.texto || '(vacío)'}${r.omitidas ? `\n(${r.omitidas} de otros tipos de encargo, omitidas)` : ''}`);
   };
   const mostrar = (t, f) => console.log(`\n##### ${t} (${f})\n${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : '(vacío)'}`);
@@ -630,7 +741,7 @@ function contexto(o) {
   mostrarLecciones('Lecciones del proyecto', path.join(d, 'lecciones.md'));
   mostrar('Decisiones', path.join(d, 'decisiones.md'));
   if (!tipo) return mostrar('Modelos', path.join(CASA, 'modelos.md'));
-  console.log(`\n##### Modelos para ${tipo}\n${informeModelos(tipo)}`);
+  console.log(`\n##### Modelos para ${[tipo, nivel, area].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel })}`);
   const observaciones = leerTexto(path.join(CASA, 'modelos.md')).split('## Observaciones')[1]?.trim();
   if (observaciones) console.log(`\nObservaciones:\n${observaciones}`);
 }
@@ -745,8 +856,9 @@ function diagnostico() {
 
 const AYUDA = `Comandos de Link
   registrar  --id --ruta [--nombre] [--verificar nombre=comando]... [--enlazar node_modules]... [--instalar comando]... [--permitir comando]...
-  contexto   --proyecto [--tipo]                                 (con --tipo, solo las lecciones y modelos de ese tipo)
-  encargar   --proyecto --titulo --tipo --modelo --instrucciones archivo.md [--instalar]
+  contexto   --proyecto [--tipo [--area] [--nivel]]              (con --tipo, solo las lecciones y modelos que aplican)
+  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar]
+  clasificar --encargo --area [--nivel normal|sencillo]          (clasifica un encargo existente sin alterar su sesión)
   revisar    --encargo
   corregir   --encargo --instrucciones archivo.md [--modelo]     (máximo ${MAX_CORRECCIONES})
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
@@ -754,14 +866,14 @@ const AYUDA = `Comandos de Link
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo
-  leccion    (--proyecto | --global) --tipo error|acierto --texto [--encargo] [--para interfaz,codigo] [--reemplaza "parte de otra"]... [--forzar]
+  leccion    [--global | --proyecto --solo-aqui motivo] --tipo error|acierto --texto [--encargo] [--para tipo,area] [--reemplaza "parte de otra"]... [--forzar]
   archivar   (--proyecto | --global) --texto "parte de la lección" --motivo
   resumen    [--proyecto] [--json]
-  saludo     --archivo bitacora.json   ({mensaje, enfoque, pendientes[], sugerencias[], claude:{plan, windows[]}})
+  saludo     --archivo bitacora.json   ({proyecto?, mensaje, enfoque, animacion?, pendientes[{proyecto,texto}], sugerencias[{proyecto,texto}], claude:{plan, windows[]}})
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, diagnostico };
+const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));
