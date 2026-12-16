@@ -305,10 +305,10 @@ describe('funciones puras de la interfaz web de Link', () => {
   });
 
   it('devuelve los textos exactos de espera, verbos de herramientas y cuota Gemini', () => {
-    assert.equal(textoEspera('integrar'), 'Ya está aprobado. Solo falta tu sí para integrarlo al proyecto.');
-    assert.equal(textoEspera('revisar'), 'Gemini terminó. Falta que Claude lo revise.');
-    assert.equal(textoEspera('continuar'), 'Se detuvo a la mitad. Puedes continuarlo con Claude.');
-    assert.equal(textoEspera('claude'), 'Gemini no lo logró en dos intentos; lo termina Claude.');
+    assert.equal(textoEspera('integrar'), 'Ya quedó. ¿Lo paso a tu proyecto?');
+    assert.equal(textoEspera('revisar'), 'Gemini ya acabó. Me toca revisarlo.');
+    assert.equal(textoEspera('continuar'), 'Se quedó a la mitad. Si quieres, lo retomamos.');
+    assert.equal(textoEspera('claude'), 'A Gemini no le salió, así que lo termino yo.');
     assert.equal(textoEspera(null), null);
     assert.equal(textoEspera('otro'), null);
 
@@ -697,7 +697,7 @@ describe('inicio: resumen claro del último encargo', async () => {
         verificaciones: [{ nombre: 'pruebas', ok: true }, { nombre: 'lint', ok: false, pasabaAntes: false }] }],
     });
     assert.match(r.frase, /trabajó 1 min 17 s y lo entregó a la primera/);
-    assert.match(r.frase, /integrado/);
+    assert.match(r.frase, /está en tu proyecto/);
     assert.ok(r.etapas.every((e) => e.estado === 'hecho'));
     assert.deepEqual(r.archivos.map((a) => a.cambio), ['nuevo', 'modificado']);
     assert.deepEqual(r.pruebas.map((p) => p.estado), ['pasa', 'ya-fallaba']);
@@ -707,7 +707,7 @@ describe('inicio: resumen claro del último encargo', async () => {
     const r = resumirUltimoEncargo({ estado: 'aprobado', correcciones: 1, ejecuciones: [{ segundos: 30 }, { segundos: 30 }] });
     assert.equal(r.etapas.find((e) => e.estado === 'actual').nombre, 'Aprobado');
     assert.match(r.frase, /con 1 corrección de Claude/);
-    assert.match(r.frase, /falta tu sí/);
+    assert.match(r.frase, /¿Lo paso a tu proyecto\?/);
     assert.deepEqual(r.archivos, []);
     assert.doesNotMatch(r.frase, /undefined|null|NaN/);
     assert.equal(resumirUltimoEncargo(null), null);
@@ -747,7 +747,7 @@ describe('inicio: recorrido del encargo', async () => {
     const r = resumirUltimoEncargo({ estado: 'aprobado', correcciones: 0, ejecuciones: [{ segundos: 77 }],
       revisiones: [{ verificaciones: [{ nombre: 'pruebas', ok: true }, { nombre: 'sintaxis', ok: true }] }] });
     assert.equal(r.hechas, 3);
-    assert.deepEqual(r.etapas.map((e) => e.detalle), ['Listo', 'Tardó 1 min 17 s', '2 comprobaciones', 'Espera tu sí', 'Pendiente']);
+    assert.deepEqual(r.etapas.map((e) => e.detalle), ['Listo', 'Tardó 1 min 17 s', '2 comprobaciones', '¿Lo integro?', 'Pendiente']);
   });
 });
 

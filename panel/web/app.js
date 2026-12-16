@@ -1,7 +1,8 @@
 // Punto de entrada del panel de Link: barra superior, enrutador por hash y sondeo incremental.
 import { el, limpiar, crearIcono } from './dom.js';
 import { formatearHora } from './util.js';
-import { crearVistaMando } from './mando.js';
+import { crearVistaMando, construirLimites } from './mando.js';
+import { elegirAnimacion, crearAsomado } from './animacion.js';
 import { crearVistaProyectos } from './proyectos.js';
 import { crearVistaConsumo } from './consumo.js';
 import { crearVistaEncargos } from './encargos.js';
@@ -98,6 +99,8 @@ function iniciarApp() {
   const conexionEl = el('span', { className: 'telemetria-conexion' });
   const medicionEl = el('span', { className: 'telemetria-medicion cifras', text: 'Sin medir' });
 
+  const asomado = crearAsomado();
+
   const cabecera = el('header', { className: 'barra-superior' },
     el('div', { className: 'barra-izquierda' },
       el('a', { href: '#/mando', className: 'marca-link', 'aria-label': 'Link, ir al inicio' },
@@ -106,6 +109,7 @@ function iniciarApp() {
       ),
       nav,
     ),
+    asomado.elemento,
     el('div', { className: 'barra-telemetria' },
       conexionEl,
       medicionEl,
@@ -202,8 +206,18 @@ function iniciarApp() {
     }
   }
 
+  function actualizarAsomadoBarra() {
+    const ahoraMs = Date.parse(ultimoEstado?.ahora || '') || Date.now();
+    const anim = elegirAnimacion(ultimoEstado, {
+      conectado,
+      limites: construirLimites(ultimoEstado, ahoraMs),
+    });
+    asomado.actualizar(anim);
+  }
+
   function reflejarEstadoEnVistas() {
     actualizarTelemetriaBarra();
+    actualizarAsomadoBarra();
     vistaMando.actualizar(ultimoEstado, { conectado });
     vistaProyectos.actualizar(ultimoEstado, { conectado });
     vistaConsumo.actualizar(ultimoEstado);
@@ -373,6 +387,7 @@ function iniciarApp() {
     for (const [id, nodo] of Object.entries(vistas)) {
       nodo.hidden = id !== rutaActual.vista;
     }
+    asomado.mostrar(rutaActual.vista !== 'mando');
     if (rutaActual.vista !== 'mando') {
       vistaMando.finalizarArranque();
     }
@@ -429,6 +444,7 @@ function iniciarApp() {
   }, 1000);
 
   actualizarTelemetriaBarra();
+  actualizarAsomadoBarra();
   aplicarRuta();
   cargarEstado();
   programarRegistro();

@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { elegirAnimacion } from '../panel/web/animacion.js';
+import { elegirAnimacion, miradaHacia, crearAsomado } from '../panel/web/animacion.js';
+import { ESTADOS } from '../panel/web/personaje.js';
+import { ANCHO_ASOMADO, ALTO_ASOMADO, ESTADOS_ASOMADO, cuadroAsomado } from '../panel/web/asomado.js';
 
 describe('elegirAnimacion', () => {
   it('caso 1: sin conexión devuelve mareado con su propio mensaje para el globo', () => {
@@ -15,8 +17,8 @@ describe('elegirAnimacion', () => {
       elegirAnimacion(estado, { conectado: false }),
       {
         id: 'mareado',
-        texto: 'Sin conexión con el panel',
-        mensaje: 'Perdí la conexión con el panel. Sigo intentando; si no vuelve, ábrelo otra vez con el ícono de Link.',
+        texto: 'Perdí la conexión',
+        mensaje: 'Perdí la conexión con el panel. Sigo intentando; si no regreso, ábreme otra vez con el ícono de Link.',
       },
     );
   });
@@ -39,13 +41,13 @@ describe('elegirAnimacion', () => {
     ];
     assert.deepEqual(
       elegirAnimacion(
-        { mensaje: { mensaje: 'Todo tranquilo.', animacion: 'reposo', etiqueta: 'Todo en orden' } },
+        { mensaje: { mensaje: 'Todo tranquilo.', animacion: 'reposo', etiqueta: 'Todo bien por aquí' } },
         { limites: limites5h },
       ),
       {
         id: 'cansado',
-        texto: 'Queda poco límite',
-        mensaje: 'Voy despacio: Claude ya usó 92% de su límite de 5 horas.',
+        texto: 'Ya nos queda poco límite',
+        mensaje: 'Vamos con calma: Claude ya usó 92% de su límite de 5 horas.',
       },
     );
 
@@ -55,13 +57,13 @@ describe('elegirAnimacion', () => {
     ];
     assert.deepEqual(
       elegirAnimacion(
-        { mensaje: { mensaje: 'Zzz… Mientras descanso, te dejo lo último: Listo.', animacion: 'dormido', etiqueta: 'Descansando' } },
+        { mensaje: { mensaje: 'Ando descansando. Lo último que hicimos: Listo.', animacion: 'dormido', etiqueta: 'Aquí ando si me necesitas' } },
         { limites: limitesSemana },
       ),
       {
         id: 'cansado',
-        texto: 'Queda poco límite',
-        mensaje: 'Voy despacio: Gemini ya usó 96% de su límite semanal.',
+        texto: 'Ya nos queda poco límite',
+        mensaje: 'Vamos con calma: Gemini ya usó 96% de su límite semanal.',
       },
     );
 
@@ -70,8 +72,8 @@ describe('elegirAnimacion', () => {
       elegirAnimacion({ mensaje: null }, { limites: limites5h }),
       {
         id: 'cansado',
-        texto: 'Queda poco límite',
-        mensaje: 'Voy despacio: Claude ya usó 92% de su límite de 5 horas.',
+        texto: 'Ya nos queda poco límite',
+        mensaje: 'Vamos con calma: Claude ya usó 92% de su límite de 5 horas.',
       },
     );
   });
@@ -146,29 +148,29 @@ describe('elegirAnimacion', () => {
   it('caso 5: sin animación válida cae a reposo conservando el texto si existe', () => {
     assert.deepEqual(
       elegirAnimacion({ mensaje: { mensaje: 'Nota suelta.', animacion: 'entrada' } }),
-      { id: 'reposo', texto: 'Todo en orden', mensaje: 'Nota suelta.' },
+      { id: 'reposo', texto: 'Todo bien por aquí', mensaje: 'Nota suelta.' },
     );
     assert.deepEqual(
       elegirAnimacion({ mensaje: { mensaje: 'Otra nota.', animacion: 'desconocida' } }),
-      { id: 'reposo', texto: 'Todo en orden', mensaje: 'Otra nota.' },
+      { id: 'reposo', texto: 'Todo bien por aquí', mensaje: 'Otra nota.' },
     );
     assert.deepEqual(
       elegirAnimacion({ mensaje: null }),
-      { id: 'reposo', texto: 'Todo en orden', mensaje: null },
+      { id: 'reposo', texto: 'Todo bien por aquí', mensaje: null },
     );
   });
 
   it('tolera datos ausentes, tipos inválidos y listas que no sean arreglos', () => {
     assert.deepEqual(
       elegirAnimacion({ mensaje: 'no-es-objeto' }, { limites: 'no-es-arreglo' }),
-      { id: 'reposo', texto: 'Todo en orden', mensaje: null },
+      { id: 'reposo', texto: 'Todo bien por aquí', mensaje: null },
     );
     assert.deepEqual(
       elegirAnimacion(
         { mensaje: { animacion: 'revisando', etiqueta: '', mensaje: '   ' } },
         { limites: [null, { usado: NaN }, { usado: '99' }] },
       ),
-      { id: 'revisando', texto: 'Claude está revisando', mensaje: null },
+      { id: 'revisando', texto: 'Le estoy echando un ojo', mensaje: null },
     );
   });
 });
@@ -258,7 +260,7 @@ describe('crearVistaMando: sincronización de héroe, etiqueta y globo', async (
 
       // 2. Se pierde la conexión conservando ultimoEstado: mensaje propio, enfoque y firma ocultos.
       vista.actualizar(baseEstado, { conectado: false });
-      assert.equal(estadoPersonaje.textContent, 'Sin conexión con el panel');
+      assert.equal(estadoPersonaje.textContent, 'Perdí la conexión');
       assert.match(globoMensaje.textContent, /Perdí la conexión con el panel/);
       assert.equal(enfoque.hidden, true);
       assert.equal(firma.hidden, true);
@@ -274,8 +276,8 @@ describe('crearVistaMando: sincronización de héroe, etiqueta y globo', async (
         },
       };
       vista.actualizar(conLimiteAlto, { conectado: true });
-      assert.equal(estadoPersonaje.textContent, 'Queda poco límite');
-      assert.equal(globoMensaje.textContent, 'Voy despacio: Claude ya usó 92% de su límite de 5 horas.');
+      assert.equal(estadoPersonaje.textContent, 'Ya nos queda poco límite');
+      assert.equal(globoMensaje.textContent, 'Vamos con calma: Claude ya usó 92% de su límite de 5 horas.');
       assert.equal(enfoque.hidden, true);
       assert.equal(firma.hidden, true);
 
@@ -285,6 +287,113 @@ describe('crearVistaMando: sincronización de héroe, etiqueta y globo', async (
       assert.equal(globoMensaje.textContent, 'Seguimos con Link.');
       assert.equal(enfoque.hidden, false);
       assert.equal(firma.hidden, false);
+    } finally {
+      globalThis.document = docPrevio;
+    }
+  });
+});
+
+describe('miradaHacia', () => {
+  const rect = { left: 100, top: 200, width: 184, height: 80 };
+  const cx = rect.left + rect.width * 0.49;
+  const cy = rect.top + rect.height * 0.6;
+
+  it('devuelve [0, 0] aprox. en el centro de los ojos', () => {
+    const [x, y] = miradaHacia(rect, { x: cx, y: cy });
+    assert.ok(Math.abs(x) < 1e-9);
+    assert.ok(Math.abs(y) < 1e-9);
+  });
+
+  it('limita el largo a 2.6 cuando el cursor está lejos y respeta direcciones', () => {
+    const der = miradaHacia(rect, { x: cx + 300, y: cy });
+    assert.ok(Math.abs(der[0] - 2.6) < 1e-9);
+    assert.ok(Math.abs(der[1]) < 1e-9);
+
+    const izq = miradaHacia(rect, { x: cx - 300, y: cy });
+    assert.ok(Math.abs(izq[0] + 2.6) < 1e-9);
+    assert.ok(Math.abs(izq[1]) < 1e-9);
+
+    const abajo = miradaHacia(rect, { x: cx, y: cy + 300 });
+    assert.ok(Math.abs(abajo[0]) < 1e-9);
+    assert.ok(Math.abs(abajo[1] - 2.6) < 1e-9);
+
+    const arriba = miradaHacia(rect, { x: cx, y: cy - 300 });
+    assert.ok(Math.abs(arriba[0]) < 1e-9);
+    assert.ok(Math.abs(arriba[1] + 2.6) < 1e-9);
+
+    const diag = miradaHacia(rect, { x: cx + 200, y: cy - 200 });
+    assert.ok(diag[0] > 0 && diag[1] < 0);
+    assert.ok(Math.abs(Math.hypot(diag[0], diag[1]) - 2.6) < 1e-9);
+  });
+});
+
+describe('asomado: cobertura de estados y cuadros', () => {
+  it('todos los ids de ESTADOS existen en ESTADOS_ASOMADO y cada cuadro mide 92x40 con valores 0-4', () => {
+    assert.equal(ANCHO_ASOMADO, 92);
+    assert.equal(ALTO_ASOMADO, 40);
+    for (const id of Object.keys(ESTADOS)) {
+      assert.ok(Object.hasOwn(ESTADOS_ASOMADO, id), `Falta estado ${id} en ESTADOS_ASOMADO`);
+      const buf = cuadroAsomado(id, 0);
+      assert.equal(buf.length, 92 * 40);
+      for (let i = 0; i < buf.length; i++) {
+        assert.ok(buf[i] >= 0 && buf[i] <= 4, `Valor fuera de rango en ${id}[${i}]: ${buf[i]}`);
+      }
+    }
+  });
+});
+
+describe('crearAsomado en DOM simulado', () => {
+  it('empieza oculto, actualizar cambia texto y aria-label, e id desconocido no falla', () => {
+    const docPrevio = globalThis.document;
+    const crearNodo = (tag) => ({
+      tag,
+      className: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      attrs: {},
+      children: [],
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { if (k === 'class') this.className = v; this.attrs[k] = v; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+      append(...items) { this.children.push(...items); },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    globalThis.document = {
+      hidden: false,
+      createElement: crearNodo,
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    try {
+      const asomado = crearAsomado();
+      assert.equal(asomado.elemento.hidden, true);
+      assert.equal(asomado.elemento.attrs.href, '#/mando');
+
+      const textoEl = asomado.elemento.children.find((h) => h.className === 'asomado-texto');
+      assert.ok(textoEl);
+
+      asomado.actualizar({ id: 'trabajando', texto: 'Estoy en eso', mensaje: 'Gemini ya está en eso.' });
+      assert.equal(textoEl.textContent, 'Estoy en eso');
+      assert.equal(asomado.elemento.attrs['aria-label'], 'Link: Estoy en eso. Ir a Inicio');
+      assert.equal(asomado.elemento.attrs.title, 'Gemini ya está en eso.');
+
+      // Sin mensaje elimina title; id desconocido no falla.
+      asomado.actualizar({ id: 'inexistente', texto: 'Todo bien por aquí', mensaje: null });
+      assert.equal(textoEl.textContent, 'Todo bien por aquí');
+      assert.equal(asomado.elemento.attrs['aria-label'], 'Link: Todo bien por aquí. Ir a Inicio');
+      assert.equal(asomado.elemento.attrs.title, undefined);
+
+      asomado.mostrar(true);
+      assert.equal(asomado.elemento.hidden, false);
+      asomado.mostrar(false);
+      assert.equal(asomado.elemento.hidden, true);
+      asomado.detener();
     } finally {
       globalThis.document = docPrevio;
     }

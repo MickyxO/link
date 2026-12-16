@@ -72,7 +72,7 @@ export function resumirUltimoEncargo(d, { vivo = false, avance = undefined } = {
     'Preparando',
     numCorreccion > 0 ? 'Corrigiendo ahora' : 'Programando ahora',
     'Revisando ahora',
-    'Espera tu sí',
+    '¿Lo integro?',
     'Integrando',
   ];
   const etapas = ETAPAS.map((nombre, i) => {
@@ -91,19 +91,19 @@ export function resumirUltimoEncargo(d, { vivo = false, avance = undefined } = {
       : `Gemini (${modelo}) está programando ahora mismo; lleva `;
     frase = `${frasePrefijo}${formatearDuracion(segundosIntento)}.`;
   } else if (d.estado === 'interrumpido' || d.estado === 'trabajando') {
-    frase = `Gemini se detuvo a la mitad tras ${formatearDuracion(segundos)}. Se puede continuar.`;
+    frase = `Gemini se quedó a la mitad después de ${formatearDuracion(segundos)}. Si quieres, lo retomamos.`;
   } else if (d.estado === 'descartado') {
-    frase = 'Claude lo descartó: el resultado no servía.';
+    frase = 'Lo descartamos: el resultado no servía.';
   } else if (d.estado === 'fallo-preparacion') {
-    frase = 'No se pudo preparar la copia del proyecto para trabajar.';
+    frase = 'No pude preparar la copia del proyecto.';
   } else {
     const intento = correcciones === 0 ? 'a la primera' : `con ${correcciones} ${correcciones > 1 ? 'correcciones' : 'corrección'} de Claude`;
     const cierre = {
-      'por-revisar': 'Falta que Claude lo revise.',
-      revisado: 'Claude lo revisó y falta su veredicto.',
-      claude: 'Gemini no lo logró en dos intentos: lo termina Claude.',
-      aprobado: 'Claude lo aprobó; falta tu sí para integrarlo al proyecto.',
-      integrado: 'Claude lo aprobó y ya está integrado en el proyecto.',
+      'por-revisar': 'Me toca revisarlo.',
+      revisado: 'Ya lo probé; me falta decidir si lo apruebo.',
+      claude: 'No le salió, así que lo termino yo.',
+      aprobado: 'Ya lo revisé y quedó bien. ¿Lo paso a tu proyecto?',
+      integrado: 'Ya lo revisé y está en tu proyecto.',
     }[d.estado] || '';
     frase = `Gemini (${modelo}) trabajó ${formatearDuracion(segundos)} y lo entregó ${intento}. ${cierre}`.trim();
   }

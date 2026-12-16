@@ -415,7 +415,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
           ),
         ));
       }
-      if (!avisos.length && !notas.length) listaSigue.append(el('li', { className: 'vacio', text: 'Nada quedó a la mitad.' }));
+      if (!avisos.length && !notas.length) listaSigue.append(el('li', { className: 'vacio', text: 'No hay nada pendiente.' }));
     }
     if (cambio('ideas', ideas)) {
       limpiar(listaIdeas);
@@ -426,7 +426,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
           n.proyecto ? el('small', { text: n.proyecto }) : false,
         ),
       )));
-      if (!ideas.length) listaIdeas.append(el('li', { className: 'vacio', text: 'Link anotará aquí sus sugerencias al terminar cada sesión.' }));
+      if (!ideas.length) listaIdeas.append(el('li', { className: 'vacio', text: 'Aquí te dejaré mis sugerencias cuando terminemos algo.' }));
     }
   }
 

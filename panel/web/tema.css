@@ -123,6 +123,134 @@ body {
 
 .telemetria-ok { color: var(--verde); }
 
+/* Link asomado en la barra superior (visible fuera de Inicio) */
+.asomado {
+  display: flex;
+  align-items: center;
+  height: 70px;
+  min-width: 380px;
+  padding-right: 24px;
+  border: 2px solid var(--linea);
+  border-radius: var(--radio-chico);
+  background: var(--panel);
+  color: var(--texto);
+  text-decoration: none;
+  transition: border-color 0.15s ease;
+}
+
+.asomado:hover {
+  border-color: var(--linea-activa);
+}
+
+.asomado:focus-visible {
+  border-color: var(--acento-fuerte);
+}
+
+.asomado[hidden] {
+  display: none;
+}
+
+.asomado-canvas {
+  display: block;
+  width: 184px;
+  height: 80px;
+  flex: none;
+  align-self: flex-start;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.asomado-texto {
+  margin-left: 10px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: normal;
+}
+
+@media (min-width: 1000px) and (max-width: 1439px) {
+  .asomado {
+    min-width: 0;
+    padding-right: 0;
+  }
+
+  .asomado-texto {
+    display: none;
+  }
+}
+
+@media (min-width: 1000px) and (max-width: 1199px) {
+  .asomado:not([hidden]) ~ .barra-telemetria .telemetria-medicion,
+  .asomado:not([hidden]) ~ .barra-telemetria .telemetria-dato {
+    display: none;
+  }
+}
+
+@media (min-width: 720px) and (max-width: 999px) {
+  .barra-superior:has(.asomado:not([hidden])) .barra-izquierda {
+    flex-basis: 100%;
+  }
+
+  .asomado {
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: calc(100% - 340px);
+  }
+}
+
+@media (max-width: 719px) {
+  .barra-superior:has(.asomado:not([hidden])) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .barra-izquierda {
+    display: contents;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .marca-link {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+    padding: 5px 8px;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .marca-nombre {
+    display: none;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .asomado {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    height: 53px;
+    padding-right: 10px;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .asomado-canvas {
+    width: 138px;
+    height: 60px;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .asomado-texto {
+    font-size: 13px;
+    line-height: 1.25;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .barra-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .barra-superior:has(.asomado:not([hidden])) .barra-telemetria {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+}
+
 /* ---------- Superficies: estilo pixelado con bordes rectos de 2px ---------- */
 .panel,
 .tarjeta {

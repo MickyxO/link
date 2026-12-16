@@ -538,18 +538,18 @@ function construirEstado(estadoFondo) {
 const TREINTA_MIN_MS = 30 * 60 * 1000;
 const TRES_MIN_MS = 3 * 60 * 1000;
 const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
-const PREFIJO_DORMIDO = 'Zzz… Mientras descanso, te dejo lo último: ';
+const PREFIJO_DORMIDO = 'Ando descansando. Lo último que hicimos: ';
 
 const ETIQUETAS_BITACORA = Object.freeze({
-  reposo: 'Todo en orden',
-  esperando: 'Hace falta tu sí',
-  revisando: 'Claude está revisando',
-  preparando: 'Preparando un job',
-  trabajando: 'Trabajando',
-  festejando: '¡Listo!',
-  mareado: 'Algo necesita ayuda',
-  cansado: 'Queda poco límite',
-  dormido: 'Descansando',
+  reposo: 'Todo bien por aquí',
+  esperando: '¿Qué dices?',
+  revisando: 'Le estoy echando un ojo',
+  preparando: 'Preparando todo',
+  trabajando: 'Estoy en eso',
+  festejando: '¡Listo, ya quedó!',
+  mareado: 'Algo se atoró',
+  cansado: 'Ya nos queda poco límite',
+  dormido: 'Aquí ando si me necesitas',
 });
 
 function msDeFecha(fecha) {
@@ -605,38 +605,38 @@ function textoDeEncargo(e, vivo, proyectos) {
 
   if (vivo) {
     return correcciones > 0
-      ? `Encontré detalles en «${titulo}» y Gemini los está corrigiendo en ${proyectoNombre} (corrección ${correcciones}).`
-      : `Gemini está programando «${titulo}» en ${proyectoNombre} con ${modelo}. Cuando termine, lo reviso.`;
+      ? `Le encontré unos detalles a «${titulo}» de ${proyectoNombre} y Gemini ya los está arreglando (corrección ${correcciones}).`
+      : `Gemini ya está con «${titulo}» de ${proyectoNombre}, usando ${modelo}. Cuando acabe, lo reviso.`;
   }
 
   switch (e.estado) {
     case 'preparando':
       return `Estoy preparando una copia aparte de ${proyectoNombre} para «${titulo}». Tu proyecto no se toca.`;
     case 'por-revisar':
-      return `Gemini terminó «${titulo}» en ${proyectoNombre}. Ahora me toca revisarlo.`;
+      return `Gemini ya acabó «${titulo}» de ${proyectoNombre}. Ahora me toca revisarlo.`;
     case 'revisado':
-      return `Ya pasé las comprobaciones de «${titulo}» en ${proyectoNombre}. Estoy leyendo los cambios para decidir si los apruebo.`;
+      return `«${titulo}» de ${proyectoNombre} ya pasó las pruebas. Estoy leyendo los cambios con calma antes de aprobarlo.`;
     case 'interrumpido':
     case 'trabajando':
-      return `«${titulo}» se detuvo a la mitad en ${proyectoNombre}. Se puede continuar desde donde quedó.`;
+      return `«${titulo}» de ${proyectoNombre} se quedó a la mitad. Si quieres, lo retomamos donde iba.`;
     case 'claude':
-      return `Gemini no logró «${titulo}» con sus correcciones. Lo estoy terminando yo.`;
+      return `A Gemini no le salió «${titulo}» de ${proyectoNombre}, así que lo estoy terminando yo.`;
     case 'aprobado':
-      return `Terminé de revisar «${titulo}» en ${proyectoNombre} y quedó aprobado. Solo falta tu sí para pasarlo a tu proyecto.`;
+      return `Ya revisé «${titulo}» de ${proyectoNombre} y quedó bien. ¿Lo paso a tu proyecto?`;
     case 'integrado': {
       const cierre = e.resueltoPor === 'claude'
         ? 'Lo terminé yo.'
         : correcciones === 0
-          ? 'Gemini lo hizo bien a la primera.'
+          ? 'Salió a la primera.'
           : correcciones === 1
-            ? 'Necesitó 1 corrección.'
-            : `Necesitó ${correcciones} correcciones.`;
-      return `Listo: «${titulo}» ya está en ${proyectoNombre}. ${cierre}`;
+            ? 'Le hicimos 1 corrección.'
+            : `Le hicimos ${correcciones} correcciones.`;
+      return `Listo, «${titulo}» ya está en ${proyectoNombre}. ${cierre}`;
     }
     case 'descartado':
-      return `Descartamos «${titulo}» en ${proyectoNombre}. Tu proyecto quedó igual.`;
+      return `Dejamos «${titulo}» fuera de ${proyectoNombre}. Tu proyecto quedó igual.`;
     case 'fallo-preparacion':
-      return `No pude preparar la copia de ${proyectoNombre} para «${titulo}». Tu proyecto quedó igual.`;
+      return `No pude preparar la copia de ${proyectoNombre} para «${titulo}». Tu proyecto quedó igual; si quieres, lo intentamos otra vez.`;
     default:
       return null;
   }
@@ -646,32 +646,32 @@ function animacionDeEncargo(e, vivo, hechoMs, ahoraMs) {
   const correcciones = Number(e.correcciones) || 0;
   if (vivo) {
     return correcciones > 0
-      ? { animacion: 'trabajando', etiqueta: 'Gemini está corrigiendo' }
-      : { animacion: 'trabajando', etiqueta: 'Gemini está trabajando' };
+      ? { animacion: 'trabajando', etiqueta: 'Gemini está afinando detalles' }
+      : { animacion: 'trabajando', etiqueta: 'Gemini ya está en eso' };
   }
   switch (e.estado) {
     case 'preparando':
-      return { animacion: 'preparando', etiqueta: 'Preparando un job' };
+      return { animacion: 'preparando', etiqueta: 'Preparando todo' };
     case 'por-revisar':
     case 'revisado':
-      return { animacion: 'revisando', etiqueta: 'Claude está revisando' };
+      return { animacion: 'revisando', etiqueta: 'Le estoy echando un ojo' };
     case 'interrumpido':
     case 'trabajando':
-      return { animacion: 'mareado', etiqueta: 'Un job se detuvo' };
+      return { animacion: 'mareado', etiqueta: 'Algo se atoró, ¿lo vemos?' };
     case 'fallo-preparacion':
-      return { animacion: 'mareado', etiqueta: 'No se pudo preparar' };
+      return { animacion: 'mareado', etiqueta: 'No pude prepararlo' };
     case 'claude':
-      return { animacion: 'preparando', etiqueta: 'Claude lo está terminando' };
+      return { animacion: 'preparando', etiqueta: 'Lo estoy terminando yo' };
     case 'aprobado':
-      return { animacion: 'esperando', etiqueta: 'Hace falta tu sí' };
+      return { animacion: 'esperando', etiqueta: 'Ya quedó, ¿lo integro?' };
     case 'integrado':
       return (ahoraMs - hechoMs) < TRES_MIN_MS
-        ? { animacion: 'festejando', etiqueta: '¡Job integrado!' }
-        : { animacion: 'reposo', etiqueta: 'Todo en orden' };
+        ? { animacion: 'festejando', etiqueta: '¡Listo, ya quedó!' }
+        : { animacion: 'reposo', etiqueta: 'Todo bien por aquí' };
     case 'descartado':
-      return { animacion: 'reposo', etiqueta: 'Todo en orden' };
+      return { animacion: 'reposo', etiqueta: 'Todo bien por aquí' };
     default:
-      return { animacion: 'reposo', etiqueta: 'Todo en orden' };
+      return { animacion: 'reposo', etiqueta: 'Todo bien por aquí' };
   }
 }
 
@@ -681,7 +681,7 @@ function aplicarDescanso(res, fechaMs, ahoraMs) {
       ...res,
       mensaje: `${PREFIJO_DORMIDO}${res.mensaje}`,
       animacion: 'dormido',
-      etiqueta: 'Descansando',
+      etiqueta: 'Aquí ando si me necesitas',
     };
   }
   return res;
@@ -772,11 +772,11 @@ export function avisosAutomaticos(encargos, proyectos) {
   const nombre = (id) => proyectos.find((p) => p.id === id)?.nombre || id;
   for (const e of encargos) {
     const base = { encargo: e.id, proyecto: nombre(e.proyecto), titulo: e.titulo };
-    if (e.vivo) avisos.push({ ...base, tipo: 'trabajando', texto: `Gemini trabaja en «${e.titulo}».` });
-    else if (e.espera === 'revisar') avisos.push({ ...base, tipo: 'revisar', texto: `Claude debe revisar «${e.titulo}».` });
-    else if (e.espera === 'integrar') avisos.push({ ...base, tipo: 'integrar', texto: `«${e.titulo}» está aprobado y espera tu sí para integrarlo.` });
-    else if (e.espera === 'continuar') avisos.push({ ...base, tipo: 'continuar', texto: `«${e.titulo}» se cortó a la mitad: se puede continuar.` });
-    else if (e.espera === 'claude') avisos.push({ ...base, tipo: 'claude', texto: `Gemini no pudo con «${e.titulo}»: lo termina Claude.` });
+    if (e.vivo) avisos.push({ ...base, tipo: 'trabajando', texto: `Gemini ya está con «${e.titulo}».` });
+    else if (e.espera === 'revisar') avisos.push({ ...base, tipo: 'revisar', texto: `Me toca revisar «${e.titulo}».` });
+    else if (e.espera === 'integrar') avisos.push({ ...base, tipo: 'integrar', texto: `«${e.titulo}» ya quedó, ¿lo integro?` });
+    else if (e.espera === 'continuar') avisos.push({ ...base, tipo: 'continuar', texto: `«${e.titulo}» se quedó a la mitad. ¿Lo retomamos?` });
+    else if (e.espera === 'claude') avisos.push({ ...base, tipo: 'claude', texto: `A Gemini no le salió «${e.titulo}»; lo termino yo.` });
   }
   return avisos.slice(0, 8);
 }

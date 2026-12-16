@@ -1,19 +1,21 @@
 // Selección de animación de Link según el estado del panel y reproductor en canvas 8 bits.
 import { el } from './dom.js';
 import { ANCHO, ALTO, FPS, COLORES, ESTADOS, cuadro } from './personaje.js';
+import { ANCHO_ASOMADO, ALTO_ASOMADO, ESTADOS_ASOMADO, cuadroAsomado } from './asomado.js';
 
 const ESPERA_CURSOR_MS = 4000;
+const CUADRO_FIJO_ASOMADO = 12;
 
 const ETIQUETAS_DEFECTO = Object.freeze({
-  reposo: 'Todo en orden',
-  esperando: 'Hace falta tu sí',
-  revisando: 'Claude está revisando',
-  preparando: 'Preparando un job',
-  trabajando: 'Trabajando',
-  festejando: '¡Listo!',
-  mareado: 'Algo necesita ayuda',
-  cansado: 'Queda poco límite',
-  dormido: 'Descansando',
+  reposo: 'Todo bien por aquí',
+  esperando: '¿Qué dices?',
+  revisando: 'Le estoy echando un ojo',
+  preparando: 'Preparando todo',
+  trabajando: 'Estoy en eso',
+  festejando: '¡Listo, ya quedó!',
+  mareado: 'Algo se atoró',
+  cansado: 'Ya nos queda poco límite',
+  dormido: 'Aquí ando si me necesitas',
 });
 
 // Cuadro fijo representativo de cada estado cuando el usuario prefiere menos movimiento.
@@ -37,13 +39,38 @@ const PALETA_RGBA = COLORES.map((hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
 });
 
+function volcarPaleta(datos, out) {
+  for (let i = 0; i < datos.length; i++) {
+    const rgba = PALETA_RGBA[datos[i]] || PALETA_RGBA[0];
+    const o = i * 4;
+    out[o] = rgba[0];
+    out[o + 1] = rgba[1];
+    out[o + 2] = rgba[2];
+    out[o + 3] = rgba[3];
+  }
+}
+
+// Vector de mirada desde el centro de los ojos de Link asomado hacia el cursor.
+export function miradaHacia(rect, cursor) {
+  if (!rect || !cursor || rect.width <= 0 || rect.height <= 0) return undefined;
+  if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return undefined;
+  const cx = rect.left + rect.width * 0.49;
+  const cy = rect.top + rect.height * 0.6;
+  const dx = cursor.x - cx;
+  const dy = cursor.y - cy;
+  const distancia = Math.hypot(dx, dy);
+  if (distancia === 0) return [0, 0];
+  const largo = Math.min(1, distancia / 90) * 2.6;
+  return [(dx / distancia) * largo, (dy / distancia) * largo];
+}
+
 // Función pura: unifica animación, etiqueta corta y texto del globo a partir de estado.mensaje.
 export function elegirAnimacion(estado, { conectado = true, limites } = {}) {
   if (conectado === false) {
     return {
       id: 'mareado',
-      texto: 'Sin conexión con el panel',
-      mensaje: 'Perdí la conexión con el panel. Sigo intentando; si no vuelve, ábrelo otra vez con el ícono de Link.',
+      texto: 'Perdí la conexión',
+      mensaje: 'Perdí la conexión con el panel. Sigo intentando; si no regreso, ábreme otra vez con el ícono de Link.',
     };
   }
   if (!estado || typeof estado !== 'object') {
@@ -73,8 +100,8 @@ export function elegirAnimacion(estado, { conectado = true, limites } = {}) {
       const ventanaTxt = esSemanal ? 'de su límite semanal' : 'de su límite de 5 horas';
       return {
         id: 'cansado',
-        texto: 'Queda poco límite',
-        mensaje: `Voy despacio: ${proveedor} ya usó ${Math.round(peor.usado)}% ${ventanaTxt}.`,
+        texto: 'Ya nos queda poco límite',
+        mensaje: `Vamos con calma: ${proveedor} ya usó ${Math.round(peor.usado)}% ${ventanaTxt}.`,
       };
     }
   }
@@ -92,7 +119,7 @@ export function elegirAnimacion(estado, { conectado = true, limites } = {}) {
   }
 
   // 5. Respaldo normal
-  return { id: 'reposo', texto: 'Todo en orden', mensaje: msgTexto };
+  return { id: 'reposo', texto: 'Todo bien por aquí', mensaje: msgTexto };
 }
 
 function normalizarEstadoId(id) {
@@ -154,15 +181,7 @@ export function crearPersonaje() {
   function pintarCuadro(id, f, mira) {
     if (!ctx || !imgData) return;
     const datos = cuadro(id, f, mira ? { mira } : undefined);
-    const out = imgData.data;
-    for (let i = 0; i < datos.length; i++) {
-      const rgba = PALETA_RGBA[datos[i]] || PALETA_RGBA[0];
-      const o = i * 4;
-      out[o] = rgba[0];
-      out[o + 1] = rgba[1];
-      out[o + 2] = rgba[2];
-      out[o + 3] = rgba[3];
-    }
+    volcarPaleta(datos, imgData.data);
     ctx.putImageData(imgData, 0, 0);
     ultimoEstadoDibujado = id;
     ultimoCuadroDibujado = f;
@@ -318,6 +337,247 @@ export function crearPersonaje() {
   return {
     elemento: canvas,
     fijar,
+    detener,
+  };
+}
+
+function normalizarAsomadoId(id) {
+  return id && Object.hasOwn(ESTADOS_ASOMADO, id) ? id : 'reposo';
+}
+
+// Recuadro de Link asomado en la barra superior cuando el usuario está fuera de Inicio.
+export function crearAsomado() {
+  const consultaReducido = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  let reducido = Boolean(consultaReducido?.matches);
+
+  const canvas = el('canvas', {
+    className: 'asomado-canvas',
+    width: ANCHO_ASOMADO,
+    height: ALTO_ASOMADO,
+    'aria-hidden': 'true',
+  });
+  const textoEl = el('span', { className: 'asomado-texto' });
+  const elemento = el('a', { href: '#/mando', className: 'asomado' }, canvas, textoEl);
+  elemento.hidden = true;
+
+  const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+  const imgData = ctx ? ctx.createImageData(ANCHO_ASOMADO, ALTO_ASOMADO) : null;
+
+  let visible = false;
+  let estadoObjetivo = 'reposo';
+  let enEntrada = false;
+  let estadoActivo = 'reposo';
+  let rafId = 0;
+  let detenido = false;
+  let inicioAnimMs = 0;
+  let cuadroActual = 0;
+  let ultimoCuadroDibujado = -1;
+  let ultimoEstadoDibujado = '';
+  let tabVisible = typeof document === 'undefined' ? true : !document.hidden;
+  let cursor = null;
+
+  let ultimoTexto = null;
+  let ultimoMensaje = null;
+  let ultimoAria = null;
+
+  function ahoraReloj() {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
+  function calcularMira(ahora) {
+    if (enEntrada || estadoActivo === 'entrada' || !cursor) return undefined;
+    if ((ahora - cursor.t) > ESPERA_CURSOR_MS) return undefined;
+    if (typeof canvas.getBoundingClientRect !== 'function') return undefined;
+    return miradaHacia(canvas.getBoundingClientRect(), cursor);
+  }
+
+  function pintarCuadro(id, f, mira) {
+    if (!ctx || !imgData) return;
+    const datos = cuadroAsomado(id, f, mira);
+    volcarPaleta(datos, imgData.data);
+    ctx.putImageData(imgData, 0, 0);
+    ultimoEstadoDibujado = id;
+    ultimoCuadroDibujado = f;
+  }
+
+  function dibujarFijo() {
+    const id = normalizarAsomadoId(estadoObjetivo);
+    estadoActivo = id;
+    if (ultimoEstadoDibujado !== id || ultimoCuadroDibujado !== CUADRO_FIJO_ASOMADO) {
+      pintarCuadro(id, CUADRO_FIJO_ASOMADO, undefined);
+    }
+  }
+
+  function pausarBucle() {
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = 0;
+  }
+
+  function puedeAnimar() {
+    return !detenido && visible && !reducido && tabVisible && typeof requestAnimationFrame === 'function';
+  }
+
+  function paso(ahora) {
+    rafId = 0;
+    if (!puedeAnimar()) return;
+    if (!inicioAnimMs) inicioAnimMs = ahora - (cuadroActual * 1000) / FPS;
+
+    const f = Math.floor(((ahora - inicioAnimMs) * FPS) / 1000);
+    if (enEntrada && f >= ESTADOS_ASOMADO.entrada.n) {
+      enEntrada = false;
+      estadoActivo = estadoObjetivo;
+      inicioAnimMs = ahora;
+      cuadroActual = 0;
+      pintarCuadro(estadoActivo, 0, calcularMira(ahora));
+    } else if (f !== ultimoCuadroDibujado || estadoActivo !== ultimoEstadoDibujado) {
+      cuadroActual = f;
+      pintarCuadro(estadoActivo, f, calcularMira(ahora));
+    }
+
+    rafId = requestAnimationFrame(paso);
+  }
+
+  function asegurarBucle() {
+    if (!visible) {
+      pausarBucle();
+      return;
+    }
+    if (reducido) {
+      pausarBucle();
+      dibujarFijo();
+      return;
+    }
+    if (!puedeAnimar()) {
+      pausarBucle();
+      return;
+    }
+    if (!rafId) {
+      inicioAnimMs = 0;
+      rafId = requestAnimationFrame(paso);
+    }
+  }
+
+  function alMoverPuntero(e) {
+    if (e.pointerType !== 'mouse') return;
+    cursor = {
+      x: e.clientX,
+      y: e.clientY,
+      t: ahoraReloj(),
+    };
+  }
+
+  function alCambiarVisibilidad() {
+    tabVisible = typeof document === 'undefined' ? true : !document.hidden;
+    asegurarBucle();
+  }
+
+  function alCambiarMovimiento(e) {
+    reducido = Boolean(e.matches);
+    if (reducido) {
+      enEntrada = false;
+      estadoActivo = estadoObjetivo;
+    }
+    asegurarBucle();
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointermove', alMoverPuntero, { passive: true });
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', alCambiarVisibilidad);
+  }
+  if (consultaReducido?.addEventListener) {
+    consultaReducido.addEventListener('change', alCambiarMovimiento);
+  }
+
+  function actualizar({ id, texto, mensaje } = {}) {
+    const nuevoTexto = typeof texto === 'string' ? texto : '';
+    const nuevoMensaje = typeof mensaje === 'string' && mensaje.trim() ? mensaje : '';
+    const nuevoAria = `Link: ${nuevoTexto}. Ir a Inicio`;
+
+    if (nuevoTexto !== ultimoTexto) {
+      ultimoTexto = nuevoTexto;
+      textoEl.textContent = nuevoTexto;
+    }
+    if (nuevoAria !== ultimoAria) {
+      ultimoAria = nuevoAria;
+      elemento.setAttribute('aria-label', nuevoAria);
+    }
+    if (nuevoMensaje !== ultimoMensaje) {
+      ultimoMensaje = nuevoMensaje;
+      if (nuevoMensaje) {
+        elemento.setAttribute('title', nuevoMensaje);
+      } else if (typeof elemento.removeAttribute === 'function') {
+        elemento.removeAttribute('title');
+      }
+    }
+
+    const nuevoId = normalizarAsomadoId(id);
+    if (nuevoId === estadoObjetivo) return;
+    estadoObjetivo = nuevoId;
+    if (reducido) {
+      if (visible) dibujarFijo();
+      return;
+    }
+    if (!enEntrada) {
+      estadoActivo = nuevoId;
+      inicioAnimMs = 0;
+      cuadroActual = 0;
+      ultimoCuadroDibujado = -1;
+      if (visible) {
+        pintarCuadro(estadoActivo, 0, calcularMira(ahoraReloj()));
+        asegurarBucle();
+      }
+    }
+  }
+
+  function mostrar(esVisible) {
+    const siguiente = Boolean(esVisible);
+    if (siguiente === visible) return;
+    visible = siguiente;
+    elemento.hidden = !visible;
+    if (!visible) {
+      pausarBucle();
+      enEntrada = false;
+      return;
+    }
+    if (reducido) {
+      enEntrada = false;
+      estadoActivo = estadoObjetivo;
+      dibujarFijo();
+      return;
+    }
+    enEntrada = true;
+    estadoActivo = 'entrada';
+    inicioAnimMs = 0;
+    cuadroActual = 0;
+    ultimoCuadroDibujado = -1;
+    pintarCuadro('entrada', 0, undefined);
+    asegurarBucle();
+  }
+
+  function detener() {
+    detenido = true;
+    pausarBucle();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointermove', alMoverPuntero);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', alCambiarVisibilidad);
+    }
+    if (consultaReducido?.removeEventListener) {
+      consultaReducido.removeEventListener('change', alCambiarMovimiento);
+    }
+  }
+
+  return {
+    elemento,
+    actualizar,
+    mostrar,
     detener,
   };
 }
