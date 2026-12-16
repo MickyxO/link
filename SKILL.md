@@ -21,7 +21,7 @@ El motor es `scripts/link.mjs`, junto a este archivo. Ejecútalo con `node "<car
 ## Flujo
 
 ### 1. Analizar
-Ejecuta `contexto --proyecto id --tipo tipo [--area area] [--nivel nivel]` (tipos, áreas y niveles en el paso 2): trae solo las lecciones y modelos que vienen al caso, para no gastar tokens en el resto. Sin `--tipo` trae todo. Incluye lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
+Ejecuta `contexto --proyecto id --tipo tipo [--area area] [--nivel nivel]` (tipos, áreas y niveles en el paso 2): trae solo las lecciones y modelos que vienen al caso, para no gastar tokens en el resto. Ejecútalo siempre antes de leer código: desde ahí se mide lo que gastas en planear. Sin `--tipo` trae todo. Incluye lecciones, notas, decisiones, encargos abiertos y resultados por modelo. Lee el código necesario para diseñar la solución. Si falta una decisión que solo puede tomar el usuario, pregúntala ahora; Gemini no podrá preguntar.
 
 Gemini puede leer los archivos secretos del proyecto original (`.env` y similares): el usuario lo autorizó. Lo que no puede hacer es commit, push, merge ni publicar; eso ocurre solo después de tu aprobación.
 
@@ -42,7 +42,13 @@ Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.m
 - **`--area` (obligatoria):** `node` (servidor o scripts Node), `web` (pantallas de navegador), `movil` (app móvil), `datos` (SQL y migraciones) o `general` (varias a la vez). Para encargos anteriores sin área usa `clasificar --encargo id --area area [--nivel nivel]`.
 - **`--nivel` (opcional, `normal` por defecto):** usa `sencillo` solo cuando la causa sea conocida o el cambio esté acotado, toque pocos archivos y sea comprobable con pruebas; en duda, `normal`.
 
-Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`, que se ajusta sola por tipo, nivel y área con los resultados. Tras 3 aciertos seguidos propone en "Probar uno más ligero" el escalón anterior. Pruébalo solo si el encargo es de bajo riesgo (pequeño, fácil de revisar y con pruebas); si no, usa el normal. Con 2 aciertos el ligero se adopta; si necesita correcciones, se vuelve al anterior y se esperan 5 aciertos antes de reintentar. Si el modelo en uso falla 2 veces seguidas, sube un escalón.
+- **`--sensible`:** solo para lo delicado de seguridad: inicio de sesión, contraseñas, claves, cifrado o vulnerabilidades. Va siempre a un modelo fuerte. Una pantalla que muestra u oculta cosas según el rol, una migración o un borrado normal no lo son: ahí se ahorra como en todo lo demás.
+
+Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`. El usuario quiere que los tokens rindan, aunque haya un poco más de correcciones: cuenta lo que cuesta cada job terminado, con sus correcciones y lo tuyo, no solo acertar a la primera. Por tipo, área y nivel:
+- Un fallo aislado no cambia nada. Sube un escalón si 2 de los últimos 4 jobs necesitaron corrección, o de inmediato si uno agotó sus 2 correcciones o lo terminaste tú.
+- Tras 3 jobs que cumplen, "Probar uno más ligero" propone el escalón anterior: úsalo. Con 5 jobs se queda si cumple y no sale más caro; si no, se vuelve al anterior y se reintenta después de 5 jobs.
+
+Dile al usuario en una frase por qué se recomienda ese modelo (columna "Por qué").
 
 Link también mide qué modelo de Claude planeó cada encargo. Si `contexto` trae una recomendación sobre Claude, cuéntasela al usuario: el modelo de la sesión solo lo cambia él.
 
@@ -59,7 +65,7 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 ### 4. Veredicto
 **Aprobado:** `aprobar --mensaje "..."`, con el estilo de commits del proyecto y sin mencionar a la IA. Esto hace el commit en la rama `link/...`, no en la del usuario. Da un resumen corto: qué cambió, cómo se comprobó, qué modelo lo hizo y cuántas correcciones necesitó. Pregunta si lo integras; usa `integrar` solo con su sí. Link nunca hace push.
 
-**Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Puedes subir a `gemini-4-carbon-high` en la segunda. Son 2 como máximo.
+**Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Puedes subir a `gemini-4-carbon-high` en la segunda. Si la corrección es porque el usuario cambió de idea o pidió algo nuevo, agrega `--por usuario`: no cuenta como fallo de Gemini. Son 2 como máximo.
 
 **Agotadas las 2:** vuelve a revisar y, si sigue mal, usa `tomar --motivo "..."`. Corrige tú en la copia aislada, ejecuta `revisar` de nuevo y aprueba. Dile al usuario que lo terminaste tú y por qué falló Gemini.
 

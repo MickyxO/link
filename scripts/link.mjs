@@ -6,8 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, sirveParaSensible, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -29,14 +29,53 @@ const registrarEvento = (e) => {
 // Recuerda qué sesión de Claude Code trabajó el encargo por última vez, para retomarla desde el panel.
 function anotarSesion(e) {
   const id = process.env.CLAUDE_CODE_SESSION_ID;
-  if (id && /^[0-9a-f-]{36}$/i.test(id)) e.sesion = { id, fecha: ahora() };
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  e.sesion = { id, fecha: ahora() };
+  // Todas las que trabajaron el encargo hasta cerrarlo, para sumar lo que gastó Claude.
+  if (e.cerrado) return;
+  const inicio = e.planeado || e.creado;
+  if (!e.sesiones) e.sesiones = [{ id, desde: inicio }];
+  else if (!e.sesiones.some((s) => s.id === id)) e.sesiones.push({ id, desde: ahora() });
 }
 
-// Guarda qué modelo de Claude planeó o revisó. Es un dato extra: si falla, el encargo sigue igual.
+// Desde cuándo se planea: «contexto» lo anota y «encargar» lo consume, para contar también lo que costó planear.
+const F_PLANEACION = path.join(CASA, 'planeacion.json');
+const HORAS_PLANEACION = 3;
+const planeacionVigente = (x) => Date.now() - Date.parse(x?.fecha) < HORAS_PLANEACION * 3600000;
+function leerPlaneacion() {
+  try { return Object.fromEntries(Object.entries(leerJson(F_PLANEACION, {})).filter(([, x]) => planeacionVigente(x))); } catch { return {}; }
+}
+function anotarPlaneacion(proyectoId) {
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  if (!id) return;
+  const todo = leerPlaneacion();
+  if (todo[id]?.proyecto === proyectoId) return;
+  guardarJson(F_PLANEACION, { ...todo, [id]: { proyecto: proyectoId, fecha: ahora() } });
+}
+function tomarPlaneacion(proyectoId) {
+  const id = process.env.CLAUDE_CODE_SESSION_ID;
+  const todo = leerPlaneacion();
+  if (!id || todo[id]?.proyecto !== proyectoId) return null;
+  const { fecha } = todo[id];
+  delete todo[id];
+  guardarJson(F_PLANEACION, todo);
+  return fecha;
+}
+
+// Guarda qué modelo de Claude planeó o revisó y lo que lleva gastado en el encargo. Es un dato extra: si falla, el encargo sigue igual.
 function anotarClaude(e, papel) {
   try {
-    const s = sesionClaude(process.env.CLAUDE_CODE_SESSION_ID, e.creado);
-    if (s) e.claude = { ...e.claude, [papel]: s.modelo, salida: s.salida };
+    anotarSesion(e);
+    const usos = (e.sesiones || []).map((s) => ({ id: s.id, ...sesionClaude(s.id, s.desde) }));
+    const actual = usos.find((u) => u.id === process.env.CLAUDE_CODE_SESSION_ID);
+    if (!actual?.modelo) return;
+    const total = (campo) => usos.reduce((s, u) => s + (u[campo] || 0), 0);
+    e.claude = {
+      ...e.claude, [papel]: actual.modelo, salida: total('salida'), entrada: total('entrada'),
+      cacheLeida: total('cacheLeida'), cacheEscrita: total('cacheEscrita'),
+      // Completo: se contó desde la planeación y no falta el historial de ninguna sesión.
+      completo: Boolean(e.planeado) && usos.every((u) => u.modelo),
+    };
   } catch { /* historial ilegible */ }
 }
 
@@ -54,6 +93,7 @@ const pedir = (o, k) => (typeof o[k] === 'string' && o[k].trim() ? o[k] : fallar
 const lista = (v) => (v === undefined ? [] : [].concat(v));
 const validarTipo = (t) => (Object.hasOwn(MODELO_INICIAL, t) ? t : fallar(`--tipo no reconoce "${t}". Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}`));
 const validarArea = (a) => (AREAS.includes(a) ? a : fallar(`--area no reconoce "${a}". Áreas: ${AREAS.join(', ')}`));
+const validarSensible = (v) => (v === true || v === 'si' ? true : v === 'no' ? false : fallar('--sensible debe ser si o no'));
 const validarNivel = (n) => (NIVELES.includes(n) ? n : fallar(`--nivel no reconoce "${n}". Niveles: ${NIVELES.join(', ')}`));
 
 function git(cwd, a, { tolerar = false, crudo = false } = {}) {
@@ -252,6 +292,22 @@ function lanzarAgy({ e, p, d, modelo, mensaje }) {
   });
 }
 
+// Varias lecturas de la cuota. Con espera, para dar tiempo a que Antigravity descuente lo que se acaba de gastar.
+async function leerVariasCuotas(veces, espera = 0) {
+  const lecturas = [];
+  for (let i = 0; i < veces; i++) {
+    if (espera) await new Promise((r) => setTimeout(r, espera));
+    const c = leerCuota();
+    if (!c) break;
+    lecturas.push(c);
+  }
+  return lecturas;
+}
+
+const vivo = (pid) => { try { return Boolean(pid) && process.kill(pid, 0); } catch { return false; } };
+const huboOtroTrabajando = (id, desde) => todosLosEncargos().some((y) => y.id !== id
+  && ((y.enCurso && vivo(y.pid)) || (y.ejecuciones || []).some((r) => Date.parse(r.fecha) >= desde)));
+
 async function trabajar(x, clase, modelo, mensaje) {
   const { e, p, d, guardar } = x;
   let r;
@@ -264,11 +320,16 @@ async function trabajar(x, clase, modelo, mensaje) {
       e.enCurso = { n: e.ejecuciones.length + 1, inicio: ahora(), modelo, clase: claseIntento };
       guardar();
       r = null;
+      const inicio = Date.now();
+      const antes = await leerVariasCuotas(4);
       r = await lanzarAgy({ e, p, d, modelo, mensaje });
       r.clase = claseIntento;
+      // Todos los modelos de Gemini comparten cuota: si otro encargo corrió a la vez, la resta no es de este.
+      const puntos = antes.length ? gastoDeCuota(antes, await leerVariasCuotas(5, 8000)) : null;
+      r.cuota = puntos !== null && !huboOtroTrabajando(e.id, inicio) ? { cincoHoras: puntos } : null;
       e.ejecuciones.push(r);
       delete e.enCurso;
-      registrarEvento({ evento: 'ejecucion', proyecto: p.id, encargo: e.id, tipo: e.tipo, clase: r.clase, modelo, uso: r.uso, segundos: r.segundos, ok: r.ok });
+      registrarEvento({ evento: 'ejecucion', proyecto: p.id, encargo: e.id, tipo: e.tipo, clase: r.clase, modelo, uso: r.uso, cuota: r.cuota || null, segundos: r.segundos, ok: r.ok });
       guardar();
       // Un permiso denegado corta el turno de agy a medias: se le pide seguir, sin gastar una corrección.
       if (!(r.ok && r.denegados.length && !r.respuesta.trim()) || i >= MAX_CONTINUACIONES) break;
@@ -310,6 +371,8 @@ async function encargar(o) {
   const area = validarArea(pedir(o, 'area'));
   const nivel = o.nivel === undefined ? 'normal' : validarNivel(pedir(o, 'nivel'));
   const modeloInicial = pedir(o, 'modelo');
+  const sensible = o.sensible === undefined ? false : validarSensible(o.sensible);
+  if (sensible && !sirveParaSensible(modeloInicial)) fallar(`Con --sensible el modelo debe ser fuerte (gemini-4-carbon-high o superior), no ${modeloInicial}.`);
   const instrucciones = pedir(o, 'instrucciones');
   if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
@@ -318,12 +381,14 @@ async function encargar(o) {
   const num = Math.max(0, ...fs.readdirSync(d0).map((x) => Number(/(\d+)$/.exec(x)?.[1] || 0))) + 1;
   const id = `${p.id}-${String(num).padStart(3, '0')}`;
   const e = {
-    id, proyecto: p.id, titulo, tipo, area, nivel, modeloInicial, creado: ahora(),
+    id, proyecto: p.id, titulo, tipo, area, nivel, ...(sensible && { sensible }), modeloInicial, creado: ahora(),
     base: git(p.ruta, ['rev-parse', 'HEAD']), ramaDestino, rama: `link/${id}`, copia: path.join(CASA, 'trabajo', id),
     estado: 'preparando', correcciones: 0, ejecuciones: [], revisiones: [],
   };
   const d = path.join(d0, id);
   fs.mkdirSync(d);
+  const planeado = tomarPlaneacion(p.id);
+  if (planeado) e.planeado = planeado;
   anotarClaude(e, 'planeo');
   const x = { d, e, p, guardar: () => { anotarSesion(e); guardarJson(path.join(d, 'encargo.json'), e); } };
   x.guardar();
@@ -349,14 +414,20 @@ async function encargar(o) {
 
 function clasificar(o) {
   const { d, e, p } = ubicar(pedir(o, 'encargo'));
-  const area = validarArea(pedir(o, 'area'));
+  const area = o.area === undefined && e.area ? e.area : validarArea(pedir(o, 'area'));
   const nivel = o.nivel === undefined ? null : validarNivel(pedir(o, 'nivel'));
+  const sensible = o.sensible === undefined ? null : validarSensible(o.sensible);
+  const delUsuario = lista(o['correccion-usuario']).map(Number);
+  const raras = delUsuario.filter((n) => !Number.isInteger(n) || n < 1 || n > e.correcciones);
+  if (raras.length) fallar(`--correccion-usuario debe ser el número de una corrección de este encargo (tiene ${e.correcciones}).`);
   e.area = area;
   if (nivel !== null) e.nivel = nivel;
+  if (sensible !== null) e.sensible = sensible;
+  if (delUsuario.length) e.correccionesUsuario = [...new Set([...(e.correccionesUsuario || []), ...delUsuario])].sort();
   guardarJson(path.join(d, 'encargo.json'), e);
-  registrarEvento({ evento: 'clasificado', proyecto: p.id, encargo: e.id, area: e.area, nivel: e.nivel || 'normal' });
+  registrarEvento({ evento: 'clasificado', proyecto: p.id, encargo: e.id, area: e.area, nivel: e.nivel || 'normal', sensible: Boolean(e.sensible), correccionesUsuario: e.correccionesUsuario || [] });
   actualizarModelos();
-  console.log(`Encargo ${e.id} clasificado: área ${e.area}, nivel ${e.nivel || 'normal'}.`);
+  console.log(`Encargo ${e.id} clasificado: área ${e.area}, nivel ${e.nivel || 'normal'}${e.sensible ? ', sensible' : ''}${e.correccionesUsuario ? `, correcciones pedidas por el usuario: ${e.correccionesUsuario.join(', ')}` : ''}.`);
 }
 
 async function corregir(o) {
@@ -365,12 +436,15 @@ async function corregir(o) {
   exigirEstado(e, 'revisado');
   if (e.correcciones >= MAX_CORRECCIONES) fallar(`Ya se usaron las ${MAX_CORRECCIONES} correcciones. Ahora le toca a Claude: tomar --encargo ${e.id} --motivo "..."`);
   const archivo = pedir(o, 'instrucciones');
+  const por = o.por === undefined ? 'gemini' : pedir(o, 'por');
+  if (!['gemini', 'usuario'].includes(por)) fallar('--por debe ser gemini (falló) o usuario (cambió de idea o pidió algo nuevo).');
   const n = e.correcciones + 1;
   dejarInstrucciones(x, archivo, `correccion-${n}.md`);
   e.correcciones = n;
+  if (por === 'usuario') e.correccionesUsuario = [...(e.correccionesUsuario || []), n];
   e.revisiones.at(-1).veredicto = 'rechazado';
   const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1).modelo;
-  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n });
+  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por });
   await trabajar(x, `correccion-${n}`, modelo, `La revisión rechazó el trabajo. Lee .link/correccion-${n}.md y aplica todas las correcciones sobre lo que ya hay. El encargo original sigue en .link/encargo.md.`);
 }
 
@@ -667,14 +741,16 @@ const todosLosEncargos = () => idsProyectos().flatMap(encargosDe);
 const tablaMd = (cabecera, filas) => [`| ${cabecera.join(' | ')} |`, `|${'---|'.repeat(cabecera.length)}`, ...filas.map((x) => `| ${x.join(' | ')} |`)].join('\n');
 
 // Resultados medidos y lo que se concluye de ellos, de un solo tipo o de todos.
-function informeModelos(soloTipo = null, { area = null, nivel = null } = {}) {
+function informeModelos(soloTipo = null, { area = null, nivel = null, sensible = false } = {}) {
   const encargos = todosLosEncargos();
   const tipos = Object.keys(MODELO_INICIAL).filter((t) => !soloTipo || t === soloTipo);
   const cerradosConArea = encargos.filter((e) => ['aprobado', 'integrado'].includes(e.estado) && e.area);
   const ordenNivel = (n) => (n === 'normal' ? 0 : 1);
   const recomendaciones = [];
   for (const t of tipos) {
-    if (area) {
+    if (sensible) {
+      recomendaciones.push(recomendarModelo(t, encargos, { area, nivel: nivel || 'normal', sensible }));
+    } else if (area) {
       recomendaciones.push(recomendarModelo(t, encargos, { area, nivel: nivel || 'normal' }));
     } else {
       recomendaciones.push(recomendarModelo(t, encargos, { area: null, nivel: nivel || 'normal' }));
@@ -700,8 +776,8 @@ function informeModelos(soloTipo = null, { area = null, nivel = null } = {}) {
       recomendaciones.filter(Boolean).map((r) => [r.tipo, r.nivel, r.area || 'todas', r.modelo, r.probar || 'todavía no', r.motivo]),
     ),
     '### Resultados medidos de Gemini',
-    medidos.length ? tablaMd(['Tipo', 'Modelo inicial', 'Encargos', 'A la primera', 'Correcciones', 'Terminó Claude', 'Entrada/encargo', 'Salida/encargo', 'Seg/encargo'],
-      medidos.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.correcciones, x.claude, miles(x.entrada / x.n), miles(x.salida / x.n), Math.round(x.segundos / x.n)])) : 'Todavía no hay encargos cerrados.',
+    medidos.length ? tablaMd(['Tipo', 'Modelo inicial', 'Encargos', 'A la primera', 'Correcciones', 'Terminó Claude', 'Entrada/encargo', 'Salida/encargo', 'Seg/encargo', 'Cuota de 5 h/encargo'],
+      medidos.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.correcciones, x.claude, miles(x.entrada / x.n), miles(x.salida / x.n), Math.round(x.segundos / x.n), x.conCuota ? `${(x.cuota / x.conCuota).toFixed(1)} puntos` : 'sin medir'])) : 'Todavía no hay encargos cerrados.',
     '### Resultados según el modelo de Claude que planeó',
     claude.length ? tablaMd(['Tipo', 'Modelo de Claude', 'Encargos', 'A la primera', 'Salida de Claude/encargo'],
       claude.map((x) => [x.tipo, x.modelo, x.n, x.primera, x.medidos ? miles(x.salida / x.medidos) : 'sin medir'])) : 'Se empieza a medir con los próximos encargos.',
@@ -721,9 +797,11 @@ function contexto(o) {
   const p = proyecto(pedir(o, 'proyecto'));
   const d = dirProyecto(p.id);
   const tipo = o.tipo === undefined ? null : validarTipo(pedir(o, 'tipo'));
-  if ((o.area !== undefined || o.nivel !== undefined) && !tipo) fallar('--area y --nivel solo se pueden usar junto con --tipo.');
+  if ((o.area !== undefined || o.nivel !== undefined || o.sensible !== undefined) && !tipo) fallar('--area, --nivel y --sensible solo se pueden usar junto con --tipo.');
   const area = o.area === undefined ? null : validarArea(pedir(o, 'area'));
   const nivel = o.nivel === undefined ? null : validarNivel(pedir(o, 'nivel'));
+  const sensible = o.sensible === undefined ? false : validarSensible(o.sensible);
+  anotarPlaneacion(p.id);
   actualizarModelos();
   // Con --tipo solo se leen las lecciones que vienen al caso: menos tokens en cada encargo.
   const mostrarLecciones = (t, f) => {
@@ -741,7 +819,7 @@ function contexto(o) {
   mostrarLecciones('Lecciones del proyecto', path.join(d, 'lecciones.md'));
   mostrar('Decisiones', path.join(d, 'decisiones.md'));
   if (!tipo) return mostrar('Modelos', path.join(CASA, 'modelos.md'));
-  console.log(`\n##### Modelos para ${[tipo, nivel, area].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel })}`);
+  console.log(`\n##### Modelos para ${[tipo, nivel, area, sensible && 'sensible'].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel, sensible })}`);
   const observaciones = leerTexto(path.join(CASA, 'modelos.md')).split('## Observaciones')[1]?.trim();
   if (observaciones) console.log(`\nObservaciones:\n${observaciones}`);
 }
@@ -856,11 +934,11 @@ function diagnostico() {
 
 const AYUDA = `Comandos de Link
   registrar  --id --ruta [--nombre] [--verificar nombre=comando]... [--enlazar node_modules]... [--instalar comando]... [--permitir comando]...
-  contexto   --proyecto [--tipo [--area] [--nivel]]              (con --tipo, solo las lecciones y modelos que aplican)
-  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar]
-  clasificar --encargo --area [--nivel normal|sencillo]          (clasifica un encargo existente sin alterar su sesión)
+  contexto   --proyecto [--tipo [--area] [--nivel] [--sensible]] (con --tipo, solo las lecciones y modelos que aplican)
+  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] [--sensible] --modelo --instrucciones archivo.md [--instalar]
+  clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]...  (no altera su sesión)
   revisar    --encargo
-  corregir   --encargo --instrucciones archivo.md [--modelo]     (máximo ${MAX_CORRECCIONES})
+  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario]   (máximo ${MAX_CORRECCIONES})
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
   tomar      --encargo --motivo                                  (Claude, tras ${MAX_CORRECCIONES} correcciones)
   aprobar    --encargo --mensaje [--pese-a motivo]

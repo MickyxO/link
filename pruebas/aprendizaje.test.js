@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { recomendarModelo, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
+import { recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
 
 const ALTO = 'gemini-4-neon-high';
 const MEDIO = 'gemini-4-neon-medium';
@@ -12,28 +12,102 @@ const varios = (n, ...a) => Array.from({ length: n }, () => cerrar(...a));
 const ver = (lista) => { const r = recomendarModelo('codigo', lista); return [r.modelo, r.probar]; };
 
 describe('aprendizaje del modelo más ligero', () => {
-  it('propone uno más ligero tras 3 aciertos seguidos y lo adopta tras 2', () => {
+  it('propone uno más ligero tras 3 jobs que cumplen y lo adopta tras 5', () => {
     assert.deepEqual(ver([]), [ALTO, null]);
     assert.deepEqual(ver(varios(2, ALTO)), [ALTO, null]);
-    assert.deepEqual(ver([...varios(2, ALTO), cerrar(ALTO, false), cerrar(ALTO)]), [ALTO, null]);
+    assert.deepEqual(ver([cerrar(ALTO), cerrar(ALTO, false), cerrar(ALTO)]), [ALTO, MEDIO]);
     const tres = varios(3, ALTO);
     assert.deepEqual(ver(tres), [ALTO, MEDIO]);
-    const uno = [...tres, cerrar(MEDIO)];
-    assert.deepEqual(ver(uno), [ALTO, MEDIO]);
-    assert.deepEqual(ver([...uno, cerrar(MEDIO)]), [MEDIO, null]);
+    assert.deepEqual(ver([...tres, ...varios(4, MEDIO)]), [ALTO, MEDIO]);
+    assert.deepEqual(ver([...tres, ...varios(5, MEDIO)]), [MEDIO, null]);
+    assert.deepEqual(ver([...tres, ...varios(8, MEDIO)]), [MEDIO, 'gemini-4-neon-low']);
   });
 
-  it('si el ligero no alcanza, vuelve al anterior y espera 5 aciertos', () => {
-    const fallo = [...varios(3, ALTO), cerrar(MEDIO, false)];
-    assert.deepEqual(ver(fallo), [ALTO, null]);
-    const cuatro = [...fallo, ...varios(4, ALTO)];
-    assert.deepEqual(ver(cuatro), [ALTO, null]);
-    assert.deepEqual(ver([...cuatro, cerrar(ALTO)]), [ALTO, MEDIO]);
+  it('un solo fallo no descarta al que está a prueba; dos de cuatro sí, y se espera 5 jobs', () => {
+    const unFallo = [...varios(3, ALTO), cerrar(MEDIO, false)];
+    assert.deepEqual(ver(unFallo), [ALTO, MEDIO]);
+    assert.deepEqual(ver([...unFallo, ...varios(4, MEDIO)])[0], MEDIO);
+    const dosFallos = [...unFallo, cerrar(MEDIO), cerrar(MEDIO, false)];
+    assert.deepEqual(ver(dosFallos), [ALTO, null]);
+    assert.deepEqual(ver([...dosFallos, ...varios(4, ALTO)]), [ALTO, null]);
+    assert.deepEqual(ver([...dosFallos, ...varios(5, ALTO)]), [ALTO, MEDIO]);
   });
 
-  it('sube un escalón tras 2 fallos seguidos, sin saltar nunca a Orchestrator', () => {
-    assert.deepEqual(ver(varios(2, ALTO, false)), ['gemini-4-carbon-high', null]);
-    assert.deepEqual(ver([...varios(2, ALTO, false), ...varios(4, 'gemini-4-carbon-high', false)]), ['gemini-4-carbon-high', null]);
+  it('sube con 2 jobs corregidos de los últimos 4, o de inmediato si agotó las correcciones o lo terminó Claude', () => {
+    const CARBON = 'gemini-4-carbon-high';
+    assert.deepEqual(ver([cerrar(ALTO, false)]), [ALTO, null]);
+    assert.equal(ver([cerrar(ALTO, false), ...varios(2, ALTO), cerrar(ALTO, false)])[0], CARBON);
+    assert.equal(ver([cerrar(ALTO, false), ...varios(3, ALTO), cerrar(ALTO, false)])[0], ALTO);
+    assert.equal(ver([cerrar(ALTO, false, { correcciones: 2 })])[0], CARBON);
+    assert.equal(ver([cerrar(ALTO, true, { resueltoPor: 'claude' })])[0], CARBON);
+    assert.deepEqual(ver([...varios(2, ALTO, false), ...varios(4, CARBON, false)]), [CARBON, null]);
+    // Caso real: un job ya en marcha con el modelo recién descartado no lo vuelve a proponer.
+    assert.deepEqual(ver([cerrar(ALTO, false), cerrar(ALTO), ...varios(2, ALTO, false), cerrar(CARBON)]), [CARBON, null]);
+  });
+
+  it('una corrección pedida por el usuario no cuenta como fallo de Gemini', () => {
+    const gusto = { correcciones: 2, correccionesUsuario: [2] };
+    assert.equal(fallosDeGemini(gusto), 1);
+    assert.equal(ver([cerrar(ALTO, false, gusto)])[0], ALTO);
+    assert.equal(ver(varios(4, ALTO, false, { correcciones: 1, correccionesUsuario: [1] }))[0], ALTO);
+  });
+
+  it('lo sensible va al modelo fuerte y no altera la recomendación de lo demás', () => {
+    const r = recomendarModelo('codigo', varios(9, MEDIO), { nivel: 'sencillo', sensible: true });
+    assert.deepEqual([r.modelo, r.probar], ['gemini-4-carbon-high', null]);
+    assert.equal(recomendarModelo('funcionalidad', [], { sensible: true }).modelo, 'gemini-pro-orchestrator-neon');
+    assert.deepEqual(ver(varios(4, ALTO, false, { sensible: true })), [ALTO, null]);
+  });
+
+  describe('costo por job terminado', () => {
+    const gasto = (semana, claude = null) => ({
+      ejecuciones: [{ clase: 'encargo', modelo: ALTO, uso: { input_tokens: semana * 100 }, cuota: { cincoHoras: semana } }],
+      ...(claude !== null && { claude: { planeo: 'claude-opus-5-5', completo: true, entrada: claude, salida: 0, cacheLeida: 0, cacheEscrita: 0 } }),
+    });
+    const de = (modelo, n, semana, claude) => varios(n, modelo, true, { ...gasto(semana, claude), ejecuciones: [{ ...gasto(semana).ejecuciones[0], modelo }] });
+
+    it('compara cuota y gasto de Claude con el mismo peso, y exige 5 jobs de cada uno', () => {
+      const comparar = (x, y) => compararCosto(x, y, { [ALTO]: 0.01, [MEDIO]: 0.01 });
+      assert.equal(comparar(de(MEDIO, 4, 1), de(ALTO, 5, 2)), null);
+      assert.deepEqual(comparar(de(MEDIO, 5, 1), de(ALTO, 5, 2)), { razon: 0.5, con: 'cuota', claude: false });
+      assert.deepEqual(comparar(de(MEDIO, 5, 1, 300), de(ALTO, 5, 2, 200)), { razon: 1, con: 'cuota', claude: true });
+    });
+
+    it('aprende el precio por token con la mediana y lo aplica a jobs sin medir, con sus correcciones', () => {
+      const r = (modelo, input_tokens, cincoHoras) => ({ modelo, uso: { input_tokens }, ...(cincoHoras && { cuota: { cincoHoras } }) });
+      const medidos = [{ ejecuciones: [r(ALTO, 100, 2), r(ALTO, 100, 2.2), r(ALTO, 100, 90), r(MEDIO, 100, 1), r(MEDIO, 100, 1)] }];
+      const precios = preciosDeCuota(medidos);
+      assert.deepEqual(precios, { [ALTO]: 0.022000000000000002 });
+      assert.ok(Math.abs(cuotaDeJob({ ejecuciones: [r(ALTO, 1000), r(ALTO, 500)] }, precios) - 33) < 1e-9);
+      assert.equal(cuotaDeJob({ ejecuciones: [r(ALTO, 1000), r(MEDIO, 500)] }, precios), null);
+      assert.deepEqual(preciosDeCuota([{ ejecuciones: [{ modelo: ALTO, uso: null, cuota: null }, {}] }, {}]), {});
+    });
+
+    it('pondera los tokens y no usa medidas a medias de Claude', () => {
+      assert.equal(tokensDeJob({ ejecuciones: [{ uso: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 100 } }, { uso: { input_tokens: 5 } }] }), 35);
+      assert.equal(tokensDeJob({ ejecuciones: [{ uso: null }] }), null);
+      assert.equal(claudeDeJob({ claude: { planeo: 'x', salida: 100 } }), null);
+    });
+
+    it('el ligero no se adopta si con sus correcciones no sale más barato', () => {
+      const r = recomendarModelo('codigo', [...de(ALTO, 5, 2), ...de(MEDIO, 5, 3)]);
+      assert.equal(r.modelo, ALTO);
+      assert.match(r.motivo, /no salió más barato/);
+      const barato = recomendarModelo('codigo', [...de(ALTO, 5, 2), ...de(MEDIO, 5, 1)]);
+      assert.equal(barato.modelo, MEDIO);
+      assert.match(barato.motivo, /gasta 50% menos por job \(medido en cuota, sin lo de Claude\)/);
+    });
+
+    it('un ligero ya adoptado que se encarece devuelve el puesto al anterior', () => {
+      const r = recomendarModelo('codigo', [...de(ALTO, 5, 2), ...de(MEDIO, 5, 1), ...de(MEDIO, 5, 9)]);
+      assert.equal(r.modelo, ALTO);
+    });
+
+    it('con solo tokens da margen al ligero, porque cada token suyo cuesta menos', () => {
+      const sinCuota = (l) => l.map((e) => ({ ...e, ejecuciones: e.ejecuciones.map(({ cuota, ...x }) => x) }));
+      assert.equal(recomendarModelo('codigo', sinCuota([...de(ALTO, 5, 2), ...de(MEDIO, 5, 2.4)])).modelo, MEDIO);
+      assert.equal(recomendarModelo('codigo', sinCuota([...de(ALTO, 5, 2), ...de(MEDIO, 5, 4)])).modelo, ALTO);
+    });
   });
 
   it('ignora encargos abiertos, de otro tipo o continuados con otro modelo', () => {
@@ -43,7 +117,6 @@ describe('aprendizaje del modelo más ligero', () => {
       cerrar(ALTO, true, { ejecuciones: [{ clase: 'encargo', modelo: ALTO }, { clase: 'continuacion', modelo: MEDIO }] }),
     ];
     assert.deepEqual(ver([...varios(2, ALTO), ...ajenos]), [ALTO, null]);
-    assert.deepEqual(ver([...varios(2, ALTO), cerrar(ALTO, true, { resueltoPor: 'claude' })]), [ALTO, null]);
     assert.equal(recomendarModelo('inventado', []), null);
   });
 
@@ -104,7 +177,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     assert.equal(rSencilloVacio.probar, null);
     assert.equal(rSencilloVacio.area, null);
     assert.equal(rSencilloVacio.nivel, 'sencillo');
-    assert.match(rSencilloVacio.motivo, /punto de partida/);
+    assert.match(rSencilloVacio.motivo, /es sencillo/);
 
     // Fallos en sencillo suben el modelo de sencillo sin alterar el nivel normal.
     const conFallosSencillos = [

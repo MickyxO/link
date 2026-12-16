@@ -543,7 +543,7 @@ export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
       if (!['aprobado', 'integrado'].includes(e?.estado)) continue;
       cerrados++;
       if (e.resueltoPor === 'claude') claude++;
-      else if (!e.correcciones) primera++;
+      else if ((e.correcciones || 0) <= (e.correccionesUsuario?.length || 0)) primera++;
     }
   }
 

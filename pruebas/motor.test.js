@@ -388,6 +388,11 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal(nivelMalo.status, 1);
     assert.deepEqual(fs.readdirSync(dEncargos), []);
 
+    const debil = correr('encargar', '--proyecto', 'demo', '--titulo', 'Sensible', '--tipo', 'codigo', '--area', 'node', '--sensible', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
+    assert.equal(debil.status, 1);
+    assert.match(debil.stderr, /modelo debe ser fuerte/);
+    assert.deepEqual(fs.readdirSync(dEncargos), []);
+
     // Con --area válida (nivel por defecto normal) y con --nivel sencillo se guardan en encargo.json.
     assert.equal(correr('encargar', '--proyecto', 'demo', '--titulo', 'Normal por defecto', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr).status, 0);
     const e1 = JSON.parse(fs.readFileSync(path.join(dEncargos, 'demo-001', 'encargo.json'), 'utf8'));
@@ -455,7 +460,17 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const modelosMd = fs.readFileSync(path.join(home, 'modelos.md'), 'utf8');
     assert.match(modelosMd, /\| Tipo \| Nivel \| Área \| Usar \| Probar uno más ligero \| Por qué \|/);
     assert.match(modelosMd, /\| codigo \| normal \| todas \| gemini-4-neon-high \|/);
-    assert.match(modelosMd, /\| codigo \| sencillo \| datos \| gemini-4-neon-medium \| todavía no \| acertó a la primera 1 vez \|/);
+    assert.match(modelosMd, /\| codigo \| sencillo \| datos \| gemini-4-neon-medium \| todavía no \| acertó a la primera en su último job \|/);
+
+    // Las marcas de sensible y de corrección pedida por el usuario se validan y se guardan.
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--correccion-usuario', '1').status, 1);
+    fs.writeFileSync(fEnc1, JSON.stringify({ ...tras3, correcciones: 2 }));
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--correccion-usuario', '2', '--sensible', 'si').status, 0);
+    const tras4 = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.deepEqual([tras4.correccionesUsuario, tras4.sensible, tras4.area], [[2], true, 'datos']);
+    const ctxSensible = correr('contexto', '--proyecto', 'demo', '--tipo', 'error', '--area', 'node', '--nivel', 'sencillo', '--sensible');
+    assert.match(ctxSensible.stdout, /\| error \| sencillo \| node \| gemini-4-carbon-high \| todavía no \| toca seguridad/);
+    fs.writeFileSync(fEnc1, JSON.stringify(tras3));
 
     // contexto: --area y --nivel requieren --tipo.
     assert.equal(correr('contexto', '--proyecto', 'demo', '--area', 'datos').status, 1);

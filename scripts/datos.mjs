@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { aLaPrimera, cuotaDeJob, fallosDeGemini, preciosDeCuota } from './aprendizaje.mjs';
 
 export const CASA = process.env.LINK_HOME || path.join(os.homedir(), 'Link');
 export const AGY = process.env.LINK_AGY || path.join(os.homedir(), '.gemini', 'bin', 'agy.exe');
@@ -76,13 +78,17 @@ export function encargosDe(id) {
 
 export function estadisticas() {
   const t = {};
-  for (const e of idsProyectos().flatMap(encargosDe)) {
+  const todos = idsProyectos().flatMap(encargosDe);
+  const precios = preciosDeCuota(todos);
+  for (const e of todos) {
     if (!['aprobado', 'integrado'].includes(e.estado)) continue;
-    const s = (t[`${e.tipo}|${e.modeloInicial}`] ||= { tipo: e.tipo, modelo: e.modeloInicial, n: 0, primera: 0, correcciones: 0, claude: 0, salida: 0, entrada: 0, segundos: 0 });
+    const s = (t[`${e.tipo}|${e.modeloInicial}`] ||= { tipo: e.tipo, modelo: e.modeloInicial, n: 0, primera: 0, correcciones: 0, claude: 0, salida: 0, entrada: 0, segundos: 0, cuota: 0, conCuota: 0 });
     s.n++;
     if (e.resueltoPor === 'claude') s.claude++;
-    else if (!e.correcciones) s.primera++;
-    s.correcciones += e.correcciones;
+    else if (aLaPrimera(e)) s.primera++;
+    s.correcciones += fallosDeGemini(e);
+    const cuota = cuotaDeJob(e, precios);
+    if (cuota !== null) { s.cuota += cuota; s.conCuota++; }
     for (const r of e.ejecuciones || []) { s.salida += r.uso?.output_tokens || 0; s.entrada += r.uso?.input_tokens || 0; s.segundos += r.segundos || 0; }
   }
   return Object.values(t).sort((a, b) => a.tipo.localeCompare(b.tipo) || b.primera / b.n - a.primera / a.n);
@@ -133,24 +139,57 @@ function separarClaveV1(k) {
   return { cwd: k.slice(0, i), modelo: k.slice(i + 1), fecha: 'sin-fecha' };
 }
 
-// Modelo de Claude que usa una sesión y tokens que escribió desde una fecha. Devuelve null si no hay historial.
+// Modelo y tokens de una sesión de Claude Code desde una fecha, con sus subagentes. null si ya no está en disco.
 export function sesionClaude(id, desde = null) {
   const raiz = rutaClaude();
   if (!id || !fs.existsSync(raiz)) return null;
   const f = fs.readdirSync(raiz).map((x) => path.join(raiz, x, `${id}.jsonl`)).find((x) => fs.existsSync(x));
   if (!f) return null;
+  const carpeta = f.slice(0, -'.jsonl'.length);
+  const subagentes = fs.existsSync(carpeta) ? fs.readdirSync(carpeta, { recursive: true }).filter((x) => x.endsWith('.jsonl')).map((x) => path.join(carpeta, x)) : [];
   const limite = desde ? Date.parse(desde) : 0;
   let modelo = null;
-  const salidas = new Map();
-  for (const l of fs.readFileSync(f, 'utf8').split('\n')) {
-    if (!l.includes('"usage"')) continue;
-    let j; try { j = JSON.parse(l); } catch { continue; }
-    const m = j.message;
-    if (!m?.usage || !m.id || !String(m.model).startsWith('claude-')) continue;
-    modelo = m.model;
-    if (Date.parse(j.timestamp) >= limite) salidas.set(m.id, m.usage.output_tokens || 0);
+  const usos = new Map();
+  for (const archivo of [f, ...subagentes]) {
+    for (const l of fs.readFileSync(archivo, 'utf8').split('\n')) {
+      if (!l.includes('"usage"')) continue;
+      let j; try { j = JSON.parse(l); } catch { continue; }
+      const m = j.message;
+      if (!m?.usage || !m.id || !String(m.model).startsWith('claude-')) continue;
+      if (archivo === f) modelo = m.model;
+      if (Date.parse(j.timestamp) >= limite) usos.set(m.id, m.usage);
+    }
   }
-  return modelo && { modelo, salida: [...salidas.values()].reduce((s, n) => s + n, 0) };
+  const total = (campo) => [...usos.values()].reduce((s, u) => s + (u[campo] || 0), 0);
+  return modelo && {
+    modelo, entrada: total('input_tokens'), salida: total('output_tokens'),
+    cacheLeida: total('cache_read_input_tokens'), cacheEscrita: total('cache_creation_input_tokens'),
+  };
+}
+
+// Lo que queda del límite de 5 horas de Gemini en Antigravity, de 0 a 1. Consultarlo no gasta tokens.
+// Se usa ese y no el semanal: el semanal recupera de a poco lo gastado días antes y ensucia la resta.
+export function leerCuota() {
+  const r = spawnSync(rutaAgy(), ['usage', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, windowsHide: true });
+  if (r.status !== 0) return null;
+  try { return interpretarCuota(JSON.parse(r.stdout)); } catch { return null; }
+}
+
+export function interpretarCuota(j) {
+  const c = (j?.command?.data?.groups || []).flatMap((g) => g.buckets || []).find((x) => x.id === 'gemini-5h');
+  return Number.isFinite(c?.remaining_fraction) ? { queda: c.remaining_fraction, reinicia: c.reset_time || null } : null;
+}
+
+// Puntos porcentuales gastados entre dos grupos de lecturas. Antigravity alterna entre el valor en vivo y otro
+// congelado (más alto o más bajo): solo el vivo cambia, así que cuenta el valor que apareció después.
+// null si no se puede saber: no apareció un valor nuevo o el límite se reinició en medio.
+export function gastoDeCuota(antes, despues) {
+  const ultima = despues.map((c) => String(c.reinicia)).sort().at(-1);
+  const previas = antes.filter((c) => String(c.reinicia) === ultima).map((c) => c.queda);
+  const nuevas = despues.filter((c) => String(c.reinicia) === ultima && !previas.includes(c.queda)).map((c) => c.queda);
+  const final = Math.min(...nuevas);
+  const inicial = Math.min(...previas.filter((q) => q > final));
+  return Number.isFinite(final) && Number.isFinite(inicial) ? Number(((inicial - final) * 100).toFixed(3)) : null;
 }
 
 // Encargos creados en cada sesión de Claude, del más viejo al más nuevo.

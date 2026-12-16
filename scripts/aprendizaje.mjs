@@ -34,69 +34,184 @@ export const MODELO_SENCILLO = {
   funcionalidad: 'gemini-4-carbon-high',
 };
 
-const ACIERTOS_PARA_PROBAR = 3;
-const ACIERTOS_PARA_ADOPTAR = 2;
+// Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) no se usa para ahorrar.
+export const MODELO_SENSIBLE = 'gemini-4-carbon-high';
+export const sirveParaSensible = (modelo) => ESCALERA.indexOf(modelo) >= ESCALERA.indexOf(MODELO_SENSIBLE);
+
+const VENTANA = 4; // se miran los últimos jobs de cada modelo...
+const FALLOS_PARA_SUBIR = 2; // ...y con esta cantidad de jobs corregidos se sube un escalón
+const CORRECCIONES_AGOTADAS = 2;
+const JOBS_PARA_PROBAR = 3;
+const JOBS_PARA_COMPARAR = 5;
 const ESPERA_TRAS_FALLO = 5;
-const FALLOS_PARA_SUBIR = 2;
 const MIN_CLAUDE = 5;
 
 const cerrado = (e) => ['aprobado', 'integrado'].includes(e.estado);
-export const aLaPrimera = (e) => !e.correcciones && e.resueltoPor !== 'claude';
-const veces = (n) => (n === 1 ? '1 vez' : `${n} veces seguidas`);
+
+// Una corrección porque el usuario cambió de idea o pidió algo nuevo no es un fallo de Gemini.
+export const fallosDeGemini = (e) => Math.max(0, (e.correcciones || 0) - new Set(e.correccionesUsuario || []).size);
+export const aLaPrimera = (e) => !fallosDeGemini(e) && e.resueltoPor !== 'claude';
+const grave = (e) => e.resueltoPor === 'claude' || fallosDeGemini(e) >= CORRECCIONES_AGOTADAS;
 
 // Si el encargo se continuó con otro modelo (por cuota, por ejemplo), su resultado no dice nada del inicial.
 const cambioDeModelo = (e) => (e.ejecuciones || []).some((r) => !String(r.clase || '').startsWith('correccion') && r.modelo && r.modelo !== e.modeloInicial);
 
-// Recorre los encargos cerrados en orden y deduce el modelo adoptado y si toca probar uno más ligero.
+// ---------- costo por job terminado ----------
+
+// Pesos aproximados de cada clase de token frente a uno de entrada; solo sirven para comparar, no son precios.
+const PESO = { salida: 5, cacheLeida: 0.1, cacheEscrita: 1.25 };
+const suma = (l) => l.reduce((s, n) => s + n, 0);
+const promedio = (l) => suma(l) / l.length;
+
+const tokensDeUso = (u) => (u.input_tokens || 0) + (u.output_tokens || 0) * PESO.salida + (u.cache_read_tokens || 0) * PESO.cacheLeida;
+
+export function tokensDeJob(e) {
+  const usos = (e.ejecuciones || []).map((r) => r.uso);
+  return usos.length && usos.every(Boolean) ? suma(usos.map(tokensDeUso)) : null;
+}
+
+const MEDIDAS_POR_PRECIO = 3;
+
+// Cuánta cuota gasta cada token de un modelo, aprendido de las ejecuciones medidas. Antigravity descuenta en
+// proporción al costo de los tokens, y la mediana evita que una lectura mala de la cuota cambie el precio.
+export function preciosDeCuota(encargos) {
+  const medidas = {};
+  for (const r of encargos.flatMap((e) => e.ejecuciones || [])) {
+    const tokens = r.uso ? tokensDeUso(r.uso) : 0;
+    if (tokens && r.cuota?.cincoHoras > 0) (medidas[r.modelo] ||= []).push(r.cuota.cincoHoras / tokens);
+  }
+  return Object.fromEntries(Object.entries(medidas).filter(([, l]) => l.length >= MEDIDAS_POR_PRECIO)
+    .map(([m, l]) => [m, l.sort((a, b) => a - b)[Math.floor(l.length / 2)]]));
+}
+
+// Puntos del límite de 5 horas que cuesta el job completo, o null si falta el precio de algún modelo que usó.
+export function cuotaDeJob(e, precios) {
+  const l = (e.ejecuciones || []).map((r) => (r.uso && precios[r.modelo] ? tokensDeUso(r.uso) * precios[r.modelo] : null));
+  return l.length && l.every((n) => n !== null) ? suma(l) : null;
+}
+
+// Solo cuenta si se midió desde la planeación; una medida a medias haría ver barato lo que no lo es.
+export function claudeDeJob(e) {
+  const c = e.claude;
+  if (!c?.completo || !Number.isFinite(c.cacheLeida)) return null;
+  return (c.entrada || 0) + (c.salida || 0) * PESO.salida + c.cacheLeida * PESO.cacheLeida + (c.cacheEscrita || 0) * PESO.cacheEscrita;
+}
+
+// Cuánto cuesta «a» por cada 1 que cuesta «b», con intento, correcciones y Claude incluidos. null si faltan datos.
+// Gemini y Claude tienen cuotas distintas que no se pueden sumar: se compara cada una por separado y pesan igual.
+export function compararCosto(a, b, precios = {}) {
+  const razon = (medir) => {
+    const [x, y] = [a, b].map((l) => l.map(medir).filter(Number.isFinite));
+    if (x.length < JOBS_PARA_COMPARAR || y.length < JOBS_PARA_COMPARAR || !promedio(y)) return null;
+    return promedio(x) / promedio(y);
+  };
+  const cuota = razon((e) => cuotaDeJob(e, precios));
+  const gemini = cuota ?? razon(tokensDeJob);
+  if (gemini === null) return null;
+  const claude = razon(claudeDeJob);
+  return { razon: claude === null ? gemini : (gemini + claude) / 2, con: cuota === null ? 'tokens' : 'cuota', claude: claude !== null };
+}
+
+// La cuota ya refleja el precio de cada modelo. Los tokens no: uno del modelo pesado cuesta más, así que con
+// solo tokens se le da ese margen al ligero para no descartarlo por error.
+const MARGEN_TOKENS = 1.5;
+const masBarato = (costo, esLigero) => costo.razon < (costo.con === 'cuota' ? 1 : esLigero ? MARGEN_TOKENS : 1 / MARGEN_TOKENS);
+
+const jobs = (n) => `${n} ${n === 1 ? 'job' : 'jobs'}`;
+const corto = (m) => m.replace(/^gemini-(4|pro)-/, '');
+const ahorro = (c) => (c.razon >= 1 ? 'no gasta muchos más tokens, que además le cuestan menos' : `gasta ${Math.round((1 - c.razon) * 100)}% menos por job (medido en ${c.con}${c.claude ? ' y con lo de Claude' : ', sin lo de Claude'})`);
+
+const corregidos = (l) => l.filter((e) => !aLaPrimera(e)).length;
+const noAlcanza = (l) => Boolean(l.length && grave(l.at(-1))) || corregidos(l.slice(-VENTANA)) >= FALLOS_PARA_SUBIR;
+function explicarFallo(modelo, l) {
+  if (grave(l.at(-1))) return `${corto(modelo)} ${l.at(-1).resueltoPor === 'claude' ? 'no pudo terminar un job y lo acabó Claude' : 'agotó sus 2 correcciones en un job'}`;
+  const v = l.slice(-VENTANA);
+  return `${corto(modelo)} necesitó correcciones en ${corregidos(v) === v.length ? `sus últimos ${v.length} jobs` : `${corregidos(v)} de sus últimos ${v.length} jobs`}`;
+}
+
+// Recorre los encargos cerrados en orden y deduce qué modelo gasta menos por job terminado sin fallar demasiado.
 // No guarda estado propio: con los mismos encargos siempre da el mismo resultado.
-export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal' } = {}) {
+export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal', sensible = false } = {}) {
   if (!NIVELES.includes(nivel)) return null;
   const partida = (nivel === 'sencillo' ? MODELO_SENCILLO : MODELO_INICIAL)[tipo];
   if (!partida) return null;
-
-  const delNivel = encargos
-    .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && cerrado(e) && !cambioDeModelo(e))
-    .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
-
   const areaPedida = area || null;
+  if (sensible) {
+    const modelo = sirveParaSensible(MODELO_INICIAL[tipo]) ? MODELO_INICIAL[tipo] : MODELO_SENSIBLE;
+    return { tipo, area: areaPedida, nivel, modelo, probar: null, motivo: 'toca seguridad, así que va directo a un modelo fuerte' };
+  }
+
+  // Lo sensible usa siempre el modelo fuerte: no dice nada de qué modelo conviene en lo demás.
+  const delNivel = encargos
+    .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && !e.sensible && cerrado(e) && !cambioDeModelo(e))
+    .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
   const propios = areaPedida ? delNivel.filter((e) => e.area === areaPedida) : null;
   const sinPropios = Boolean(areaPedida && !propios.length);
   const historia = !areaPedida || sinPropios ? delNivel : propios;
-  const inicial = propios?.length && ESCALERA.includes(propios[0].modeloInicial) ? propios[0].modeloInicial : partida;
 
-  let i = ESCALERA.indexOf(inicial);
-  let racha = 0;
-  let fallos = 0;
-  let aciertosPrueba = 0;
-  let meta = ACIERTOS_PARA_PROBAR;
-  let motivo = 'punto de partida, todavía sin resultados suficientes';
+  // Un área empieza donde empezó su primer job; lo sencillo, nunca más arriba de su punto de partida.
+  let i = ESCALERA.indexOf(partida);
+  const primero = ESCALERA.indexOf(propios?.[0]?.modeloInicial);
+  if (primero >= 0 && (nivel !== 'sencillo' || primero < i)) i = primero;
+  // Orchestrator no es el siguiente paso de un modelo normal: solo se usa si es el inicial del tipo.
+  const tope = Math.max(ESCALERA.indexOf(partida), ESCALERA.length - 2);
+
+  const precios = preciosDeCuota(encargos);
+  const todos = {}; // todos los jobs de cada modelo, para comparar costos
+  const vigentes = {}; // los que cuentan desde la última vez que se cambió de escalón
+  let usados = 0;
+  let meta = JOBS_PARA_PROBAR;
+  let cambio = null; // por qué se llegó al modelo actual
+  let prueba = null; // cómo terminó la última prueba del más ligero
+  const mover = (destino, motivo, espera) => {
+    cambio = motivo; prueba = null; usados = 0; meta = espera;
+    if (destino > i) { vigentes[ESCALERA[i]] = []; vigentes[ESCALERA[destino]] = []; }
+    i = destino;
+  };
 
   for (const e of historia) {
-    const bien = aLaPrimera(e);
-    if (e.modeloInicial === ESCALERA[i]) {
-      racha = bien ? racha + 1 : 0;
-      fallos = bien ? 0 : fallos + 1;
-      motivo = bien ? `acertó a la primera ${veces(racha)}` : 'necesitó correcciones la última vez';
-      // Orchestrator no es el siguiente paso de un modelo normal: solo se usa si es el inicial del tipo.
-      if (fallos >= FALLOS_PARA_SUBIR && i < ESCALERA.length - 2) {
-        motivo = `${ESCALERA[i]} falló ${veces(fallos)}`;
-        i++;
-        racha = 0; fallos = 0; aciertosPrueba = 0; meta = ESPERA_TRAS_FALLO;
-      }
-    } else if (i > 0 && e.modeloInicial === ESCALERA[i - 1]) {
-      if (!bien) {
-        motivo = `${e.modeloInicial} es más ligero, pero no alcanzó`;
-        racha = 0; aciertosPrueba = 0; meta = ESPERA_TRAS_FALLO;
-      } else if (++aciertosPrueba >= ACIERTOS_PARA_ADOPTAR) {
-        motivo = `es más ligero y acertó a la primera ${veces(aciertosPrueba)}`;
-        i--;
-        racha = aciertosPrueba; fallos = 0; aciertosPrueba = 0; meta = ACIERTOS_PARA_PROBAR;
-      }
+    const m = e.modeloInicial;
+    (todos[m] ||= []).push(e);
+    // Un job con el más ligero solo es prueba si ya tocaba probarlo: si no, recién descartado volvería por un job suelto.
+    if (i > 0 && m === ESCALERA[i - 1] && !vigentes[m]?.length && usados < meta) continue;
+    const l = (vigentes[m] ||= []);
+    l.push(e);
+    if (m === ESCALERA[i]) {
+      usados++;
+      if (noAlcanza(l) && i < tope) mover(i + 1, `${explicarFallo(m, l)}, por eso subió un escalón`, ESPERA_TRAS_FALLO);
+    } else if (i > 0 && m === ESCALERA[i - 1]) {
+      const costo = l.length >= JOBS_PARA_COMPARAR ? compararCosto(l, todos[ESCALERA[i]] || [], precios) : null;
+      if (noAlcanza(l)) prueba = `se probó ${corto(m)}, pero ${explicarFallo(m, l).replace(`${corto(m)} `, '')}`;
+      else if (costo && !masBarato(costo, true)) prueba = `se probó ${corto(m)} y, con sus correcciones, no salió más barato`;
+      else if (l.length >= JOBS_PARA_COMPARAR) {
+        mover(i - 1, `${corto(m)} es más ligero y ${costo ? ahorro(costo) : `cumplió en ${jobs(l.length)}`}`, JOBS_PARA_PROBAR);
+        continue;
+      } else continue;
+      vigentes[m] = []; usados = 0; meta = ESPERA_TRAS_FALLO;
     }
   }
-  const probar = i > 0 && (racha >= meta || aciertosPrueba > 0) ? ESCALERA[i - 1] : null;
-  if (sinPropios) motivo += `; todavía sin resultados propios en ${areaPedida}`;
-  return { tipo, area: areaPedida, nivel, modelo: ESCALERA[i], probar, motivo };
+
+  // Si otro modelo ya probado cumple y sale más barato por job terminado, gana aunque corrija un poco más.
+  let modelo = ESCALERA[i];
+  for (const m of ESCALERA) {
+    if (m === modelo || (todos[m]?.length || 0) < JOBS_PARA_COMPARAR || !vigentes[m]?.length || noAlcanza(todos[m])) continue;
+    const costo = compararCosto(todos[m], todos[modelo] || [], precios);
+    if (costo && masBarato(costo, ESCALERA.indexOf(m) < ESCALERA.indexOf(modelo))) { cambio = `${corto(m)} ${ahorro(costo)}`; prueba = null; modelo = m; }
+  }
+
+  const ligero = modelo === ESCALERA[i] && i > 0 ? ESCALERA[i - 1] : null;
+  const enPrueba = ligero && vigentes[ligero]?.length && vigentes[ligero].length < JOBS_PARA_COMPARAR;
+  const probar = ligero && (enPrueba || usados >= meta) ? ligero : null;
+  const l = (vigentes[modelo] || []).slice(-VENTANA);
+  const malos = corregidos(l);
+  const desempeno = !l.length ? null
+    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no hay un modelo más fuerte`
+      : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
+        : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
+  const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';
+  let motivo = [cambio, prueba, desempeno].filter(Boolean).join('; ') || inicio;
+  if (sinPropios && delNivel.length) motivo += `; todavía sin resultados propios en ${areaPedida}`;
+  return { tipo, area: areaPedida, nivel, modelo, probar, motivo };
 }
 
 const pesoClaude = (m) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((x) => String(m).includes(x));
