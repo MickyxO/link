@@ -71,6 +71,8 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
     detalle: 'Límite gastado por modelo',
     meta: 'Link · neon-low · 3 min 39 s',
     atencion: false,
+    peticion: null,
+    mensaje: null,
   });
 
   // Modelo orchestrator (quita gemini-pro-)
@@ -112,6 +114,8 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
     detalle: 'Ya revisé «Límite gastado por modelo» de Link y quedó bien. ¿Lo paso a tu proyecto?',
     meta: 'Link · Límite gastado por modelo',
     atencion: true,
+    peticion: null,
+    mensaje: null,
   });
 
   // Bitácora normal
@@ -132,6 +136,8 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
     detalle: 'Quedamos pendientes de revisar el diseño.',
     meta: 'Link · Ventanita',
     atencion: false,
+    peticion: null,
+    mensaje: null,
   });
 
   // Enfoque nulo -> meta cadena vacía
@@ -150,6 +156,8 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
     detalle: 'Seguimos cuando quieras.',
     meta: '',
     atencion: false,
+    peticion: null,
+    mensaje: null,
   });
 
   // Mensaje nulo -> reposo por defecto
@@ -160,6 +168,8 @@ test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo
     detalle: '',
     meta: '',
     atencion: false,
+    peticion: null,
+    mensaje: null,
   });
 });
 
@@ -201,28 +211,36 @@ test('entornoVentanita conserva solo las variables permitidas de Windows', () =>
   assert.equal('LINK_HOME' in limpio, false);
 });
 
-test('GET /api/ventanita responde los cinco campos y rechaza Host ajeno con 403', async (t) => {
+test('GET /api/ventanita responde los siete campos y rechaza Host ajeno con 403', async (t) => {
   const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-http-'));
+  const tmpSesiones = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-sesiones-'));
   const prevHome = process.env.LINK_HOME;
+  const prevSesiones = process.env.LINK_SESIONES_DIR;
   process.env.LINK_HOME = tmpCasa;
+  process.env.LINK_SESIONES_DIR = tmpSesiones;
   const servidor = crearServidor({ puerto: 0, autoMedir: false, autoCuota: false, sinLanzar: true });
   t.after(async () => {
     await servidor.cerrar();
     if (prevHome === undefined) delete process.env.LINK_HOME;
     else process.env.LINK_HOME = prevHome;
+    if (prevSesiones === undefined) delete process.env.LINK_SESIONES_DIR;
+    else process.env.LINK_SESIONES_DIR = prevSesiones;
     fs.rmSync(tmpCasa, { recursive: true, force: true });
+    fs.rmSync(tmpSesiones, { recursive: true, force: true });
   });
 
   const puerto = await servidor.iniciar();
 
   const ok = await pedirHttp(puerto, '/api/ventanita');
   assert.equal(ok.status, 200);
-  assert.deepEqual(Object.keys(ok.json).sort(), ['animacion', 'atencion', 'detalle', 'meta', 'titulo']);
+  assert.deepEqual(Object.keys(ok.json).sort(), ['animacion', 'atencion', 'detalle', 'mensaje', 'meta', 'peticion', 'titulo']);
   assert.equal(ok.json.animacion, 'reposo');
   assert.equal(ok.json.titulo, 'Todo bien por aquí');
   assert.equal(ok.json.detalle, '');
   assert.equal(ok.json.meta, '');
   assert.equal(ok.json.atencion, false);
+  assert.equal(ok.json.peticion, null);
+  assert.equal(ok.json.mensaje, null);
 
   const ajeno = await pedirHttp(puerto, '/api/ventanita', { host: 'evil.example:4777' });
   assert.equal(ajeno.status, 403);

@@ -2,6 +2,7 @@
 // Motor de Link: encarga trabajo a Antigravity (agy) en una copia aislada, lo revisa y lleva el registro.
 // Sin dependencias. Uso: node link.mjs <comando> [--opcion valor]
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -971,6 +972,122 @@ function ventanita(o) {
   console.log(`Ventanita activa (puerto ${puerto}).`);
 }
 
+function avisos(o) {
+  if (o.activar && o.quitar) fallar('Usa --activar o --quitar, no los dos a la vez.');
+  const rutaAjustes = process.env.LINK_AJUSTES_CLAUDE || path.join(os.homedir(), '.claude', 'settings.json');
+  const rutaAviso = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'aviso.mjs').replaceAll('\\', '/');
+  const comandoAviso = `node "${rutaAviso}"`;
+  const esNuestroHook = (h) => Boolean(h && typeof h === 'object' && h.type === 'command' && h.command === comandoAviso);
+  const existeArchivo = fs.existsSync(rutaAjustes);
+
+  let datos = {};
+  if (existeArchivo) {
+    try {
+      const crudo = fs.readFileSync(rutaAjustes, 'utf8').replace(/^\uFEFF/, '');
+      datos = JSON.parse(crudo);
+    } catch (e) {
+      fallar(`No se pudo leer ${rutaAjustes} (${e.message}); no se tocó nada.`);
+    }
+    if (!datos || typeof datos !== 'object' || Array.isArray(datos)) {
+      fallar(`No se pudo leer ${rutaAjustes} (debe ser un objeto JSON); no se tocó nada.`);
+    }
+    if (datos.hooks !== undefined && (!datos.hooks || typeof datos.hooks !== 'object' || Array.isArray(datos.hooks))) {
+      fallar(`No se pudo leer "hooks" en ${rutaAjustes}; no se tocó nada.`);
+    }
+    for (const ev of ['PermissionRequest', 'PreToolUse']) {
+      if (datos.hooks?.[ev] !== undefined && !Array.isArray(datos.hooks[ev])) {
+        fallar(`No se pudo leer "hooks.${ev}" en ${rutaAjustes}; no se tocó nada.`);
+      }
+    }
+  }
+
+  const listaPermiso = Array.isArray(datos.hooks?.PermissionRequest) ? datos.hooks.PermissionRequest : [];
+  const listaPregunta = Array.isArray(datos.hooks?.PreToolUse) ? datos.hooks.PreToolUse : [];
+  const tienePermiso = listaPermiso.some((e) => e && typeof e === 'object' && !e.matcher && Array.isArray(e.hooks) && e.hooks.some(esNuestroHook));
+  const tienePregunta = listaPregunta.some((e) => e && typeof e === 'object' && e.matcher === 'AskUserQuestion' && Array.isArray(e.hooks) && e.hooks.some(esNuestroHook));
+
+  if (!o.activar && !o.quitar) {
+    if (tienePermiso && tienePregunta) console.log(`Avisos en la ventanita: activados (${rutaAjustes}).`);
+    else if (tienePermiso || tienePregunta) console.log(`Avisos en la ventanita: incompletos (${rutaAjustes}). Usa "avisos --activar" para completarlos.`);
+    else console.log(`Avisos en la ventanita: desactivados (${rutaAjustes}).`);
+    return;
+  }
+
+  const respaldar = () => {
+    if (existeArchivo) fs.copyFileSync(rutaAjustes, `${rutaAjustes}.link-respaldo`);
+  };
+
+  if (o.activar) {
+    if (tienePermiso && tienePregunta) {
+      console.log(`Avisos en la ventanita: ya estaban activados (${rutaAjustes}).`);
+      return;
+    }
+    respaldar();
+    const hooks = datos.hooks ? { ...datos.hooks } : {};
+    const permiso = [...listaPermiso];
+    if (!tienePermiso) {
+      permiso.push({ hooks: [{ type: 'command', command: comandoAviso, timeout: 3600 }] });
+    }
+    const pregunta = [...listaPregunta];
+    if (!tienePregunta) {
+      pregunta.push({ matcher: 'AskUserQuestion', hooks: [{ type: 'command', command: comandoAviso, timeout: 330 }] });
+    }
+    hooks.PermissionRequest = permiso;
+    hooks.PreToolUse = pregunta;
+    guardarJson(rutaAjustes, { ...datos, hooks });
+    console.log(`Avisos en la ventanita: activados (${rutaAjustes}).`);
+    return;
+  }
+
+  // --quitar: borra solo los hooks de Link y conserva todo lo demás.
+  if (!existeArchivo || !datos.hooks) {
+    console.log(`Avisos en la ventanita: ya estaban desactivados (${rutaAjustes}).`);
+    return;
+  }
+
+  const limpiarEvento = (lista) => {
+    let quito = false;
+    const nueva = [];
+    for (const entry of lista) {
+      if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) {
+        nueva.push(entry);
+        continue;
+      }
+      const otros = entry.hooks.filter((h) => !esNuestroHook(h));
+      if (otros.length === entry.hooks.length) {
+        nueva.push(entry);
+      } else {
+        quito = true;
+        if (otros.length > 0) nueva.push({ ...entry, hooks: otros });
+      }
+    }
+    return { nueva, quito };
+  };
+
+  const hooks = { ...datos.hooks };
+  let cambio = false;
+  for (const ev of ['PermissionRequest', 'PreToolUse']) {
+    if (!Array.isArray(hooks[ev])) continue;
+    const r = limpiarEvento(hooks[ev]);
+    if (!r.quito) continue;
+    cambio = true;
+    if (r.nueva.length > 0) hooks[ev] = r.nueva;
+    else delete hooks[ev];
+  }
+
+  if (!cambio) {
+    console.log(`Avisos en la ventanita: ya estaban desactivados (${rutaAjustes}).`);
+    return;
+  }
+
+  respaldar();
+  const nuevo = { ...datos };
+  if (Object.keys(hooks).length > 0) nuevo.hooks = hooks;
+  else delete nuevo.hooks;
+  guardarJson(rutaAjustes, nuevo);
+  console.log(`Avisos en la ventanita: desactivados (${rutaAjustes}).`);
+}
+
 function resumen(o) {
   const ids = typeof o.proyecto === 'string' ? [proyecto(o.proyecto).id] : idsProyectos();
   const c = consumo().filter((x) => ids.includes(x.proyecto) || (!o.proyecto && x.proyecto.startsWith('(')));
@@ -1011,8 +1128,9 @@ const AYUDA = `Comandos de Link
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
   ventanita  [--puerto 4777] [--detener]
+  avisos     [--activar | --quitar]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, ventanita, diagnostico };
+const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, ventanita, avisos, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

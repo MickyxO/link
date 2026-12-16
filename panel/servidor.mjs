@@ -30,7 +30,9 @@ import {
 } from './continuar.mjs';
 import { sesionesDeProyecto } from './sesiones.mjs';
 import { consultarLimitesClaude } from './limites.mjs';
-import { datosVentanita } from './ventanita.mjs';
+import { datosVentanita, escribirEnConsola as escribirEnConsolaVentanita } from './ventanita.mjs';
+import { crearGestorAvisos } from './avisos.mjs';
+import { leerSesionesVivas, buscarSesionViva } from './sesiones-vivas.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(DIR_PANEL, 'web');
@@ -38,6 +40,9 @@ const LINK_SCRIPT = path.resolve(DIR_PANEL, '..', 'scripts', 'link.mjs');
 
 const MAX_DIFF = 400 * 1024;
 const MAX_CUERPO = 32 * 1024;
+const MAX_CUERPO_AVISO = 1024 * 1024;
+const MAX_MENSAJE = 2000;
+const ESPERA_CONFIRMACION_MENSAJE_MS = 4000;
 const MAX_TAREA = 4000;
 const RE_ENCARGO_ID = /^([a-z0-9-]+)-(\d{3,})$/;
 const RE_PROYECTO_ID = /^[a-z0-9-]+$/;
@@ -305,6 +310,7 @@ export function resumirEncargo(e, { dir = null, ahoraMs = Date.now() } = {}) {
     uso,
     espera,
     avance,
+    sesion: e.sesion && typeof e.sesion.id === 'string' ? { id: e.sesion.id } : null,
   };
 }
 
@@ -814,12 +820,13 @@ function buscarProyecto(id) {
   }
 }
 
-function leerCuerpoJson(req) {
+function leerCuerpoJson(req, maxBytes = MAX_CUERPO) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     let excedido = false;
     let terminado = false;
+    const topeCorte = Math.max(1024 * 1024, maxBytes * 2);
     const finalizar = (err, val) => {
       if (terminado) return;
       terminado = true;
@@ -828,18 +835,18 @@ function leerCuerpoJson(req) {
     };
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > MAX_CUERPO) {
+      if (total > maxBytes) {
         excedido = true;
-        if (total > 1024 * 1024) {
+        if (total > topeCorte) {
           req.destroy();
-          finalizar({ codigo: 413, error: 'El cuerpo supera el límite de 32 KB.' });
+          finalizar({ codigo: 413, error: 'El cuerpo supera el límite permitido.' });
         }
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      if (excedido) return finalizar({ codigo: 413, error: 'El cuerpo supera el límite de 32 KB.' });
+      if (excedido) return finalizar({ codigo: 413, error: 'El cuerpo supera el límite permitido.' });
       const texto = Buffer.concat(chunks).toString('utf8').trim();
       if (!texto) return finalizar(null, {});
       let datos;
@@ -857,6 +864,16 @@ function leerCuerpoJson(req) {
       finalizar({ codigo: 400, error: 'No se pudo leer el cuerpo de la petición.' });
     });
   });
+}
+
+function sanearTextoMensaje(crudo) {
+  if (typeof crudo !== 'string') return null;
+  const limpio = crudo
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .trim();
+  if (limpio.length < 1 || limpio.length > MAX_MENSAJE) return null;
+  return limpio;
 }
 
 function continuarEncargo(id, { lanzar = true } = {}) {
@@ -978,8 +995,18 @@ function servirEstatico(req, res, rutaDecodificada) {
   responder(req, res, 200, tipo, fs.readFileSync(realDestino));
 }
 
-export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = true, sinLanzar = false, consultarLimites = consultarLimitesClaude } = {}) {
+export function crearServidor({
+  puerto = 4777,
+  autoMedir = true,
+  autoCuota = true,
+  sinLanzar = false,
+  consultarLimites = consultarLimitesClaude,
+  escribirEnConsola = escribirEnConsolaVentanita,
+  avisosOpciones = {},
+  esperaConfirmacionMensajeMs = ESPERA_CONFIRMACION_MENSAJE_MS,
+} = {}) {
   const opcionesServidor = { sinLanzar };
+  const gestorAvisos = crearGestorAvisos(avisosOpciones);
   const estadoFondo = {
     midiendo: false,
     medidoEn: null,
@@ -987,12 +1014,68 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
   };
 
   let cerrado = false;
+  let enviandoMensaje = false;
   let consultandoCuota = false;
   let consultaLimitesEnCurso = null;
   let hijoMedir = null;
   let hijoCuota = null;
   let timerMedir = null;
   let timerCuota = null;
+
+  async function enviarMensajeVentanita(req) {
+    let datos;
+    try {
+      datos = await leerCuerpoJson(req);
+    } catch (err) {
+      return [err?.codigo || 400, { error: err?.error || 'JSON inválido.' }];
+    }
+    const sesionId = typeof datos.sesion === 'string' ? datos.sesion.trim() : '';
+    if (!sesionId) {
+      return [400, { error: 'Falta elegir la sesión.' }];
+    }
+    const texto = sanearTextoMensaje(datos.texto);
+    if (!texto) {
+      return [400, { error: 'El mensaje debe tener entre 1 y 2000 caracteres.' }];
+    }
+    if (enviandoMensaje) {
+      return [409, { error: 'Ya se está enviando un mensaje. Espera un momento.' }];
+    }
+    enviandoMensaje = true;
+    try {
+      const sesion = buscarSesionViva(sesionId);
+      if (!sesion || sesion.status !== 'idle') {
+        return [409, { error: 'Claude está ocupado. Inténtalo cuando termine.' }];
+      }
+      const res = await escribirEnConsola({ pid: sesion.pid, texto, sesion });
+      if (!res || !res.ok) {
+        if (res?.motivo === 'borrador') {
+          return [409, { error: 'Dejaste algo escrito en la terminal. Ábrela para no mezclarlo.' }];
+        }
+        return [409, { error: 'No pude escribirle. Abre la terminal.' }];
+      }
+      const limite = Date.now() + esperaConfirmacionMensajeMs;
+      let confirmado = false;
+      while (!cerrado) {
+        const actual = buscarSesionViva(sesionId);
+        if (actual && actual.status !== 'idle') {
+          confirmado = true;
+          break;
+        }
+        const queda = limite - Date.now();
+        if (queda <= 0) break;
+        await new Promise((r) => {
+          const t = setTimeout(r, Math.min(100, queda));
+          t.unref?.();
+        });
+      }
+      if (!confirmado) {
+        return [409, { error: 'No pude confirmar que le llegó. Revisa la terminal.' }];
+      }
+      return [200, { ok: true }];
+    } finally {
+      enviandoMensaje = false;
+    }
+  }
 
   async function actualizarLimitesClaude() {
     const exe = ubicarClaude();
@@ -1119,6 +1202,58 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       }
 
       if (req.method === 'POST') {
+        if (ruta === '/api/ventanita/aviso') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          let datos;
+          try {
+            datos = await leerCuerpoJson(req, MAX_CUERPO_AVISO);
+          } catch {
+            if (!res.writableEnded && !res.destroyed) {
+              responderJson(req, res, 200, { salida: null });
+            }
+            return;
+          }
+          if (res.destroyed || res.writableEnded || req.socket?.destroyed) return;
+          const registro = gestorAvisos.recibirAviso(datos);
+          if (!registro.aceptado) {
+            return responderJson(req, res, 200, { salida: null });
+          }
+          res.setTimeout(0);
+          const alCerrar = () => {
+            if (!res.writableEnded) registro.cancelar();
+          };
+          res.once('close', alCerrar);
+          const salida = await registro.promesa;
+          res.off('close', alCerrar);
+          if (!res.writableEnded && !res.destroyed) {
+            responderJson(req, res, 200, { salida });
+          }
+          return;
+        }
+        if (ruta === '/api/ventanita/respuesta') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          let datos;
+          try {
+            datos = await leerCuerpoJson(req);
+          } catch (err) {
+            return responderJson(req, res, err?.codigo || 400, { error: err?.error || 'JSON inválido.' });
+          }
+          return responderJson(req, res, ...gestorAvisos.responder(datos));
+        }
+        if (ruta === '/api/ventanita/soltar') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          try {
+            await leerCuerpoJson(req);
+          } catch (err) {
+            return responderJson(req, res, err?.codigo || 400, { error: err?.error || 'JSON inválido.' });
+          }
+          gestorAvisos.soltarPreguntas();
+          return responderJson(req, res, 200, { ok: true });
+        }
+        if (ruta === '/api/ventanita/mensaje') {
+          if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          return responderJson(req, res, ...await enviarMensajeVentanita(req));
+        }
         if (ruta === '/api/claude/limites') {
           if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
           return responderJson(req, res, ...await actualizarLimitesClaude());
@@ -1158,7 +1293,13 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
         return responderJson(req, res, 200, construirEstado(estadoFondo));
       }
       if (ruta === '/api/ventanita') {
-        return responderJson(req, res, 200, datosVentanita(construirEstado(estadoFondo)));
+        if (url.searchParams.get('visible') === '1') {
+          gestorAvisos.marcarVisible();
+        }
+        const estado = construirEstado(estadoFondo);
+        const sesiones = leerSesionesVivas();
+        const peticion = gestorAvisos.peticionActual(sesiones);
+        return responderJson(req, res, 200, datosVentanita(estado, { peticion, sesiones }));
       }
       if (ruta === '/api/notas') {
         return responderJson(req, res, 200, leerNotas());
@@ -1226,8 +1367,13 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
     });
   }
 
-  function cerrar() {
+  async function cerrar() {
     cerrado = true;
+    const habiaPendientes = gestorAvisos.cantidad() > 0;
+    gestorAvisos.cerrar();
+    if (habiaPendientes) {
+      await new Promise((r) => setImmediate(r));
+    }
     if (timerMedir) { clearInterval(timerMedir); timerMedir = null; }
     if (timerCuota) { clearInterval(timerCuota); timerCuota = null; }
     if (hijoMedir) { try { hijoMedir.kill(); } catch {} hijoMedir = null; }
