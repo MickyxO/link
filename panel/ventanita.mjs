@@ -1,5 +1,6 @@
 // Datos, preparación y arranque de la ventanita nativa de Link en Windows.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,27 +35,114 @@ function nombreCortoModelo(modelo) {
   return texto(modelo).trim().replace(/^gemini-(?:4|pro)-/, '');
 }
 
-export function datosVentanita(estado) {
-  const m = estado?.mensaje;
-  if (!m || typeof m !== 'object') {
+function msDeSesion(sesion) {
+  if (typeof sesion?.actualizadoMs === 'number' && Number.isFinite(sesion.actualizadoMs)) {
+    return sesion.actualizadoMs;
+  }
+  const valor = sesion?.statusUpdatedAt;
+  if (typeof valor === 'number' && Number.isFinite(valor)) return valor;
+  if (typeof valor === 'string' && valor.trim()) {
+    const num = Number(valor);
+    if (Number.isFinite(num)) return num;
+    const ms = Date.parse(valor);
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return 0;
+}
+
+function nombreDeSesion(sesion) {
+  const directo = texto(sesion?.nombre).trim() || texto(sesion?.name).trim();
+  if (directo) return directo;
+  const cwd = texto(sesion?.cwd).trim();
+  if (cwd) {
+    const base = path.basename(cwd);
+    if (base) return base;
+  }
+  const id = texto(sesion?.sessionId || sesion?.id).trim();
+  return id ? id.slice(0, 8) : '';
+}
+
+function normalizarPeticion(p) {
+  return {
+    id: texto(p.id),
+    tipo: p.tipo === 'pregunta' ? 'pregunta' : 'permiso',
+    cuerpo: texto(p.cuerpo),
+    puedeAprobar: p.puedeAprobar !== false,
+    preguntas: Array.isArray(p.preguntas) ? p.preguntas : [],
+  };
+}
+
+export function datosVentanita(estado, extra = {}) {
+  const pet = extra?.peticion && typeof extra.peticion === 'object' ? extra.peticion : null;
+  if (pet) {
     return {
-      animacion: 'reposo',
-      titulo: 'Todo bien por aquí',
-      detalle: '',
-      meta: '',
-      atencion: false,
+      animacion: 'esperando',
+      titulo: texto(pet.titulo) || (pet.tipo === 'pregunta' ? 'Claude te pregunta' : '¿Le doy permiso?'),
+      detalle: texto(pet.detalle),
+      meta: texto(pet.meta),
+      atencion: true,
+      peticion: normalizarPeticion(pet),
+      mensaje: null,
     };
   }
 
-  const animacion = texto(m.animacion).trim() || 'reposo';
+  const sesiones = (Array.isArray(extra?.sesiones) ? extra.sesiones : [])
+    .filter((s) => s && typeof s === 'object')
+    .sort((a, b) => msDeSesion(b) - msDeSesion(a) || texto(a.sessionId || a.id).localeCompare(texto(b.sessionId || b.id)));
+
+  const sesionesIdle = sesiones.filter((s) => s.status === 'idle');
+  const sesionesWaiting = sesiones.filter((s) => s.status === 'waiting');
+  const sesionesBusy = sesiones.filter((s) => s.status === 'busy');
+
+  const destinos = sesionesIdle
+    .map((s) => ({ id: texto(s.sessionId || s.id).trim(), nombre: nombreDeSesion(s) }))
+    .filter((d) => d.id);
+
+  const m = estado?.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
+  const animacion = m ? (texto(m.animacion).trim() || 'reposo') : 'reposo';
   const atencion = animacion === 'esperando';
-  const titulo = texto(m.etiqueta);
+  const titulo = m ? texto(m.etiqueta) : '';
 
   const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
   const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
-  const job = typeof m.encargo === 'string' && m.encargo
+  const job = typeof m?.encargo === 'string' && m.encargo
     ? encargos.find((e) => e?.id === m.encargo) || null
     : null;
+
+  let sugerida = null;
+  if (job && !job.vivo && animacion === 'esperando' && (job.estado === 'aprobado' || job.espera === 'integrar')) {
+    const sesionJobId = texto(job.sesion?.id).trim();
+    if (sesionJobId) {
+      const destinoJob = destinos.find((d) => d.id.toLowerCase() === sesionJobId.toLowerCase());
+      if (destinoJob) {
+        sugerida = {
+          sesion: destinoJob.id,
+          boton: 'Sí, intégralo',
+          texto: `Sí, integra el job ${job.id}.`,
+        };
+      }
+    }
+  }
+
+  const mensajeSinSugerida = destinos.length > 0 ? { destinos, sugerida: null } : null;
+  const mensajeConSugerida = destinos.length > 0 ? { destinos, sugerida } : null;
+
+  if (sesionesWaiting.length > 0) {
+    const ses = sesionesWaiting[0];
+    const nombre = nombreDeSesion(ses);
+    const meta = sesionesWaiting.length > 1
+      ? [nombre, `${sesionesWaiting.length - 1} más esperando`].filter(Boolean).join(' · ')
+      : nombre;
+    return {
+      animacion: 'esperando',
+      titulo: 'Claude te necesita',
+      detalle: 'Abre la terminal para contestarle.',
+      meta,
+      atencion: true,
+      peticion: null,
+      mensaje: mensajeSinSugerida,
+    };
+  }
 
   if (job?.vivo) {
     const proyectoNombre = texto(proyectos.find((p) => p?.id === job.proyecto)?.nombre) || texto(job.proyecto);
@@ -66,6 +154,46 @@ export function datosVentanita(estado) {
       detalle: texto(job.titulo),
       meta: [proyectoNombre, modelo, tiempo].filter(Boolean).join(' · '),
       atencion,
+      peticion: null,
+      mensaje: mensajeSinSugerida,
+    };
+  }
+
+  if (m && (animacion === 'esperando' || animacion === 'mareado')) {
+    return {
+      animacion,
+      titulo,
+      detalle: texto(m.mensaje),
+      meta: texto(m.enfoque),
+      atencion,
+      peticion: null,
+      mensaje: mensajeConSugerida,
+    };
+  }
+
+  if (sesionesBusy.length > 0) {
+    const ses = sesionesBusy[0];
+    const animOcupado = Object.hasOwn(ESTADOS, 'pensando') ? 'pensando' : 'trabajando';
+    return {
+      animacion: animOcupado,
+      titulo: 'Claude está en eso',
+      detalle: nombreDeSesion(ses),
+      meta: sesionesBusy.length > 1 ? `${sesionesBusy.length - 1} más trabajando` : '',
+      atencion: false,
+      peticion: null,
+      mensaje: mensajeSinSugerida,
+    };
+  }
+
+  if (!m) {
+    return {
+      animacion: 'reposo',
+      titulo: 'Todo bien por aquí',
+      detalle: '',
+      meta: '',
+      atencion: false,
+      peticion: null,
+      mensaje: mensajeSinSugerida,
     };
   }
 
@@ -75,6 +203,8 @@ export function datosVentanita(estado) {
     detalle: texto(m.mensaje),
     meta: texto(m.enfoque),
     atencion,
+    peticion: null,
+    mensaje: mensajeSinSugerida,
   };
 }
 
@@ -278,4 +408,69 @@ export function abrirVentanita({ casa = rutaCasa(), puerto = 4777 } = {}) {
   } catch (err) {
     return { ok: false, exe: prep.exe, recursos: prep.recursos, motivo: err?.message || 'No se pudo abrir la ventanita.' };
   }
+}
+
+// Ejecuta ventanita.exe --escribir <pid> --salida <archivo.json> enviando el texto por stdin.
+export function escribirEnConsola({ pid, texto: mensaje, casa = rutaCasa(), timeoutMs = 10_000 } = {}) {
+  return new Promise((resolve) => {
+    if (!Number.isInteger(pid) || pid <= 0 || typeof mensaje !== 'string') {
+      return resolve({ ok: false, motivo: 'sin-consola' });
+    }
+    const prep = prepararVentanita({ casa });
+    if (!prep.ok || !prep.exe) {
+      return resolve({ ok: false, motivo: 'sin-consola' });
+    }
+    const salida = path.join(os.tmpdir(), `link-escribir-${process.pid}-${crypto.randomUUID()}.json`);
+    let terminado = false;
+    let timer = null;
+    let hijo = null;
+
+    const concluir = (resultado) => {
+      if (terminado) return;
+      terminado = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try { fs.rmSync(salida, { force: true }); } catch { /* ignorar */ }
+      resolve(resultado);
+    };
+
+    try {
+      hijo = spawn(prep.exe, ['--escribir', String(pid), '--salida', salida], {
+        stdio: ['pipe', 'ignore', 'ignore'],
+        windowsHide: true,
+        env: entornoVentanita(),
+      });
+    } catch {
+      return concluir({ ok: false, motivo: 'sin-consola' });
+    }
+
+    timer = setTimeout(() => {
+      try { hijo.kill(); } catch { /* ignorar */ }
+      concluir({ ok: false, motivo: 'ocupada' });
+    }, timeoutMs);
+    timer.unref?.();
+
+    hijo.on('error', () => concluir({ ok: false, motivo: 'sin-consola' }));
+
+    hijo.on('close', () => {
+      let res = null;
+      try {
+        if (fs.existsSync(salida)) {
+          res = JSON.parse(fs.readFileSync(salida, 'utf8').replace(/^\uFEFF/, ''));
+        }
+      } catch {
+        res = null;
+      }
+      if (res && typeof res === 'object' && res.ok === true) {
+        return concluir({ ok: true, motivo: null });
+      }
+      const motivo = typeof res?.motivo === 'string' ? res.motivo : 'sin-consola';
+      concluir({ ok: false, motivo });
+    });
+
+    hijo.stdin.on('error', () => { /* el hijo cerró antes de leer stdin */ });
+    hijo.stdin.end(mensaje, 'utf8');
+  });
 }
