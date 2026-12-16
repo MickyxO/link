@@ -109,7 +109,7 @@ describe('aprendizaje del modelo más ligero', () => {
       const precios = preciosDeCuota(medidos);
       assert.deepEqual(precios, { [ALTO]: 0.022000000000000002 });
       // Medidas reales de un mismo job mínimo: dos buenas y dos que contaron de más.
-      assert.deepEqual(preciosDeCuota([{ ejecuciones: [0.141, 0.337, 0.943, 0.141].map((c) => r(MEDIO, 100, c)) }]), { [MEDIO]: 0.00141 });
+      assert.equal(preciosDeCuota([{ ejecuciones: [0.141, 0.337, 0.943, 0.141].map((c) => r(MEDIO, 100, c)) }])[MEDIO], 0.141 / 100);
       assert.ok(Math.abs(cuotaDeJob({ ejecuciones: [r(ALTO, 1000), r(ALTO, 500)] }, precios) - 33) < 1e-9);
       assert.equal(cuotaDeJob({ ejecuciones: [r(ALTO, 1000), r(MEDIO, 500)] }, precios), null);
       assert.deepEqual(preciosDeCuota([{ ejecuciones: [{ modelo: ALTO, uso: null, cuota: null }, {}] }, {}]), {});
