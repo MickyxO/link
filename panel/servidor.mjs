@@ -535,6 +535,21 @@ function construirEstado(estadoFondo) {
 }
 
 const TREINTA_MIN_MS = 30 * 60 * 1000;
+const TRES_MIN_MS = 3 * 60 * 1000;
+const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
+const PREFIJO_DORMIDO = 'Zzz… Mientras descanso, te dejo lo último: ';
+
+const ETIQUETAS_BITACORA = Object.freeze({
+  reposo: 'Todo en orden',
+  esperando: 'Hace falta tu sí',
+  revisando: 'Claude está revisando',
+  preparando: 'Preparando un job',
+  trabajando: 'Trabajando',
+  festejando: '¡Listo!',
+  mareado: 'Algo necesita ayuda',
+  cansado: 'Queda poco límite',
+  dormido: 'Descansando',
+});
 
 function msDeFecha(fecha) {
   if (typeof fecha !== 'string' || !fecha.trim()) return null;
@@ -626,6 +641,51 @@ function textoDeEncargo(e, vivo, proyectos) {
   }
 }
 
+function animacionDeEncargo(e, vivo, hechoMs, ahoraMs) {
+  const correcciones = Number(e.correcciones) || 0;
+  if (vivo) {
+    return correcciones > 0
+      ? { animacion: 'trabajando', etiqueta: 'Gemini está corrigiendo' }
+      : { animacion: 'trabajando', etiqueta: 'Gemini está trabajando' };
+  }
+  switch (e.estado) {
+    case 'preparando':
+      return { animacion: 'preparando', etiqueta: 'Preparando un job' };
+    case 'por-revisar':
+    case 'revisado':
+      return { animacion: 'revisando', etiqueta: 'Claude está revisando' };
+    case 'interrumpido':
+    case 'trabajando':
+      return { animacion: 'mareado', etiqueta: 'Un job se detuvo' };
+    case 'fallo-preparacion':
+      return { animacion: 'mareado', etiqueta: 'No se pudo preparar' };
+    case 'claude':
+      return { animacion: 'preparando', etiqueta: 'Claude lo está terminando' };
+    case 'aprobado':
+      return { animacion: 'esperando', etiqueta: 'Hace falta tu sí' };
+    case 'integrado':
+      return (ahoraMs - hechoMs) < TRES_MIN_MS
+        ? { animacion: 'festejando', etiqueta: '¡Job integrado!' }
+        : { animacion: 'reposo', etiqueta: 'Todo en orden' };
+    case 'descartado':
+      return { animacion: 'reposo', etiqueta: 'Todo en orden' };
+    default:
+      return { animacion: 'reposo', etiqueta: 'Todo en orden' };
+  }
+}
+
+function aplicarDescanso(res, fechaMs, ahoraMs) {
+  if (res.animacion === 'reposo' && fechaMs !== null && (ahoraMs - fechaMs) > DOS_HORAS_MS) {
+    return {
+      ...res,
+      mensaje: `${PREFIJO_DORMIDO}${res.mensaje}`,
+      animacion: 'dormido',
+      etiqueta: 'Descansando',
+    };
+  }
+  return res;
+}
+
 // Mensaje principal del inicio: se calcula al vuelo desde los encargos o la bitácora, sin escribir archivos.
 export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now()) {
   const listaEncargos = Array.isArray(encargos) ? encargos : [];
@@ -633,6 +693,7 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
   const nombreProyecto = (id) => listaProyectos.find((p) => p?.id === id)?.nombre || id;
 
   let mejorEnMarcha = null;
+  let mejorFestejo = null;
   let mejorReciente = null;
 
   for (const item of listaEncargos) {
@@ -648,22 +709,33 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
     if (enMarcha) {
       const hecho = fechaEnMarcha(crudo);
       if (hecho && (!mejorEnMarcha || hecho.ms > mejorEnMarcha.ms)) {
-        mejorEnMarcha = { crudo, texto, fecha: hecho.fecha, ms: hecho.ms };
+        mejorEnMarcha = { crudo, vivo, texto, fecha: hecho.fecha, ms: hecho.ms };
       }
     } else {
       const hecho = fechaUltimoHecho(crudo);
-      if (hecho && (!mejorReciente || hecho.ms > mejorReciente.ms)) {
-        mejorReciente = { crudo, texto, fecha: hecho.fecha, ms: hecho.ms };
+      if (!hecho) continue;
+      if (crudo.estado === 'integrado' && (ahoraMs - hecho.ms) < TRES_MIN_MS) {
+        if (!mejorFestejo || hecho.ms > mejorFestejo.ms) {
+          mejorFestejo = { crudo, vivo, texto, fecha: hecho.fecha, ms: hecho.ms };
+        }
+      }
+      if (!mejorReciente || hecho.ms > mejorReciente.ms) {
+        mejorReciente = { crudo, vivo, texto, fecha: hecho.fecha, ms: hecho.ms };
       }
     }
   }
 
-  const armarAutomatico = (cand) => ({
-    mensaje: cand.texto,
-    enfoque: `${nombreProyecto(cand.crudo.proyecto)} · ${cand.crudo.titulo}`,
-    fecha: cand.fecha,
-    automatico: true,
-  });
+  const armarAutomatico = (cand) => {
+    const { animacion, etiqueta } = animacionDeEncargo(cand.crudo, cand.vivo, cand.ms, ahoraMs);
+    return aplicarDescanso({
+      mensaje: cand.texto,
+      enfoque: `${nombreProyecto(cand.crudo.proyecto)} · ${cand.crudo.titulo}`,
+      fecha: cand.fecha,
+      automatico: true,
+      animacion,
+      etiqueta,
+    }, cand.ms, ahoraMs);
+  };
 
   if (mejorEnMarcha) return armarAutomatico(mejorEnMarcha);
 
@@ -673,14 +745,21 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
   if (mejorReciente && (!hayBitacora || bitacoraMs === null || mejorReciente.ms > bitacoraMs)) {
     return armarAutomatico(mejorReciente);
   }
+  if (mejorFestejo) return armarAutomatico(mejorFestejo);
 
   if (hayBitacora) {
-    return {
+    let animacion = Object.hasOwn(ETIQUETAS_BITACORA, bitacora.animacion) ? bitacora.animacion : 'reposo';
+    if (animacion === 'festejando' && (bitacoraMs === null || (ahoraMs - bitacoraMs) >= TRES_MIN_MS)) {
+      animacion = 'reposo';
+    }
+    return aplicarDescanso({
       mensaje: bitacora.mensaje,
       enfoque: bitacora.enfoque || null,
       fecha: bitacora.fecha || null,
       automatico: false,
-    };
+      animacion,
+      etiqueta: ETIQUETAS_BITACORA[animacion],
+    }, bitacoraMs, ahoraMs);
   }
 
   return null;

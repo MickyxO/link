@@ -477,10 +477,12 @@ describe('servidor local del panel de Link', () => {
     const conBitacora = await peticion({ puerto, ruta: '/api/estado' });
     assert.equal(conBitacora.status, 200);
     assert.deepEqual(conBitacora.json.mensaje, {
-      mensaje: 'Seguimos con el panel.',
+      mensaje: 'Zzz… Mientras descanso, te dejo lo último: Seguimos con el panel.',
       enfoque: 'Panel',
       fecha: '2026-12-15T01:00:00.000Z',
       automatico: false,
+      animacion: 'dormido',
+      etiqueta: 'Descansando',
     });
     assert.deepEqual(conBitacora.json.bitacora, saludo);
 
@@ -505,6 +507,8 @@ describe('servidor local del panel de Link', () => {
       enfoque: 'Demo · Botón nuevo',
       fecha: '2026-12-15T00:30:00.000Z',
       automatico: true,
+      animacion: 'trabajando',
+      etiqueta: 'Gemini está trabajando',
     });
     assert.deepEqual(conVivo.json.bitacora, saludo);
   });
@@ -560,6 +564,8 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Mi Web · Portada',
       fecha: '2026-12-15T01:50:00.000Z',
       automatico: true,
+      animacion: 'preparando',
+      etiqueta: 'Preparando un job',
     });
 
     // Solo el vivo sin correcciones también gana a la bitácora más nueva.
@@ -568,6 +574,8 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Link · Mensaje automático',
       fecha: '2026-12-15T01:40:00.000Z',
       automatico: true,
+      animacion: 'trabajando',
+      etiqueta: 'Gemini está trabajando',
     });
   });
 
@@ -597,10 +605,12 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Link · Interfaz del panel',
       fecha: '2026-12-15T00:12:00.000Z',
       automatico: true,
+      animacion: 'trabajando',
+      etiqueta: 'Gemini está corrigiendo',
     });
   });
 
-  it('un encargo terminado posterior a la bitácora gana y respeta los textos por estado', () => {
+  it('un encargo terminado posterior a la bitácora gana y respeta texto, animación y etiqueta por cada estado', () => {
     const bitacora = { fecha: '2026-12-15T00:00:00.000Z', mensaje: 'Viejo', enfoque: 'Viejo' };
 
     const casos = [
@@ -614,6 +624,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Uno',
           fecha: '2026-12-15T00:10:00.000Z',
           automatico: true,
+          animacion: 'revisando',
+          etiqueta: 'Claude está revisando',
         },
       },
       {
@@ -626,6 +638,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Dos',
           fecha: '2026-12-15T00:20:00.000Z',
           automatico: true,
+          animacion: 'revisando',
+          etiqueta: 'Claude está revisando',
         },
       },
       {
@@ -638,6 +652,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'sin-registro · Tres',
           fecha: '2026-12-15T00:30:00.000Z',
           automatico: true,
+          animacion: 'mareado',
+          etiqueta: 'Un job se detuvo',
         },
       },
       {
@@ -650,6 +666,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Cuatro',
           fecha: '2026-12-15T00:35:00.000Z',
           automatico: true,
+          animacion: 'mareado',
+          etiqueta: 'Un job se detuvo',
         },
       },
       {
@@ -662,6 +680,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Cinco',
           fecha: '2026-12-15T00:40:00.000Z',
           automatico: true,
+          animacion: 'preparando',
+          etiqueta: 'Claude lo está terminando',
         },
       },
       {
@@ -674,6 +694,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Seis',
           fecha: '2026-12-15T00:45:00.000Z',
           automatico: true,
+          animacion: 'esperando',
+          etiqueta: 'Hace falta tu sí',
         },
       },
       {
@@ -686,6 +708,8 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Siete',
           fecha: '2026-12-15T00:50:00.000Z',
           automatico: true,
+          animacion: 'reposo',
+          etiqueta: 'Todo en orden',
         },
       },
       {
@@ -697,6 +721,36 @@ describe('mensaje automático de Link', () => {
           enfoque: 'Link · Ocho',
           fecha: '2026-12-15T00:55:00.000Z',
           automatico: true,
+          animacion: 'mareado',
+          etiqueta: 'No se pudo preparar',
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Nueve', estado: 'integrado', correcciones: 0,
+          creado: '2026-12-15T01:40:00.000Z', cerrado: '2026-12-15T01:58:00.000Z', integrado: '2026-12-15T01:59:00.000Z',
+        },
+        esperado: {
+          mensaje: 'Listo: «Nueve» ya está en Link. Gemini lo hizo bien a la primera.',
+          enfoque: 'Link · Nueve',
+          fecha: '2026-12-15T01:59:00.000Z',
+          automatico: true,
+          animacion: 'festejando',
+          etiqueta: '¡Job integrado!',
+        },
+      },
+      {
+        crudo: {
+          proyecto: 'link', titulo: 'Diez', estado: 'integrado', correcciones: 0,
+          creado: '2026-12-15T01:00:00.000Z', cerrado: '2026-12-15T01:40:00.000Z', integrado: '2026-12-15T01:50:00.000Z',
+        },
+        esperado: {
+          mensaje: 'Listo: «Diez» ya está en Link. Gemini lo hizo bien a la primera.',
+          enfoque: 'Link · Diez',
+          fecha: '2026-12-15T01:50:00.000Z',
+          automatico: true,
+          animacion: 'reposo',
+          etiqueta: 'Todo en orden',
         },
       },
     ];
@@ -706,7 +760,7 @@ describe('mensaje automático de Link', () => {
     }
   });
 
-  it('cuando la bitácora es posterior a todo devuelve la bitácora con automatico false', () => {
+  it('cuando la bitácora es posterior a todo devuelve la bitácora con su animación y etiqueta', () => {
     const bitacora = {
       fecha: '2026-12-15T01:30:00.000Z',
       mensaje: 'Resumen dejado por Claude.',
@@ -732,10 +786,104 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Cierre del día',
       fecha: '2026-12-15T01:30:00.000Z',
       automatico: false,
+      animacion: 'reposo',
+      etiqueta: 'Todo en orden',
     });
+
+    // Con animacion válida en la bitácora usa esa animación; con entrada o inválida cae a reposo.
+    assert.deepEqual(
+      mensajeDeLink([], proyectos, { ...bitacora, animacion: 'esperando' }, ahoraMs),
+      {
+        mensaje: 'Resumen dejado por Claude.',
+        enfoque: 'Cierre del día',
+        fecha: '2026-12-15T01:30:00.000Z',
+        automatico: false,
+        animacion: 'esperando',
+        etiqueta: 'Hace falta tu sí',
+      },
+    );
+    assert.equal(mensajeDeLink([], proyectos, { ...bitacora, animacion: 'entrada' }, ahoraMs).animacion, 'reposo');
+    assert.equal(mensajeDeLink([], proyectos, { ...bitacora, animacion: 'invalida' }, ahoraMs).animacion, 'reposo');
+
+    // Bitácora con festejando: solo festeja durante 3 minutos desde su fecha.
+    const bitFestejoReciente = { ...bitacora, fecha: '2026-12-15T01:58:00.000Z', animacion: 'festejando' };
+    assert.deepEqual(
+      mensajeDeLink([], proyectos, bitFestejoReciente, ahoraMs),
+      {
+        mensaje: 'Resumen dejado por Claude.',
+        enfoque: 'Cierre del día',
+        fecha: '2026-12-15T01:58:00.000Z',
+        automatico: false,
+        animacion: 'festejando',
+        etiqueta: '¡Listo!',
+      },
+    );
+    const bitFestejoExpirado = { ...bitacora, fecha: '2026-12-15T01:57:00.000Z', animacion: 'festejando' };
+    assert.equal(mensajeDeLink([], proyectos, bitFestejoExpirado, ahoraMs).animacion, 'reposo');
   });
 
-  it('un aprobado viejo no tapa un hecho más reciente de otro encargo', () => {
+  it('respeta el límite exacto de 3 minutos para el festejo de integración', () => {
+    const hacerIntegrado = (ms) => ({
+      vivo: false,
+      crudo: {
+        proyecto: 'link',
+        titulo: 'Exacto',
+        estado: 'integrado',
+        correcciones: 0,
+        creado: '2026-12-15T01:00:00.000Z',
+        cerrado: '2026-12-15T01:50:00.000Z',
+        integrado: new Date(ms).toISOString(),
+      },
+    });
+
+    // Hace 2 min 59 s: todavía festeja.
+    const a2m59s = mensajeDeLink([hacerIntegrado(ahoraMs - 179_000)], proyectos, null, ahoraMs);
+    assert.equal(a2m59s.animacion, 'festejando');
+    assert.equal(a2m59s.etiqueta, '¡Job integrado!');
+
+    // Hace exactamente 3 min: pasa a reposo.
+    const a3m = mensajeDeLink([hacerIntegrado(ahoraMs - 180_000)], proyectos, null, ahoraMs);
+    assert.equal(a3m.animacion, 'reposo');
+    assert.equal(a3m.etiqueta, 'Todo en orden');
+  });
+
+  it('integrado hace menos de 3 min gana a una bitácora más nueva, y a los 4 min gana la bitácora', () => {
+    const tIntegrado = Date.parse('2026-12-15T01:56:00.000Z');
+    const tBitacora = Date.parse('2026-12-15T01:56:20.000Z');
+    const encargos = [{
+      vivo: false,
+      crudo: {
+        proyecto: 'link',
+        titulo: 'Festejo protegido',
+        estado: 'integrado',
+        correcciones: 0,
+        creado: '2026-12-15T01:40:00.000Z',
+        cerrado: '2026-12-15T01:55:00.000Z',
+        integrado: new Date(tIntegrado).toISOString(),
+      },
+    }];
+    const bitacora = {
+      fecha: new Date(tBitacora).toISOString(),
+      mensaje: 'Cerramos la sesión tras integrar.',
+      enfoque: 'Link',
+      animacion: 'reposo',
+    };
+
+    // 1 min después de integrar: gana el festejo aunque la bitácora sea 20 s más nueva.
+    const alMinuto = mensajeDeLink(encargos, proyectos, bitacora, tIntegrado + 60_000);
+    assert.equal(alMinuto.automatico, true);
+    assert.equal(alMinuto.animacion, 'festejando');
+    assert.equal(alMinuto.etiqueta, '¡Job integrado!');
+    assert.match(alMinuto.mensaje, /Festejo protegido/);
+
+    // 4 min después de integrar: ya terminó el festejo y gana la bitácora más nueva.
+    const aLosCuatroMin = mensajeDeLink(encargos, proyectos, bitacora, tIntegrado + 4 * 60_000);
+    assert.equal(aLosCuatroMin.automatico, false);
+    assert.equal(aLosCuatroMin.animacion, 'reposo');
+    assert.equal(aLosCuatroMin.mensaje, 'Cerramos la sesión tras integrar.');
+  });
+
+  it('un aprobado viejo no tapa un hecho más reciente ni cambia la animación del mensaje elegido', () => {
     const encargos = [
       {
         vivo: false,
@@ -766,7 +914,80 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Mi Web · Cambio reciente',
       fecha: '2026-12-15T01:00:00.000Z',
       automatico: true,
+      animacion: 'revisando',
+      etiqueta: 'Claude está revisando',
     });
+
+    // Tampoco cambia a esperando si el más reciente es un integrado que ya pasó a reposo.
+    const conIntegradoMasNuevo = [
+      encargos[0],
+      {
+        vivo: false,
+        crudo: {
+          id: 'web-003',
+          proyecto: 'web',
+          titulo: 'Ya integrado',
+          estado: 'integrado',
+          correcciones: 0,
+          creado: '2026-12-15T01:00:00.000Z',
+          cerrado: '2026-12-15T01:40:00.000Z',
+          integrado: '2026-12-15T01:50:00.000Z',
+        },
+      },
+    ];
+    const elegido = mensajeDeLink(conIntegradoMasNuevo, proyectos, null, ahoraMs);
+    assert.equal(elegido.animacion, 'reposo');
+    assert.equal(elegido.etiqueta, 'Todo en orden');
+    assert.match(elegido.mensaje, /Ya integrado/);
+  });
+
+  it('pasa a dormido tras más de 2 h solo desde reposo; un aprobado de hace 3 días sigue en esperando', () => {
+    const integradoHace3h = [{
+      vivo: false,
+      crudo: {
+        proyecto: 'link',
+        titulo: 'Viejo integrado',
+        estado: 'integrado',
+        correcciones: 0,
+        creado: '2026-12-14T22:00:00.000Z',
+        cerrado: '2026-12-14T22:50:00.000Z',
+        integrado: '2026-12-14T22:55:00.000Z',
+      },
+    }];
+    assert.deepEqual(mensajeDeLink(integradoHace3h, proyectos, null, ahoraMs), {
+      mensaje: 'Zzz… Mientras descanso, te dejo lo último: Listo: «Viejo integrado» ya está en Link. Gemini lo hizo bien a la primera.',
+      enfoque: 'Link · Viejo integrado',
+      fecha: '2026-12-14T22:55:00.000Z',
+      automatico: true,
+      animacion: 'dormido',
+      etiqueta: 'Descansando',
+    });
+
+    const aprobadoHace3Dias = [{
+      vivo: false,
+      crudo: {
+        proyecto: 'link',
+        titulo: 'Espera decisión',
+        estado: 'aprobado',
+        creado: '2026-12-12T01:00:00.000Z',
+        cerrado: '2026-12-12T02:00:00.000Z',
+      },
+    }];
+    const resAprobado = mensajeDeLink(aprobadoHace3Dias, proyectos, null, ahoraMs);
+    assert.equal(resAprobado.animacion, 'esperando');
+    assert.equal(resAprobado.etiqueta, 'Hace falta tu sí');
+    assert.doesNotMatch(resAprobado.mensaje, /^Zzz/);
+
+    // Bitácora con esperando de hace 5 horas tampoco se duerme.
+    const bitEsperando = {
+      fecha: '2026-12-14T20:00:00.000Z',
+      mensaje: '¿Seguimos con la fase 2?',
+      enfoque: 'Link',
+      animacion: 'esperando',
+    };
+    const resBit = mensajeDeLink([], proyectos, bitEsperando, ahoraMs);
+    assert.equal(resBit.animacion, 'esperando');
+    assert.equal(resBit.mensaje, '¿Seguimos con la fase 2?');
   });
 
   it('un preparando de hace más de 30 minutos no cuenta como en marcha', () => {
@@ -791,6 +1012,8 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Actual',
       fecha: '2026-12-15T01:50:00.000Z',
       automatico: false,
+      animacion: 'reposo',
+      etiqueta: 'Todo en orden',
     });
   });
 

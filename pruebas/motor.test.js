@@ -314,4 +314,38 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal('enCurso' in enoent, false);
     assert.equal('pid' in enoent, false);
   });
+
+  it('saludo guarda animacion válida y escribe null si falta o no es válida sin conservar la anterior', () => {
+    const fEntrada = path.join(base, 'saludo-entrada.json');
+    const correrSaludo = (obj) => {
+      fs.writeFileSync(fEntrada, JSON.stringify(obj));
+      const r = spawnSync(process.execPath, [LINK_MJS, 'saludo', '--archivo', fEntrada], {
+        env: envHijo,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(fs.readFileSync(path.join(home, 'saludo.json'), 'utf8'));
+    };
+
+    // 1. Todas las animaciones permitidas se guardan tal cual.
+    for (const id of ['reposo', 'trabajando', 'preparando', 'revisando', 'esperando', 'festejando', 'mareado', 'cansado']) {
+      const guardado = correrSaludo({ mensaje: `Mensaje ${id}`, enfoque: 'Link', animacion: id });
+      assert.equal(guardado.animacion, id);
+    }
+
+    // 2. Si el nuevo saludo trae una animación inválida (por ejemplo entrada o dormido), guarda null y NO conserva cansado.
+    const conEntrada = correrSaludo({ mensaje: 'Con entrada', animacion: 'entrada' });
+    assert.equal(conEntrada.animacion, null);
+
+    correrSaludo({ mensaje: 'Falta tu sí', animacion: 'esperando' });
+    const conInvalida = correrSaludo({ mensaje: 'Con dormido', animacion: 'dormido' });
+    assert.equal(conInvalida.animacion, null);
+
+    // 3. Si el nuevo saludo omite animacion, guarda null y NO conserva la anterior.
+    correrSaludo({ mensaje: 'Acabamos de integrar', animacion: 'festejando' });
+    const sinAnimacion = correrSaludo({ mensaje: 'Mensaje nuevo sin campo animacion' });
+    assert.equal(sinAnimacion.animacion, null);
+    assert.equal(sinAnimacion.mensaje, 'Mensaje nuevo sin campo animacion');
+  });
 });

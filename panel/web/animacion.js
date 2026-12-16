@@ -2,11 +2,19 @@
 import { el } from './dom.js';
 import { ANCHO, ALTO, FPS, COLORES, ESTADOS, cuadro } from './personaje.js';
 
-const TREINTA_MIN_MS = 30 * 60 * 1000;
-const DIEZ_MIN_MS = 10 * 60 * 1000;
-const DOS_HORAS_MS = 2 * 60 * 60 * 1000;
-const VEINTICUATRO_H_MS = 24 * 60 * 60 * 1000;
 const ESPERA_CURSOR_MS = 4000;
+
+const ETIQUETAS_DEFECTO = Object.freeze({
+  reposo: 'Todo en orden',
+  esperando: 'Hace falta tu sí',
+  revisando: 'Claude está revisando',
+  preparando: 'Preparando un job',
+  trabajando: 'Trabajando',
+  festejando: '¡Listo!',
+  mareado: 'Algo necesita ayuda',
+  cansado: 'Queda poco límite',
+  dormido: 'Descansando',
+});
 
 // Cuadro fijo representativo de cada estado cuando el usuario prefiere menos movimiento.
 const CUADRO_FIJO = Object.freeze({
@@ -29,101 +37,62 @@ const PALETA_RGBA = COLORES.map((hex) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
 });
 
-function msDeFecha(valor) {
-  if (typeof valor !== 'string' || !valor.trim()) return null;
-  const ms = Date.parse(valor);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-// Función pura: decide qué animación mostrar y el texto corto debajo del personaje.
-export function elegirAnimacion(estado, { conectado = true, ahoraMs, limites } = {}) {
+// Función pura: unifica animación, etiqueta corta y texto del globo a partir de estado.mensaje.
+export function elegirAnimacion(estado, { conectado = true, limites } = {}) {
   if (conectado === false) {
-    return { id: 'mareado', texto: 'Sin conexión con el panel' };
+    return {
+      id: 'mareado',
+      texto: 'Sin conexión con el panel',
+      mensaje: 'Perdí la conexión con el panel. Sigo intentando; si no vuelve, ábrelo otra vez con el ícono de Link.',
+    };
   }
   if (!estado || typeof estado !== 'object') {
-    return { id: 'reposo', texto: 'Conectando…' };
+    return { id: 'reposo', texto: 'Conectando…', mensaje: null };
   }
 
-  const ahora = typeof ahoraMs === 'number' && Number.isFinite(ahoraMs)
-    ? ahoraMs
-    : (msDeFecha(estado.ahora) ?? Date.now());
+  const m = estado.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
+  const animValida = m && typeof m.animacion === 'string' && Object.hasOwn(ETIQUETAS_DEFECTO, m.animacion)
+    ? m.animacion
+    : null;
+  const msgTexto = typeof m?.mensaje === 'string' && m.mensaje.trim() ? m.mensaje : null;
 
-  const encargos = Array.isArray(estado.encargos)
-    ? estado.encargos.filter((e) => e && typeof e === 'object')
-    : [];
-
-  // 3. Algún job vivo
-  if (encargos.some((e) => Boolean(e.vivo))) {
-    return { id: 'trabajando', texto: 'Gemini está trabajando' };
-  }
-
-  // 4. Algún job preparando creado hace menos de 30 min
-  if (encargos.some((e) => {
-    if (e.estado !== 'preparando') return false;
-    const ms = msDeFecha(e.creado);
-    return ms !== null && (ahora - ms) < TREINTA_MIN_MS;
-  })) {
-    return { id: 'preparando', texto: 'Preparando un job' };
-  }
-
-  // 5. Algún job integrado hace menos de 10 min
-  if (encargos.some((e) => {
-    if (e.estado !== 'integrado') return false;
-    const ms = msDeFecha(e.integrado);
-    return ms !== null && (ahora - ms) < DIEZ_MIN_MS;
-  })) {
-    return { id: 'festejando', texto: '¡Job integrado!' };
-  }
-
-  // 6. Algún job con espera continuar/claude, o fallo-preparacion creado hace menos de 24 h
-  if (encargos.some((e) => {
-    if (e.espera === 'continuar' || e.espera === 'claude') return true;
-    if (e.estado === 'fallo-preparacion') {
-      const ms = msDeFecha(e.creado);
-      return ms !== null && (ahora - ms) < VEINTICUATRO_H_MS;
+  // 3. Si está en reposo o dormido (o no hay mensaje) y algún límite tiene usado >= 90 -> cansado.
+  if (!m || !animValida || animValida === 'reposo' || animValida === 'dormido') {
+    const listaLimites = Array.isArray(limites) ? limites : [];
+    let peor = null;
+    for (const l of listaLimites) {
+      if (typeof l?.usado === 'number' && Number.isFinite(l.usado) && l.usado >= 90) {
+        if (!peor || l.usado > peor.usado) peor = l;
+      }
     }
-    return false;
-  })) {
-    return { id: 'mareado', texto: 'Un job necesita ayuda' };
-  }
-
-  // 7. Espera revisar
-  if (encargos.some((e) => e.espera === 'revisar')) {
-    return { id: 'revisando', texto: 'Falta que Claude revise' };
-  }
-
-  // 8. Espera integrar
-  if (encargos.some((e) => e.espera === 'integrar')) {
-    return { id: 'esperando', texto: 'Hace falta tu sí' };
-  }
-
-  // 9. Algún límite con usado >= 90
-  const listaLimites = Array.isArray(limites) ? limites : [];
-  if (listaLimites.some((l) => typeof l?.usado === 'number' && Number.isFinite(l.usado) && l.usado >= 90)) {
-    return { id: 'cansado', texto: 'Queda poco límite' };
-  }
-
-  // 10. Última actividad hace más de 2 h
-  let ultimaActividad = null;
-  const considerar = (fecha) => {
-    const ms = msDeFecha(fecha);
-    if (ms !== null && (ultimaActividad === null || ms > ultimaActividad)) {
-      ultimaActividad = ms;
+    if (peor) {
+      const proveedor = typeof peor.proveedor === 'string' && peor.proveedor.trim()
+        ? peor.proveedor.trim()
+        : 'Claude';
+      const esSemanal = /seman|week/i.test(String(peor.nombre || ''));
+      const ventanaTxt = esSemanal ? 'de su límite semanal' : 'de su límite de 5 horas';
+      return {
+        id: 'cansado',
+        texto: 'Queda poco límite',
+        mensaje: `Voy despacio: ${proveedor} ya usó ${Math.round(peor.usado)}% ${ventanaTxt}.`,
+      };
     }
-  };
-  considerar(estado.mensaje?.fecha);
-  considerar(estado.bitacora?.fecha);
-  for (const e of encargos) {
-    considerar(e.integrado);
-    considerar(e.cerrado);
-    considerar(e.creado);
-  }
-  if (ultimaActividad !== null && (ahora - ultimaActividad) > DOS_HORAS_MS) {
-    return { id: 'dormido', texto: 'Descansando' };
   }
 
-  // 11. Estado normal
-  return { id: 'reposo', texto: 'Todo en orden' };
+  // 4. Animación válida en estado.mensaje
+  if (animValida) {
+    const etiqueta = typeof m.etiqueta === 'string' && m.etiqueta.trim()
+      ? m.etiqueta
+      : ETIQUETAS_DEFECTO[animValida];
+    return {
+      id: animValida,
+      texto: etiqueta,
+      mensaje: msgTexto,
+    };
+  }
+
+  // 5. Respaldo normal
+  return { id: 'reposo', texto: 'Todo en orden', mensaje: msgTexto };
 }
 
 function normalizarEstadoId(id) {

@@ -168,7 +168,7 @@ export const ESTADOS = {
   dormido: { nombre: 'Dormido', cuando: 'Lleva rato sin actividad', n: 48, pose(f) {
     const r = seno(f, 48);
     return { f, ...parado(), y: 4 - Math.round(r), sy: 0.95 + 0.025 * r, sx: 1.02, giro: 0.07, caida: 4, ojo: 'cerrado', mano: { x: 26, y: 67 - Math.round(r) },
-      atras: [(L) => { piso(L, -46, 138); L.elipse(-26, 0, 12, 12, 0, C); L.elipse(-20, -4, 11, 11, 0, N); [[-40, 26], [-8, 24], [2, -14], [112, -10], [128, 18], [106, 34]].forEach(([a, b], i) => { if ((f + i * 8) % 48 < 36) { L.p(a, b, C); if (i % 2) for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) L.p(a + u, b + v, G); } }); mesa(L, 92, 95, 42); monitor(L, 98, 73); if (f % 24 < 12) rect(L, 125, 67, 2, 1, O); }],
+      atras: [(L) => { piso(L, -46, 138); L.elipse(-26, 0, 12, 12, 0, C, (x, y) => (x + 20) ** 2 + (y + 4) ** 2 > 121); [[-40, 26], [-8, 24], [2, -14], [112, -10], [128, 18], [106, 34]].forEach(([a, b], i) => { if ((f + i * 8) % 48 < 36) { L.p(a, b, C); if (i % 2) for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) L.p(a + u, b + v, G); } }); mesa(L, 92, 95, 42); monitor(L, 98, 73); if (f % 24 < 12) rect(L, 125, 67, 2, 1, O); }],
       frente: [(L) => [0, 16, 32].forEach((d) => { const t = (f + d) % 48; if (t < 40) texto(L, 78 + Math.round(t / 4 + 2 * seno(t, 20)), 18 - Math.round(t / 1.3 * 0.9), t < 16 ? z : Z, t < 32 ? C : G); })] };
   } },
   preparando: { nombre: 'Prepara su equipo', cuando: 'Se prepara un encargo', n: 96, pose(f) {

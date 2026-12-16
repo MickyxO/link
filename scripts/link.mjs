@@ -540,17 +540,23 @@ function archivar(o) {
 
 // Bitácora de Link: el saludo, lo pendiente y las sugerencias que Claude deja para el panel,
 // junto con los límites del plan de Claude que solo Claude puede leer.
+const ANIMACIONES_SALUDO = new Set([
+  'reposo', 'trabajando', 'preparando', 'revisando', 'esperando', 'festejando', 'mareado', 'cansado',
+]);
+
 function saludo(o) {
   const f = pedir(o, 'archivo');
   let d;
   try { d = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { fallar(`No se pudo leer ${f}: ${e.message}`); }
   const texto = (v, max = 400) => (typeof v === 'string' && v.trim() ? v.replace(/\s+/g, ' ').trim().slice(0, max) : null);
   const textos = (v) => (Array.isArray(v) ? v.map((x) => texto(x, 240)).filter(Boolean).slice(0, 6) : []);
+  const anim = typeof d.animacion === 'string' ? d.animacion.trim() : '';
   const previo = leerJson(path.join(CASA, 'saludo.json'), {});
   const nuevo = {
     fecha: ahora(),
     mensaje: texto(d.mensaje, 600) ?? previo.mensaje ?? null,
     enfoque: texto(d.enfoque, 120) ?? previo.enfoque ?? null,
+    animacion: ANIMACIONES_SALUDO.has(anim) ? anim : null,
     pendientes: d.pendientes ? textos(d.pendientes) : previo.pendientes || [],
     sugerencias: d.sugerencias ? textos(d.sugerencias) : previo.sugerencias || [],
     claude: previo.claude || null,

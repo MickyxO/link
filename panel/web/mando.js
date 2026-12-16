@@ -249,15 +249,26 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     }
   }
 
-  function pintarHeroe(estado, ahoraMs) {
-    const m = estado?.mensaje !== undefined ? estado.mensaje : (estado?.bitacora || null);
+  function pintarHeroe(estado, ahoraMs, anim, conectado) {
+    const m = estado?.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
+    const esPropio = conectado === false || (anim.id === 'cansado' && m?.animacion !== 'cansado');
+    const textoBienvenida = 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
+    const textoGlobo = anim.mensaje ?? textoBienvenida;
     const hora = saludoPorHora(new Date(ahoraMs));
-    if (!cambio('heroe', [hora, m?.mensaje, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
+    if (!cambio('heroe', [hora, anim.id, anim.texto, textoGlobo, esPropio, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
     tituloSaludo.textContent = hora;
-    tituloEnfoque.textContent = m?.enfoque ? (m.automatico ? m.enfoque : `Enfoque: ${m.enfoque}`) : 'Sin enfoque anotado';
-    mensaje.textContent = m?.mensaje || 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
-    firma.textContent = m?.fecha ? `— Link, ${formatearRelativo(m.fecha, ahoraMs).toLowerCase()}` : '';
-    firma.hidden = !m?.fecha;
+    mensaje.textContent = textoGlobo;
+    if (esPropio) {
+      tituloEnfoque.textContent = '';
+      tituloEnfoque.hidden = true;
+      firma.textContent = '';
+      firma.hidden = true;
+    } else {
+      tituloEnfoque.hidden = false;
+      tituloEnfoque.textContent = m?.enfoque ? (m.automatico ? m.enfoque : `Enfoque: ${m.enfoque}`) : 'Sin enfoque anotado';
+      firma.textContent = m?.fecha ? `— Link, ${formatearRelativo(m.fecha, ahoraMs).toLowerCase()}` : '';
+      firma.hidden = !m?.fecha;
+    }
   }
 
   function pintarLimites(estado, ahoraMs) {
@@ -478,7 +489,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     if (estadoPersonaje.textContent !== anim.texto) {
       estadoPersonaje.textContent = anim.texto;
     }
-    pintarHeroe(estado, ahoraMs);
+    pintarHeroe(estado, ahoraMs, anim, conectado);
     pintarLimites(estado, ahoraMs);
     pintarCifras(estado, hoy);
     pintarSigue(estado);
