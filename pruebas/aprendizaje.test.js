@@ -87,6 +87,16 @@ describe('aprendizaje del modelo más ligero', () => {
     assert.equal(ver(varios(4, ALTO, false, { correcciones: 1, correccionesUsuario: [1] }))[0], ALTO);
   });
 
+  it('un error de Claude no cuenta contra Gemini, pero sí contra quien planeó', () => {
+    const mio = { correcciones: 1, correccionesClaude: [1], claude: { planeo: 'claude-opus-5-5' } };
+    assert.equal(fallosDeGemini(mio), 0);
+    assert.equal(fallosDeGemini({ correcciones: 2, correccionesUsuario: [1], correccionesClaude: [1] }), 1);
+    assert.equal(impideCorregir({ correcciones: 3 }, { por: 'claude' }), null);
+    assert.equal(ver(varios(4, ALTO, false, { correcciones: 1, correccionesClaude: [1] }))[0], ALTO);
+    const [s] = estadisticasClaude([{ tipo: 'codigo', estado: 'integrado', ...mio }, { tipo: 'codigo', estado: 'integrado', claude: mio.claude }]);
+    assert.deepEqual([s.n, s.primera], [2, 1]);
+  });
+
   it('lo sensible va a neon-high y no altera la recomendación de lo demás', () => {
     const r = recomendarModelo('codigo', varios(9, MEDIO), { nivel: 'sencillo', sensible: true });
     assert.deepEqual([r.modelo, r.probar], [TOPE, null]);

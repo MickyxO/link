@@ -763,7 +763,7 @@ describe('consumo: textos claros de la franja', async () => {
 });
 
 describe('memoria: apuntes con origen y temas por proyecto', async () => {
-  const { construirMemoria, extraerApuntes, partirApunte, dividirTemas, normalizarTexto } = await import('../panel/web/util.js');
+  const { construirMemoria, repartirCorrecciones, extraerApuntes, partirApunte, dividirTemas, normalizarTexto } = await import('../panel/web/util.js');
   it('separa la regla, el porqué y la procedencia', () => {
     const { apuntes, resto } = extraerApuntes('# Lecciones\n\n- [error] El detector marcaba \'clave: "x"\' como secreto: es un falso positivo. (2026-12-15, link-002)\n- [acierto] Regla\n  en dos líneas (con aclaración)\n\nTexto suelto');
     assert.equal(apuntes[0].titulo, 'El detector marcaba \'clave: "x"\' como secreto');
@@ -795,6 +795,14 @@ describe('memoria: apuntes con origen y temas por proyecto', async () => {
     assert.deepEqual(web.temas.map((t) => t.titulo), ['Qué es y para quién', 'Ficha del registro']);
     assert.deepEqual(construirMemoria(null).proyectos, []);
     assert.deepEqual(dividirTemas(''), []);
+  });
+
+  it('separa los errores de Link y dice de quién fue cada corrección', () => {
+    const m = construirMemoria({ globales: { lecciones: '- [error] Un error mío: por esto (2026-12-16, web-001, claude:planear, #interfaz)\n- [error] De Gemini (2026-12-16, web-001)' } });
+    assert.deepEqual(m.propios.map((a) => [a.titulo, a.momento, a.encargo, a.tipos]), [['Un error mío', 'planear', 'web-001', ['interfaz']]]);
+    assert.deepEqual(m.errores.map((a) => a.titulo), ['De Gemini']);
+    assert.deepEqual(repartirCorrecciones([{ correcciones: 3, correccionesUsuario: [2], correccionesClaude: [3] }, { correcciones: 1 }, {}]), { gemini: 2, link: 1, usuario: 1, total: 4 });
+    assert.deepEqual(repartirCorrecciones(null), { gemini: 0, link: 0, usuario: 0, total: 0 });
   });
 
   it('busca sin importar acentos y conserva la longitud para resaltar', () => {

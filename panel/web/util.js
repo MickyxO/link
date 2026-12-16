@@ -543,7 +543,7 @@ export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
       if (!['aprobado', 'integrado'].includes(e?.estado)) continue;
       cerrados++;
       if (e.resueltoPor === 'claude') claude++;
-      else if ((e.correcciones || 0) <= (e.correccionesUsuario?.length || 0)) primera++;
+      else if ((e.correcciones || 0) <= (e.correccionesUsuario?.length || 0) + (e.correccionesClaude?.length || 0)) primera++;
     }
   }
 
@@ -944,7 +944,7 @@ export function partirApunte(texto) {
 
 // «texto (2026-12-14, link-001)» o «texto (usuario, 2026-12-14)» => texto y procedencia.
 function separarProcedencia(texto) {
-  const dato = { texto: texto.trim(), fecha: null, encargo: null, autor: null, tipos: [] };
+  const dato = { texto: texto.trim(), fecha: null, encargo: null, autor: null, momento: null, tipos: [] };
   const m = /^([\s\S]*?)\s*\(([^()]*\d{4}-\d{2}-\d{2}[^()]*)\)\.?$/.exec(dato.texto);
   if (!m) return dato;
   const partes = m[2].split(',').map((p) => p.trim()).filter(Boolean);
@@ -954,6 +954,7 @@ function separarProcedencia(texto) {
   for (const p of partes) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(p)) dato.fecha = p;
     else if (p.startsWith('#')) dato.tipos.push(p.slice(1));
+    else if (p.startsWith('claude:')) { dato.autor = 'claude'; dato.momento = p.slice(7); }
     else if (/-\d{3,}$/.test(p)) dato.encargo = p;
     else dato.autor = p;
   }
@@ -996,6 +997,21 @@ export function dividirTemas(markdown) {
     else if (enCodigo || !/^#\s+/.test(linea)) temas.at(-1).lineas.push(linea);
   }
   return temas.map((t) => ({ titulo: t.titulo, texto: t.lineas.join('\n').trim() })).filter((t) => t.texto);
+}
+
+// De quién fue cada corrección pedida: falló Gemini, se equivocó Link en las instrucciones o el usuario cambió algo.
+export function repartirCorrecciones(encargos) {
+  const r = { gemini: 0, link: 0, usuario: 0, total: 0 };
+  for (const e of encargos || []) {
+    const total = Number(e?.correcciones) || 0;
+    const usuario = new Set(e?.correccionesUsuario || []).size;
+    const link = new Set(e?.correccionesClaude || []).size;
+    r.total += total;
+    r.usuario += usuario;
+    r.link += link;
+    r.gemini += Math.max(0, total - usuario - link);
+  }
+  return r;
 }
 
 // Reúne todas las notas en un solo modelo: aprendizajes, reglas generales y proyectos.
@@ -1052,7 +1068,8 @@ export function construirMemoria(notas, proyectos = [], encargos = []) {
 
   return {
     archivadas,
-    errores: lecciones.filter((a) => a.tipo === 'error').sort(recientes),
+    errores: lecciones.filter((a) => a.tipo === 'error' && a.autor !== 'claude').sort(recientes),
+    propios: lecciones.filter((a) => a.autor === 'claude').sort(recientes),
     aciertos: lecciones.filter((a) => a.tipo === 'acierto').sort(recientes),
     notas: lecciones.filter((a) => a.tipo === 'nota').sort(recientes),
     reglas: decGlobal.apuntes.map((a) => completar(a, null)),

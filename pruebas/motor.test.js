@@ -497,6 +497,20 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.deepEqual([tras4.correccionesUsuario, tras4.sensible, tras4.area], [[2], true, 'datos']);
     const ctxSensible = correr('contexto', '--proyecto', 'demo', '--tipo', 'error', '--area', 'node', '--nivel', 'sencillo', '--sensible');
     assert.match(ctxSensible.stdout, /\| error \| sencillo \| node \| gemini-4-neon-high \| todavía no \| toca seguridad/);
+
+    // Pasar una corrección a Claude la quita del usuario; su error sale aparte en el contexto.
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--correccion-claude', '2').status, 0);
+    const tras5 = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.deepEqual([tras5.correccionesUsuario, tras5.correccionesClaude], [[], [2]]);
+    assert.equal(correr('clasificar', '--encargo', 'demo-001', '--correccion-claude', '1', '--correccion-usuario', '1').status, 1);
+    assert.equal(correr('leccion', '--tipo', 'error', '--mia', 'dormir', '--texto', 'Momento inventado').status, 1);
+    assert.equal(correr('leccion', '--tipo', 'acierto', '--mia', 'planear', '--texto', 'Esto no fue error').status, 1);
+    const mia = correr('leccion', '--tipo', 'error', '--mia', 'planear', '--para', 'codigo', '--texto', 'Sumar anchos reales antes de pedir medidas');
+    assert.equal(mia.status, 0, mia.stderr);
+    const ctxMio = correr('contexto', '--proyecto', 'demo', '--tipo', 'codigo', '--area', 'datos').stdout;
+    assert.match(ctxMio, /##### Tus propios errores[^\n]*\n- \[error\] Sumar anchos reales[^\n]*claude:planear, #codigo\)/);
+    assert.equal(ctxMio.split('Sumar anchos reales').length, 2);
+    assert.doesNotMatch(correr('contexto', '--proyecto', 'demo', '--tipo', 'interfaz', '--area', 'web').stdout, /Sumar anchos reales/);
     fs.writeFileSync(fEnc1, JSON.stringify(tras3));
 
     // contexto: --area y --nivel requieren --tipo.

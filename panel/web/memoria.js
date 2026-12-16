@@ -1,17 +1,20 @@
 // Vista 5: Memoria. Separa lo aprendido (errores y aciertos, con su origen), las reglas
 // generales de Link y la ficha de cada proyecto, que se despliega por temas.
 import { el, limpiar, crearIcono, renderInlineNodos, renderMarkdown } from './dom.js';
-import { construirMemoria, formatearDiaLargo, normalizarTexto, parsearInlineMarkdown } from './util.js';
+import { construirMemoria, repartirCorrecciones, formatearDiaLargo, normalizarTexto, parsearInlineMarkdown } from './util.js';
 
 const FILTROS = [
   { id: 'todo', etiqueta: 'Todo' },
   { id: 'errores', etiqueta: 'Errores' },
+  { id: 'propios', etiqueta: 'Mis errores' },
   { id: 'aciertos', etiqueta: 'Aciertos' },
   { id: 'decisiones', etiqueta: 'Decisiones' },
   { id: 'proyectos', etiqueta: 'Proyectos' },
 ];
 const MAX_VISIBLES = 6;
 const NOMBRE_TIPO = { mecanico: 'ajustes pequeños', pruebas: 'pruebas', interfaz: 'interfaz', codigo: 'código', error: 'corrección de fallos', funcionalidad: 'funcionalidades completas' };
+
+const MOMENTO = { planear: 'Fallé al planear', revisar: 'Fallé al revisar', integrar: 'Fallé al integrar' };
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
@@ -111,6 +114,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
       })
       : el('span', { className: 'mono', text: a.encargo || '' });
     return el('div', { className: 'apunte-pie' },
+      a.momento ? el('strong', { className: 'apunte-momento', text: MOMENTO[a.momento] || 'Fallé yo' }) : false,
       a.origenNombre
         ? el('span', { className: 'apunte-origen' }, el('span', { text: 'Encontrado en' }), el('strong', { text: a.origenNombre }))
         : el('span', { text: 'Sin origen anotado' }),
@@ -155,6 +159,42 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
         el('span', { className: 'grupo-cuenta cifras', text: String(apuntes.length) }),
       ),
       apuntes.length ? listaApuntes(clave, apuntes, aguja) : el('p', { className: 'memoria-vacio', text: vacio }),
+    );
+  }
+
+  // Lo que Link aprende de sí mismo: de quién fueron las correcciones y los errores que fueron suyos.
+  function panelPropio(propios, encargos, aguja) {
+    const c = repartirCorrecciones(encargos);
+    const filas = [
+      { nombre: 'Falló Gemini', valor: c.gemini, clase: 'gemini' },
+      { nombre: 'Me equivoqué yo', valor: c.link, clase: 'link' },
+      { nombre: 'Pediste un cambio', valor: c.usuario, clase: 'usuario' },
+    ];
+    const reparto = el('div', { className: 'propio-reparto' },
+      el('h3', { text: c.total ? `De quién ${c.total === 1 ? 'fue la corrección' : `fueron las ${c.total} correcciones`}` : 'Todavía no ha habido correcciones' }),
+      c.total ? el('ul', {}, ...filas.map((f) => {
+        const relleno = el('span', { className: `propio-relleno propio-${f.clase}` });
+        relleno.style.width = `${(f.valor / c.total) * 100}%`;
+        return el('li', {},
+          el('span', { text: f.nombre }),
+          el('strong', { className: 'cifras', text: String(f.valor) }),
+          el('span', { className: 'propio-barra', 'aria-hidden': 'true' }, relleno));
+      })) : false,
+      el('p', { text: 'Mis errores no le cuentan a Gemini al elegir modelo.' }),
+    );
+    return el('section', { className: 'panel memoria-bloque memoria-propio', 'aria-label': 'Lo que aprendo de mis errores' },
+      el('header', { className: 'memoria-cabecera tono-ambar' },
+        el('span', { className: 'tarjeta-icono', 'aria-hidden': 'true' }, crearIcono('alerta')),
+        el('div', { className: 'memoria-titulos' },
+          el('h2', { text: 'Lo que aprendo de mis errores' }),
+          el('p', { text: 'Aquí fallé yo, no Gemini. Los repaso antes de cada job y antes de aprobarlo.' }),
+        ),
+        el('span', { className: 'grupo-cuenta cifras', text: String(propios.length) }),
+      ),
+      el('div', { className: 'propio-contenido' },
+        reparto,
+        propios.length ? listaApuntes('propios', propios, aguja) : el('p', { className: 'memoria-vacio', text: 'Todavía no he anotado errores míos.' }),
+      ),
     );
   }
 
@@ -240,7 +280,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
 
   function pintarOrigenes(m) {
     const origenes = new Map();
-    for (const a of [...m.errores, ...m.aciertos, ...m.notas]) if (a.origen) origenes.set(a.origen, a.origenNombre);
+    for (const a of [...m.errores, ...m.propios, ...m.aciertos, ...m.notas]) if (a.origen) origenes.set(a.origen, a.origenNombre);
     for (const p of m.proyectos) origenes.set(p.id, p.nombre);
     if (!origenes.has(origen)) origen = 'todos';
     limpiar(selectOrigen);
@@ -254,7 +294,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
   function renderizar() {
     const aguja = normalizarTexto(inputBuscar.value.trim());
     const firma = JSON.stringify([aguja, filtro, origen, ultimasNotas, ultimoError,
-      ultimosProyectos.map((p) => [p.id, p.nombre]), ultimosEncargos.map((e) => [e.id, e.titulo])]);
+      ultimosProyectos.map((p) => [p.id, p.nombre]), ultimosEncargos.map((e) => [e.id, e.titulo, e.correcciones, e.correccionesUsuario, e.correccionesClaude])]);
     if (firma === firmaRender) return;
     firmaRender = firma;
     limpiar(cuerpo);
@@ -271,6 +311,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
       || normalizarTexto(`${a.texto} ${a.encargo || ''} ${a.encargoTitulo || ''} ${a.origenNombre || ''}`).includes(aguja);
     const pasa = (a) => (origen === 'todos' || a.origen === origen) && coincide(a);
     const errores = m.errores.filter(pasa);
+    const propios = m.propios.filter(pasa);
     const aciertos = m.aciertos.filter(pasa);
     const notas = m.notas.filter(pasa);
     const reglas = m.reglas.filter(pasa);
@@ -280,6 +321,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
 
     const totales = {
       errores: errores.length,
+      propios: propios.length,
       aciertos: aciertos.length,
       decisiones: reglas.length + decisiones.reduce((n, g) => n + g.lista.length, 0),
       proyectos: proyectos.length,
@@ -295,6 +337,9 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
     const conDatos = (id, lista) => ver(id) && (lista.length > 0 || !acotado);
     const vacio = 'Todavía no hay nada anotado.';
 
+    if (conDatos('propios', propios)) {
+      cuerpo.append(panelPropio(propios, ultimosEncargos.filter((e) => origen === 'todos' || e.proyecto === origen), aguja));
+    }
     const bErrores = conDatos('errores', errores) && bloque({
       clave: 'errores', titulo: 'Errores que no hay que repetir', ayuda: 'Qué salió mal y cómo evitarlo en el próximo job.',
       icono: 'alerta', tono: 'rojo', apuntes: errores, vacio,

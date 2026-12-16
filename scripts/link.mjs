@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -424,17 +424,25 @@ function clasificar(o) {
   const area = o.area === undefined && e.area ? e.area : validarArea(pedir(o, 'area'));
   const nivel = o.nivel === undefined ? null : validarNivel(pedir(o, 'nivel'));
   const sensible = o.sensible === undefined ? null : validarSensible(o.sensible);
-  const delUsuario = lista(o['correccion-usuario']).map(Number);
-  const raras = delUsuario.filter((n) => !Number.isInteger(n) || n < 1 || n > e.correcciones);
-  if (raras.length) fallar(`--correccion-usuario debe ser el número de una corrección de este encargo (tiene ${e.correcciones}).`);
+  const [delUsuario, deClaude] = ['usuario', 'claude'].map((quien) => {
+    const l = lista(o[`correccion-${quien}`]).map(Number);
+    if (l.some((n) => !Number.isInteger(n) || n < 1 || n > e.correcciones)) fallar(`--correccion-${quien} debe ser el número de una corrección de este encargo (tiene ${e.correcciones}).`);
+    return l;
+  });
+  if (delUsuario.some((n) => deClaude.includes(n))) fallar('Una corrección no puede ser a la vez del usuario y de Claude.');
   e.area = area;
   if (nivel !== null) e.nivel = nivel;
   if (sensible !== null) e.sensible = sensible;
-  if (delUsuario.length) e.correccionesUsuario = [...new Set([...(e.correccionesUsuario || []), ...delUsuario])].sort();
+  // Cada corrección tiene un solo origen: marcarla de nuevo la pasa de uno a otro.
+  const mover = (previas, nuevas, quitar) => [...new Set([...(previas || []), ...nuevas])].filter((n) => !quitar.includes(n)).sort((a, b) => a - b);
+  if (delUsuario.length || deClaude.length) {
+    e.correccionesUsuario = mover(e.correccionesUsuario, delUsuario, deClaude);
+    e.correccionesClaude = mover(e.correccionesClaude, deClaude, delUsuario);
+  }
   guardarJson(path.join(d, 'encargo.json'), e);
-  registrarEvento({ evento: 'clasificado', proyecto: p.id, encargo: e.id, area: e.area, nivel: e.nivel || 'normal', sensible: Boolean(e.sensible), correccionesUsuario: e.correccionesUsuario || [] });
+  registrarEvento({ evento: 'clasificado', proyecto: p.id, encargo: e.id, area: e.area, nivel: e.nivel || 'normal', sensible: Boolean(e.sensible), correccionesUsuario: e.correccionesUsuario || [], correccionesClaude: e.correccionesClaude || [] });
   actualizarModelos();
-  console.log(`Encargo ${e.id} clasificado: área ${e.area}, nivel ${e.nivel || 'normal'}${e.sensible ? ', sensible' : ''}${e.correccionesUsuario ? `, correcciones pedidas por el usuario: ${e.correccionesUsuario.join(', ')}` : ''}.`);
+  console.log(`Encargo ${e.id} clasificado: área ${e.area}, nivel ${e.nivel || 'normal'}${e.sensible ? ', sensible' : ''}${e.correccionesUsuario?.length ? `, correcciones pedidas por el usuario: ${e.correccionesUsuario.join(', ')}` : ''}${e.correccionesClaude?.length ? `, correcciones por error de Claude: ${e.correccionesClaude.join(', ')}` : ''}.`);
 }
 
 async function corregir(o) {
@@ -443,7 +451,7 @@ async function corregir(o) {
   exigirEstado(e, 'revisado');
   const archivo = pedir(o, 'instrucciones');
   const por = o.por === undefined ? 'gemini' : pedir(o, 'por');
-  if (!['gemini', 'usuario'].includes(por)) fallar('--por debe ser gemini (falló) o usuario (cambió de idea o pidió algo nuevo).');
+  if (!['gemini', 'usuario', 'claude'].includes(por)) fallar('--por debe ser gemini (falló), usuario (cambió de idea o pidió algo nuevo) o claude (Gemini cumplió, pero tus instrucciones estaban mal).');
   const avanza = o.avanza === undefined ? null : pedir(o, 'avanza');
   const impide = impideCorregir(e, { por, avanza });
   if (impide) fallar(impide);
@@ -453,6 +461,10 @@ async function corregir(o) {
   dejarInstrucciones(x, archivo, `correccion-${n}.md`);
   e.correcciones = n;
   if (por === 'usuario') e.correccionesUsuario = [...(e.correccionesUsuario || []), n];
+  if (por === 'claude') {
+    e.correccionesClaude = [...(e.correccionesClaude || []), n];
+    console.log('Esta corrección cuenta como error de Claude. Anótala: leccion --tipo error --mia planear --encargo ' + e.id + ' --texto "qué harás distinto"');
+  }
   e.revisiones.at(-1).veredicto = 'rechazado';
   registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por, ...(avanza && { avanza }) });
   await trabajar(x, `correccion-${n}`, modelo, `La revisión rechazó el trabajo. Lee .link/correccion-${n}.md y aplica todas las correcciones sobre lo que ya hay. El encargo original sigue en .link/encargo.md.`);
@@ -519,7 +531,10 @@ function revisar(o) {
   if (claves.length) console.log(`\nPosibles claves (sin mostrar el valor):\n- ${claves.join('\n- ')}`);
   if (pruebas.length) console.log(`\nPruebas existentes modificadas, revisa que no se hayan debilitado:\n- ${pruebas.join('\n- ')}`);
   if (principalCambio) console.log('\nAVISO: la carpeta principal cambió durante el encargo. Puede haber sido el usuario; compruébalo.');
-  console.log(`\nBloqueos automáticos: ${bloqueos.join('; ') || 'ninguno'}\nDiff completo: ${path.join(d, 'cambios.diff')}\nFalta leer el diff contra los criterios del encargo. Correcciones por fallos de Gemini: ${fallosDeGemini(e)}${e.correccionesUsuario?.length ? ` (y ${e.correccionesUsuario.length} pedidas por el usuario)` : ''}`);
+  console.log(`\nBloqueos automáticos: ${bloqueos.join('; ') || 'ninguno'}\nDiff completo: ${path.join(d, 'cambios.diff')}\nFalta leer el diff contra los criterios del encargo. Correcciones por fallos de Gemini: ${fallosDeGemini(e)}${e.correccionesUsuario?.length ? ` (y ${e.correccionesUsuario.length} pedidas por el usuario)` : ''}${e.correccionesClaude?.length ? ` (y ${e.correccionesClaude.length} por error de Claude)` : ''}`);
+  const propias = [path.join(CASA, 'lecciones.md'), path.join(dirProyecto(p.id), 'lecciones.md')]
+    .flatMap((f) => separarLecciones(filtrarLecciones(leerTexto(f), e.tipo, e.area).texto)).filter((x) => x.leccion && momentoDeClaude(x.texto));
+  if (propias.length) console.log(`\nTus errores anteriores: comprueba que no se repitan antes de aprobar\n${propias.map((x) => x.texto).join('\n')}`);
 }
 
 function tomar(o) {
@@ -622,6 +637,9 @@ function leccion(o) {
   const texto = pedir(o, 'texto').replace(/\s+/g, ' ').trim();
   const tipo = ['error', 'acierto'].includes(o.tipo) ? o.tipo : fallar('--tipo debe ser error o acierto');
   const para = o.para === undefined ? [] : [...new Set(pedir(o, 'para').split(',').map((x) => x.trim()).filter(Boolean))];
+  const mia = o.mia === undefined ? null : pedir(o, 'mia');
+  if (mia !== null && !MOMENTOS_CLAUDE.includes(mia)) fallar(`--mia debe decir en qué momento fallaste: ${MOMENTOS_CLAUDE.join(', ')}.`);
+  if (mia !== null && tipo !== 'error') fallar('--mia es para errores de Claude: úsala con --tipo error.');
   const raros = para.filter((x) => !Object.hasOwn(MODELO_INICIAL, x) && !AREAS.includes(x));
   if (raros.length) fallar(`--para no reconoce: ${raros.join(', ')}. Tipos: ${Object.keys(MODELO_INICIAL).join(', ')}. Áreas: ${AREAS.join(', ')}`);
   const f = esGlobal ? path.join(CASA, 'lecciones.md') : path.join(dirProyecto(p.id), 'lecciones.md');
@@ -641,9 +659,9 @@ function leccion(o) {
   }
   fs.mkdirSync(path.dirname(f), { recursive: true });
   if (retiradas.length) guardarArchivadas(f, retiradas, 'unida en una lección nueva');
-  const origen = [ahora().slice(0, 10), typeof o.encargo === 'string' && o.encargo, ...para.map((x) => `#${x}`)].filter(Boolean).join(', ');
+  const origen = [ahora().slice(0, 10), typeof o.encargo === 'string' && o.encargo, mia && `claude:${mia}`, ...para.map((x) => `#${x}`)].filter(Boolean).join(', ');
   fs.writeFileSync(f, `${unirLecciones(quedan).trimEnd()}\n\n- [${tipo}] ${texto} (${origen})\n`.replace(/(\n- .*)\n\n(?=- )/g, '$1\n'));
-  registrarEvento({ evento: 'leccion', proyecto: esGlobal ? null : p.id, tipo, texto, ...(soloAqui ? { motivo: soloAqui } : {}) });
+  registrarEvento({ evento: 'leccion', proyecto: esGlobal ? null : p.id, tipo, texto, ...(mia && { mia }), ...(soloAqui ? { motivo: soloAqui } : {}) });
   const n = quedan.filter((x) => x.leccion).length + 1;
   console.log(`Anotada en ${f} (${n} vigentes${retiradas.length ? `, ${retiradas.length} archivada(s)` : ''}).${n > 20 ? ' Son muchas: une las parecidas y archiva las que ya no sirvan.' : ''}`);
 }
@@ -816,9 +834,13 @@ function contexto(o) {
   anotarPlaneacion(p.id);
   actualizarModelos();
   // Con --tipo solo se leen las lecciones que vienen al caso: menos tokens en cada encargo.
+  const propias = [];
   const mostrarLecciones = (t, f) => {
     if (!tipo) return mostrar(t, f);
     const r = filtrarLecciones(leerTexto(f), tipo, area);
+    const partes = separarLecciones(r.texto);
+    propias.push(...partes.filter((x) => x.leccion && momentoDeClaude(x.texto)).map((x) => x.texto));
+    r.texto = unirLecciones(partes.filter((x) => !x.leccion || !momentoDeClaude(x.texto))).trim();
     console.log(`\n##### ${t} (${f})\n${r.texto || '(vacío)'}${r.omitidas ? `\n(${r.omitidas} de otros tipos de encargo, omitidas)` : ''}`);
   };
   const mostrar = (t, f) => console.log(`\n##### ${t} (${f})\n${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : '(vacío)'}`);
@@ -829,6 +851,7 @@ function contexto(o) {
   mostrarLecciones('Lecciones globales', path.join(CASA, 'lecciones.md'));
   mostrar('Contexto', path.join(d, 'contexto.md'));
   mostrarLecciones('Lecciones del proyecto', path.join(d, 'lecciones.md'));
+  if (propias.length) console.log(`\n##### Tus propios errores: repásalos antes de escribir el encargo\n${propias.join('\n')}`);
   mostrar('Decisiones', path.join(d, 'decisiones.md'));
   if (!tipo) return mostrar('Modelos', path.join(CASA, 'modelos.md'));
   console.log(`\n##### Modelos para ${[tipo, nivel, area, sensible && 'sensible'].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel, sensible })}`);
@@ -949,17 +972,17 @@ const AYUDA = `Comandos de Link
   contexto   --proyecto [--tipo [--area] [--nivel] [--sensible]] (con --tipo, solo las lecciones y modelos que aplican)
   encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar]
              (con --sensible no hace falta --modelo: usa ${MODELO_SENSIBLE})
-  clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]...  (no altera su sesión)
+  clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]... [--correccion-claude n]...  (no altera su sesión)
   revisar    --encargo
-  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario] [--avanza "qué falta"]
-             (2 por fallos y una 3.ª con --avanza; las que pide el usuario no cuentan)
+  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario|claude] [--avanza "qué falta"]
+             (2 por fallos y una 3.ª con --avanza; las que pide el usuario o causó Claude no cuentan)
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
   tomar      --encargo --motivo                                  (Claude, tras las correcciones)
   (solo se usan modelos Neon e Hydrogen; encargar, corregir y continuar aceptan otro con --modelo-autorizado "lo que dijo el usuario")
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo
-  leccion    [--global | --proyecto --solo-aqui motivo] --tipo error|acierto --texto [--encargo] [--para tipo,area] [--reemplaza "parte de otra"]... [--forzar]
+  leccion    [--global | --proyecto --solo-aqui motivo] --tipo error|acierto --texto [--encargo] [--mia planear|revisar|integrar] [--para tipo,area] [--reemplaza "parte de otra"]... [--forzar]
   archivar   (--proyecto | --global) --texto "parte de la lección" --motivo
   resumen    [--proyecto] [--json]
   saludo     --archivo bitacora.json   ({proyecto?, mensaje, enfoque, animacion?, pendientes[{proyecto,texto}], sugerencias[{proyecto,texto}], claude:{plan, windows[]}})

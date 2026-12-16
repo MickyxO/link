@@ -68,7 +68,7 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 ### 4. Veredicto
 **Aprobado:** `aprobar --mensaje "..."`, con el estilo de commits del proyecto y sin mencionar a la IA. Esto hace el commit en la rama `link/...`, no en la del usuario. Da un resumen corto: qué cambió, cómo se comprobó, qué modelo lo hizo y cuántas correcciones necesitó. Pregunta si lo integras; usa `integrar` solo con su sí. Link nunca hace push.
 
-**Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Si la corrección es porque el usuario cambió de idea o pidió algo nuevo, agrega `--por usuario`: no cuenta como fallo ni gasta el límite. Por fallos de Gemini:
+**Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Si la corrección es porque el usuario cambió de idea o pidió algo nuevo, agrega `--por usuario`; si Gemini hizo lo que pediste pero tus instrucciones estaban mal (una medida, un dato o un caso que no diste), agrega `--por claude` y anota la lección. Ninguna de las dos cuenta como fallo de Gemini ni gasta el límite; no uses `--por claude` para darle más intentos a Gemini. Por fallos de Gemini:
 1. Hasta 2 correcciones, con el mismo modelo. Si usó neon-medium y no entiende el problema, sube a `--modelo gemini-4-neon-high`.
 2. Una tercera solo si va avanzando: la segunda resolvió la mayoría y lo que falta es pequeño y concreto (`--avanza "qué falta"`).
 3. Si no avanza o ya van 3, lo terminas tú.
@@ -79,6 +79,8 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 
 ### 5. Aprender
 Anota con `leccion` solo lo que cambiaría un encargo futuro: un error importante, de Gemini o tuyo, o una forma de pedir que funcionó. Escribe la regla y su porqué en una o dos frases. La regla es **global por defecto** (sin `--proyecto`); usa `--para error,node` (tipos y áreas) si solo sirve en ciertos casos, y guárdala en el proyecto (`--proyecto id --solo-aqui "motivo"`) únicamente cuando dependa de algo propio de él que no pueda ocurrir en otro. Un encargo normal no deja lección.
+
+**Tú también aprendes.** Si el error fue tuyo al planear, revisar o integrar, agrega `--mia planear|revisar|integrar`. `contexto` te muestra esos errores antes de escribir el encargo y `revisar` antes de aprobar: compruébalos uno por uno. Se ven en Memoria, en «Lo que aprendo de mis errores».
 
 Mantén la lista corta, porque se lee en cada encargo. Si `leccion` avisa que se parece a otra, escribe una sola que cubra ambas y pasa `--reemplaza "parte de la anterior"`. Si una dejó de servir (ya hay una prueba que lo evita, cambió la herramienta), usa `archivar --texto "parte de la lección" --motivo "..."`. Nada se borra: queda en `lecciones-archivo.md`.
 

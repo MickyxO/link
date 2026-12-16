@@ -51,16 +51,16 @@ const MIN_CLAUDE = 5;
 
 const cerrado = (e) => ['aprobado', 'integrado'].includes(e.estado);
 
-// Una corrección porque el usuario cambió de idea o pidió algo nuevo no es un fallo de Gemini.
-export const fallosDeGemini = (e) => Math.max(0, (e.correcciones || 0) - new Set(e.correccionesUsuario || []).size);
+// No son fallos de Gemini las correcciones que pidió el usuario ni las que causó Claude con sus instrucciones.
+export const fallosDeGemini = (e) => Math.max(0, (e.correcciones || 0) - new Set([...(e.correccionesUsuario || []), ...(e.correccionesClaude || [])]).size);
 export const aLaPrimera = (e) => !fallosDeGemini(e) && e.resueltoPor !== 'claude';
 const grave = (e) => e.resueltoPor === 'claude' || fallosDeGemini(e) >= CORRECCIONES_AGOTADAS;
 
 // Dice por qué no se puede corregir, o null si se puede. Son 2 correcciones por fallos y una tercera si va
-// avanzando; lo que pide el usuario no gasta el límite.
+// avanzando; lo que pide el usuario o causó Claude no gasta el límite.
 export function impideCorregir(e, { por = 'gemini', avanza = null } = {}) {
   const fallos = fallosDeGemini(e);
-  if (por === 'usuario' || fallos < CORRECCIONES_AGOTADAS) return null;
+  if (por !== 'gemini' || fallos < CORRECCIONES_AGOTADAS) return null;
   if (fallos >= MAX_SI_AVANZA) return `Ya se usaron las ${MAX_SI_AVANZA} correcciones. Ahora le toca a Claude: tomar.`;
   return avanza ? null : `Ya van ${fallos} correcciones. Si la última resolvió la mayoría y falta algo pequeño, repite con --avanza "qué falta". Si no avanza, le toca a Claude: tomar.`;
 }
@@ -242,7 +242,8 @@ export function estadisticasClaude(encargos) {
     if (!cerrado(e) || !e.claude?.planeo) continue;
     const s = (t[`${e.tipo}|${e.claude.planeo}`] ||= { tipo: e.tipo, modelo: e.claude.planeo, n: 0, primera: 0, salida: 0, medidos: 0 });
     s.n++;
-    if (aLaPrimera(e)) s.primera++;
+    // Un error de sus instrucciones sí le cuenta a quien planeó.
+    if (aLaPrimera(e) && !e.correccionesClaude?.length) s.primera++;
     if (Number.isFinite(e.claude.salida)) { s.salida += e.claude.salida; s.medidos++; }
   }
   return Object.values(t).sort((a, b) => a.tipo.localeCompare(b.tipo) || pesoClaude(a.modelo) - pesoClaude(b.modelo));
@@ -283,6 +284,10 @@ export function tiposDeLeccion(texto) {
   const procedencia = /\(([^()]*\d{4}-\d{2}-\d{2}[^()]*)\)\.?\s*$/.exec(texto)?.[1] || '';
   return [...procedencia.matchAll(/#([a-z]+)/g)].map((m) => m[1]);
 }
+
+// En qué momento falló Claude si la lección es por un error suyo: «(2026-12-16, link-010, claude:planear)».
+export const MOMENTOS_CLAUDE = ['planear', 'revisar', 'integrar'];
+export const momentoDeClaude = (texto) => /[(,]\s*claude:([a-z]+)\s*(?:,[^()]*)?\)\.?\s*$/.exec(texto)?.[1] || null;
 
 export function filtrarLecciones(texto, tipo, area = null) {
   const partes = separarLecciones(texto);

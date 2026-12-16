@@ -298,6 +298,7 @@ export function resumirEncargo(e, { dir = null, ahoraMs = Date.now() } = {}) {
     vivo,
     correcciones: e.correcciones || 0,
     correccionesUsuario: e.correccionesUsuario || [],
+    correccionesClaude: e.correccionesClaude || [],
     resueltoPor: e.resueltoPor || null,
     segundos,
     uso,
