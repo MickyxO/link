@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
 import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
+import { leerAjustesVentanita, guardarAjustesVentanita, abrirVentanita, cerrarVentanita } from '../panel/ventanita.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
 const MAX_CONTINUACIONES = 2;
@@ -895,6 +896,7 @@ async function panel(o) {
   }
   if (o.detener) {
     const info = leerJson(fPanel, null);
+    cerrarVentanita({ casa: CASA, puerto: info?.puerto || 4777 });
     if (!info?.pid || !info?.puerto) {
       console.log('El panel no está en ejecución.');
       return;
@@ -937,6 +939,11 @@ async function panel(o) {
     guardarJson(fPanel, { pid: salud.pid || hijo.pid, puerto });
   }
 
+  if (!process.env.LINK_HOME && leerAjustesVentanita(CASA).activa) {
+    const v = abrirVentanita({ casa: CASA, puerto });
+    if (!v.ok) console.log(`AVISO: ventanita no disponible (${v.motivo})`);
+  }
+
   if (!o['sin-abrir']) {
     const cmd = process.platform === 'win32'
       ? ['rundll32', ['url.dll,FileProtocolHandler', url]]
@@ -947,6 +954,21 @@ async function panel(o) {
     nav.unref();
   }
   console.log(url);
+}
+
+function ventanita(o) {
+  const puerto = o.puerto === undefined ? 4777 : Number(o.puerto);
+  if (!Number.isInteger(puerto) || puerto < 1 || puerto > 65535) fallar(`Puerto inválido: ${o.puerto}`);
+  if (o.detener) {
+    guardarAjustesVentanita(CASA, { activa: false });
+    cerrarVentanita({ casa: CASA, puerto });
+    console.log('Ventanita detenida.');
+    return;
+  }
+  guardarAjustesVentanita(CASA, { activa: true });
+  const r = abrirVentanita({ casa: CASA, puerto });
+  if (!r.ok) fallar(r.motivo);
+  console.log(`Ventanita activa (puerto ${puerto}).`);
 }
 
 function resumen(o) {
@@ -988,8 +1010,9 @@ const AYUDA = `Comandos de Link
   saludo     --archivo bitacora.json   ({proyecto?, mensaje, enfoque, animacion?, pendientes[{proyecto,texto}], sugerencias[{proyecto,texto}], claude:{plan, windows[]}})
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
+  ventanita  [--puerto 4777] [--detener]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, diagnostico };
+const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, ventanita, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

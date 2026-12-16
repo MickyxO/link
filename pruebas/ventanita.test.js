@@ -1,0 +1,316 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { datosVentanita, prepararVentanita, entornoVentanita, rutaCsc } from '../panel/ventanita.mjs';
+import { crearServidor, mensajeDeLink } from '../panel/servidor.mjs';
+import { ESTADOS_ASOMADO } from '../panel/web/asomado.js';
+
+const DIR_PRUEBAS = path.dirname(fileURLToPath(import.meta.url));
+const LINK_SCRIPT = path.resolve(DIR_PRUEBAS, '..', 'scripts', 'link.mjs');
+
+function pedirHttp(puerto, ruta, { host } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port: puerto,
+      path: ruta,
+      method: 'GET',
+      headers: host ? { Host: host } : undefined,
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const texto = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(texto); } catch { /* no json */ }
+        resolve({ status: res.statusCode, headers: res.headers, texto, json });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function puertoLibre() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+    s.on('error', reject);
+  });
+}
+
+test('datosVentanita: job vivo, esperando, bitácora, enfoque nulo, mensaje nulo y orchestrator', () => {
+  // Job vivo (busca por encargo id, no por título)
+  const vivo = datosVentanita({
+    proyectos: [{ id: 'link', nombre: 'Link' }],
+    encargos: [
+      { id: 'link-010', proyecto: 'link', titulo: 'Otro', modeloActual: 'gemini-4-neon-high', vivo: false, segundos: 10 },
+      { id: 'link-011', proyecto: 'link', titulo: 'Límite gastado por modelo', modeloActual: 'gemini-4-neon-low', vivo: true, segundos: 219 },
+    ],
+    mensaje: {
+      encargo: 'link-011',
+      mensaje: 'Gemini ya está con «Límite gastado por modelo»...',
+      enfoque: 'Link · Límite gastado por modelo',
+      automatico: true,
+      animacion: 'trabajando',
+      etiqueta: 'Gemini ya está en eso',
+    },
+  });
+  assert.deepEqual(vivo, {
+    animacion: 'trabajando',
+    titulo: 'Gemini ya está en eso',
+    detalle: 'Límite gastado por modelo',
+    meta: 'Link · neon-low · 3 min 39 s',
+    atencion: false,
+  });
+
+  // Modelo orchestrator (quita gemini-pro-)
+  const orch = datosVentanita({
+    proyectos: [{ id: 'app', nombre: 'Mi App' }],
+    encargos: [
+      { id: 'app-005', proyecto: 'app', titulo: 'Flujo completo', modeloActual: 'gemini-pro-orchestrator-neon', vivo: true, segundos: 45 },
+    ],
+    mensaje: {
+      encargo: 'app-005',
+      mensaje: 'Trabajando',
+      enfoque: 'Mi App · Flujo completo',
+      automatico: true,
+      animacion: 'trabajando',
+      etiqueta: 'Gemini ya está en eso',
+    },
+  });
+  assert.equal(orch.meta, 'Mi App · orchestrator-neon · 45 s');
+  assert.equal(orch.atencion, false);
+
+  // Esperando (atencion: true, job no vivo)
+  const esperando = datosVentanita({
+    proyectos: [{ id: 'link', nombre: 'Link' }],
+    encargos: [
+      { id: 'link-011', proyecto: 'link', titulo: 'Límite gastado por modelo', modeloActual: 'gemini-4-neon-low', vivo: false, segundos: 219 },
+    ],
+    mensaje: {
+      encargo: 'link-011',
+      mensaje: 'Ya revisé «Límite gastado por modelo» de Link y quedó bien. ¿Lo paso a tu proyecto?',
+      enfoque: 'Link · Límite gastado por modelo',
+      automatico: true,
+      animacion: 'esperando',
+      etiqueta: 'Ya quedó, ¿lo integro?',
+    },
+  });
+  assert.deepEqual(esperando, {
+    animacion: 'esperando',
+    titulo: 'Ya quedó, ¿lo integro?',
+    detalle: 'Ya revisé «Límite gastado por modelo» de Link y quedó bien. ¿Lo paso a tu proyecto?',
+    meta: 'Link · Límite gastado por modelo',
+    atencion: true,
+  });
+
+  // Bitácora normal
+  const bitacora = datosVentanita({
+    proyectos: [],
+    encargos: [],
+    mensaje: {
+      mensaje: 'Quedamos pendientes de revisar el diseño.',
+      enfoque: 'Link · Ventanita',
+      automatico: false,
+      animacion: 'reposo',
+      etiqueta: 'Todo bien por aquí',
+    },
+  });
+  assert.deepEqual(bitacora, {
+    animacion: 'reposo',
+    titulo: 'Todo bien por aquí',
+    detalle: 'Quedamos pendientes de revisar el diseño.',
+    meta: 'Link · Ventanita',
+    atencion: false,
+  });
+
+  // Enfoque nulo -> meta cadena vacía
+  const enfoqueNulo = datosVentanita({
+    mensaje: {
+      mensaje: 'Seguimos cuando quieras.',
+      enfoque: null,
+      automatico: false,
+      animacion: 'dormido',
+      etiqueta: 'Aquí ando si me necesitas',
+    },
+  });
+  assert.deepEqual(enfoqueNulo, {
+    animacion: 'dormido',
+    titulo: 'Aquí ando si me necesitas',
+    detalle: 'Seguimos cuando quieras.',
+    meta: '',
+    atencion: false,
+  });
+
+  // Mensaje nulo -> reposo por defecto
+  const sinMensaje = datosVentanita({ mensaje: null, proyectos: [], encargos: [] });
+  assert.deepEqual(sinMensaje, {
+    animacion: 'reposo',
+    titulo: 'Todo bien por aquí',
+    detalle: '',
+    meta: '',
+    atencion: false,
+  });
+});
+
+test('mensajeDeLink agrega encargo: <id> en mensajes automáticos', () => {
+  const ahora = Date.parse('2026-12-16T12:00:00.000Z');
+  const m = mensajeDeLink(
+    [{
+      crudo: {
+        id: 'link-012',
+        proyecto: 'link',
+        titulo: 'Ventanita',
+        estado: 'trabajando',
+        modeloInicial: 'gemini-4-neon-medium',
+        creado: '2026-12-16T11:58:00.000Z',
+        ejecuciones: [],
+      },
+      vivo: true,
+    }],
+    [{ id: 'link', nombre: 'Link' }],
+    null,
+    ahora,
+  );
+  assert.equal(m.encargo, 'link-012');
+  assert.equal(m.automatico, true);
+});
+
+test('entornoVentanita conserva solo las variables permitidas de Windows', () => {
+  const limpio = entornoVentanita({
+    SystemRoot: 'C:\\Windows',
+    TEMP: 'C:\\Temp',
+    PATH: 'C:\\Windows\\System32',
+    ANTHROPIC_API_KEY: 'secreto',
+    LINK_HOME: 'C:\\tmp\\link',
+  });
+  assert.equal(limpio.SystemRoot, 'C:\\Windows');
+  assert.equal(limpio.TEMP, 'C:\\Temp');
+  assert.equal(limpio.PATH, 'C:\\Windows\\System32');
+  assert.equal('ANTHROPIC_API_KEY' in limpio, false);
+  assert.equal('LINK_HOME' in limpio, false);
+});
+
+test('GET /api/ventanita responde los cinco campos y rechaza Host ajeno con 403', async (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-http-'));
+  const prevHome = process.env.LINK_HOME;
+  process.env.LINK_HOME = tmpCasa;
+  const servidor = crearServidor({ puerto: 0, autoMedir: false, autoCuota: false, sinLanzar: true });
+  t.after(async () => {
+    await servidor.cerrar();
+    if (prevHome === undefined) delete process.env.LINK_HOME;
+    else process.env.LINK_HOME = prevHome;
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const puerto = await servidor.iniciar();
+
+  const ok = await pedirHttp(puerto, '/api/ventanita');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Object.keys(ok.json).sort(), ['animacion', 'atencion', 'detalle', 'meta', 'titulo']);
+  assert.equal(ok.json.animacion, 'reposo');
+  assert.equal(ok.json.titulo, 'Todo bien por aquí');
+  assert.equal(ok.json.detalle, '');
+  assert.equal(ok.json.meta, '');
+  assert.equal(ok.json.atencion, false);
+
+  const ajeno = await pedirHttp(puerto, '/api/ventanita', { host: 'evil.example:4777' });
+  assert.equal(ajeno.status, 403);
+});
+
+const hayCsc = process.platform === 'win32' && fs.existsSync(rutaCsc());
+
+test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda vez; --captura genera PNG válido', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-build-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const r1 = prepararVentanita({ casa: tmpCasa });
+  assert.equal(r1.ok, true, r1.motivo || 'prepararVentanita falló');
+  assert.ok(r1.exe && fs.existsSync(r1.exe));
+  assert.ok(r1.recursos && fs.existsSync(r1.recursos));
+
+  const mtime1 = fs.statSync(r1.exe).mtimeMs;
+
+  // Verifica los 10 archivos de cuadros con tamaño múltiplo de 3680
+  const dirCuadros = path.join(r1.recursos, 'cuadros');
+  const ids = Object.keys(ESTADOS_ASOMADO);
+  assert.equal(ids.length, 10);
+  for (const id of ids) {
+    const f = path.join(dirCuadros, `${id}.bin`);
+    assert.ok(fs.existsSync(f), `Falta ${id}.bin`);
+    const tam = fs.statSync(f).size;
+    assert.ok(tam > 0 && tam % 3680 === 0, `${id}.bin tamaño inválido: ${tam}`);
+    assert.equal(tam, ESTADOS_ASOMADO[id].n * 3680);
+  }
+
+  // La segunda vez no recompila
+  const r2 = prepararVentanita({ casa: tmpCasa });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.exe, r1.exe);
+  assert.equal(fs.statSync(r2.exe).mtimeMs, mtime1);
+
+  // --captura con título y detalle largos produce un PNG válido de >= 340 px de ancho
+  const fDatos = path.join(tmpCasa, 'datos.json');
+  const fPng = path.join(tmpCasa, 'captura.png');
+  fs.writeFileSync(fDatos, JSON.stringify({
+    animacion: 'esperando',
+    titulo: '¿Integro este cambio tan largo que necesita partirse en varias líneas sin quedar debajo de la equis?',
+    detalle: 'Aquí va una descripción larga de prueba para comprobar que el texto se envuelve correctamente en varias líneas y la tarjeta crece en alto sin cortarse.',
+    meta: 'Link · orchestrator-neon · 12 min 04 s',
+    atencion: true,
+  }), 'utf8');
+
+  const cap = spawnSync(r1.exe, ['--captura', fPng, fDatos, '--recursos', r1.recursos], {
+    windowsHide: true,
+    encoding: 'utf8',
+    timeout: 15_000,
+    env: entornoVentanita(),
+  });
+  assert.equal(cap.status, 0, cap.stderr || cap.stdout || 'falló --captura');
+  assert.ok(fs.existsSync(fPng), 'No se generó el PNG');
+
+  const png = fs.readFileSync(fPng);
+  assert.ok(png.length > 100);
+  assert.deepEqual(png.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  assert.equal(png.toString('ascii', 12, 16), 'IHDR');
+  const ancho = png.readUInt32BE(16);
+  const alto = png.readUInt32BE(20);
+  assert.ok(ancho >= 340, `Ancho esperado >= 340, obtenido ${ancho}`);
+  assert.ok(alto > 140, `Alto esperado > 140, obtenido ${alto}`);
+});
+
+test('panel con LINK_HOME no lanza ni prepara la ventanita', async (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-panel-no-ventanita-'));
+  const puerto = await puertoLibre();
+  const env = { ...process.env, LINK_HOME: tmpCasa };
+
+  t.after(() => {
+    spawnSync(process.execPath, [LINK_SCRIPT, 'panel', '--detener'], {
+      env,
+      windowsHide: true,
+      timeout: 10_000,
+    });
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const inicio = spawnSync(process.execPath, [LINK_SCRIPT, 'panel', '--puerto', String(puerto), '--sin-abrir'], {
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15_000,
+  });
+  assert.equal(inicio.status, 0, inicio.stderr || inicio.stdout);
+  assert.equal(fs.existsSync(path.join(tmpCasa, 'ventanita')), false, 'No debía crear ni lanzar la ventanita con LINK_HOME');
+});

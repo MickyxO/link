@@ -30,6 +30,7 @@ import {
 } from './continuar.mjs';
 import { sesionesDeProyecto } from './sesiones.mjs';
 import { consultarLimitesClaude } from './limites.mjs';
+import { datosVentanita } from './ventanita.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(DIR_PANEL, 'web');
@@ -730,6 +731,7 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
   const armarAutomatico = (cand) => {
     const { animacion, etiqueta } = animacionDeEncargo(cand.crudo, cand.vivo, cand.ms, ahoraMs);
     return aplicarDescanso({
+      ...(cand.crudo.id ? { encargo: cand.crudo.id } : {}),
       mensaje: cand.texto,
       enfoque: `${nombreProyecto(cand.crudo.proyecto)} · ${cand.crudo.titulo}`,
       fecha: cand.fecha,
@@ -1154,6 +1156,9 @@ export function crearServidor({ puerto = 4777, autoMedir = true, autoCuota = tru
       }
       if (ruta === '/api/estado') {
         return responderJson(req, res, 200, construirEstado(estadoFondo));
+      }
+      if (ruta === '/api/ventanita') {
+        return responderJson(req, res, 200, datosVentanita(construirEstado(estadoFondo)));
       }
       if (ruta === '/api/notas') {
         return responderJson(req, res, 200, leerNotas());

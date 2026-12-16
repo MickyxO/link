@@ -503,6 +503,7 @@ describe('servidor local del panel de Link', () => {
     const conVivo = await peticion({ puerto, ruta: '/api/estado' });
     assert.equal(conVivo.status, 200);
     assert.deepEqual(conVivo.json.mensaje, {
+      encargo: 'demo-020',
       mensaje: 'Gemini ya está con «Botón nuevo» de Demo, usando gemini-4-neon-high. Cuando acabe, lo reviso.',
       enfoque: 'Demo · Botón nuevo',
       fecha: '2026-12-15T00:30:00.000Z',
@@ -560,6 +561,7 @@ describe('mensaje automático de Link', () => {
 
     // Entre dos encargos en marcha gana el más reciente (preparando creado a las 01:50).
     assert.deepEqual(mensajeDeLink(encargos, proyectos, bitacora, ahoraMs), {
+      encargo: 'web-001',
       mensaje: 'Estoy preparando una copia aparte de Mi Web para «Portada». Tu proyecto no se toca.',
       enfoque: 'Mi Web · Portada',
       fecha: '2026-12-15T01:50:00.000Z',
@@ -570,6 +572,7 @@ describe('mensaje automático de Link', () => {
 
     // Solo el vivo sin correcciones también gana a la bitácora más nueva.
     assert.deepEqual(mensajeDeLink([encargos[0]], proyectos, bitacora, ahoraMs), {
+      encargo: 'link-004',
       mensaje: 'Gemini ya está con «Mensaje automático» de Link, usando gemini-4-neon-high. Cuando acabe, lo reviso.',
       enfoque: 'Link · Mensaje automático',
       fecha: '2026-12-15T01:40:00.000Z',
@@ -601,6 +604,7 @@ describe('mensaje automático de Link', () => {
     const bitacora = { fecha: '2026-12-15T01:59:00.000Z', mensaje: 'Hola', enfoque: 'Otro' };
 
     assert.deepEqual(mensajeDeLink([encargo], proyectos, bitacora, ahoraMs), {
+      encargo: 'link-002',
       mensaje: 'Le encontré unos detalles a «Interfaz del panel» de Link y Gemini ya los está arreglando (corrección 1).',
       enfoque: 'Link · Interfaz del panel',
       fecha: '2026-12-15T00:12:00.000Z',
@@ -910,6 +914,7 @@ describe('mensaje automático de Link', () => {
     ];
 
     assert.deepEqual(mensajeDeLink(encargos, proyectos, null, ahoraMs), {
+      encargo: 'web-002',
       mensaje: 'Gemini ya acabó «Cambio reciente» de Mi Web. Ahora me toca revisarlo.',
       enfoque: 'Mi Web · Cambio reciente',
       fecha: '2026-12-15T01:00:00.000Z',
