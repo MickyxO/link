@@ -2,6 +2,7 @@
 // Muestra a Link asomado y el estado actual cuando se minimiza la terminal.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
@@ -99,6 +100,35 @@ namespace LinkVentanita
         }
     }
 
+    internal static class ReglasPosicion
+    {
+        // Decide si el desplazamiento desde donde se presionó ya cuenta como arrastre.
+        public static bool EsArrastre(double deltaX, double deltaY, double umbralX, double umbralY)
+        {
+            if (double.IsNaN(deltaX) || double.IsNaN(deltaY)) return false;
+            double ux = umbralX < 0 ? 0 : umbralX;
+            double uy = umbralY < 0 ? 0 : umbralY;
+            return Math.Abs(deltaX) >= ux || Math.Abs(deltaY) >= uy;
+        }
+
+        // Ajusta un rectángulo para que quede completo dentro del área de trabajo.
+        // Si es más alto que el área, se respeta el borde superior (y el izquierdo si es más ancho).
+        public static Point AjustarDentroDeArea(double x, double y, double ancho, double alto, Rect area)
+        {
+            if (area.IsEmpty) return new Point(x, y);
+
+            double nx = x;
+            if (nx + ancho > area.Right) nx = area.Right - ancho;
+            if (nx < area.Left) nx = area.Left;
+
+            double ny = y;
+            if (ny + alto > area.Bottom) ny = area.Bottom - alto;
+            if (ny < area.Top) ny = area.Top;
+
+            return new Point(nx, ny);
+        }
+    }
+
     internal static class Win32
     {
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -109,6 +139,43 @@ namespace LinkVentanita
         public const int WM_MOUSEACTIVATE = 0x0021;
         public const int MA_NOACTIVATE = 3;
         public const int SW_RESTORE = 9;
+        public const uint MONITOR_DEFAULTTONEAREST = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
         [DllImport("user32.dll")]
         public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -240,7 +307,7 @@ namespace LinkVentanita
         public readonly Grid Raiz;
         public readonly Border Tarjeta;
         public readonly Border BotonCerrar;
-        private readonly Image imagenLink;
+        public readonly Image ImagenLink;
         private readonly TextBlock txtTitulo;
         private readonly TextBlock txtDetalle;
         private readonly TextBlock txtMeta;
@@ -275,7 +342,7 @@ namespace LinkVentanita
             Tarjeta.BorderThickness = new Thickness(2);
             Tarjeta.CornerRadius = new CornerRadius(4);
             Tarjeta.Cursor = Cursors.Hand;
-            Tarjeta.ToolTip = "Abrir la terminal";
+            Tarjeta.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
 
             Grid interior = new Grid();
 
@@ -334,19 +401,20 @@ namespace LinkVentanita
             interior.Children.Add(BotonCerrar);
             Tarjeta.Child = interior;
 
-            imagenLink = new Image();
-            imagenLink.Width = 184;
-            imagenLink.Height = 80;
-            imagenLink.HorizontalAlignment = HorizontalAlignment.Left;
-            imagenLink.VerticalAlignment = VerticalAlignment.Top;
-            imagenLink.Margin = new Thickness(10, 0, 0, 0);
-            imagenLink.Stretch = Stretch.Fill;
-            imagenLink.IsHitTestVisible = false;
-            imagenLink.Source = bitmap;
-            RenderOptions.SetBitmapScalingMode(imagenLink, BitmapScalingMode.NearestNeighbor);
+            ImagenLink = new Image();
+            ImagenLink.Width = 184;
+            ImagenLink.Height = 80;
+            ImagenLink.HorizontalAlignment = HorizontalAlignment.Left;
+            ImagenLink.VerticalAlignment = VerticalAlignment.Top;
+            ImagenLink.Margin = new Thickness(10, 0, 0, 0);
+            ImagenLink.Stretch = Stretch.Fill;
+            ImagenLink.Cursor = Cursors.Hand;
+            ImagenLink.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
+            ImagenLink.Source = bitmap;
+            RenderOptions.SetBitmapScalingMode(ImagenLink, BitmapScalingMode.NearestNeighbor);
 
             Raiz.Children.Add(Tarjeta);
-            Raiz.Children.Add(imagenLink);
+            Raiz.Children.Add(ImagenLink);
         }
 
         public void AplicarDatos(DatosEstado datos)
@@ -401,7 +469,7 @@ namespace LinkVentanita
         {
             if (totalCuadros <= 0)
             {
-                imagenLink.Visibility = Visibility.Collapsed;
+                ImagenLink.Visibility = Visibility.Collapsed;
                 return;
             }
             PintarCuadro(20 % totalCuadros);
@@ -411,10 +479,10 @@ namespace LinkVentanita
         {
             if (cuadrosActuales == null || totalCuadros <= 0)
             {
-                imagenLink.Visibility = Visibility.Collapsed;
+                ImagenLink.Visibility = Visibility.Collapsed;
                 return;
             }
-            imagenLink.Visibility = Visibility.Visible;
+            ImagenLink.Visibility = Visibility.Visible;
             int idx = ((f % totalCuadros) + totalCuadros) % totalCuadros;
             int offset = idx * RepositorioCuadros.BytesPorCuadro;
             for (int i = 0; i < RepositorioCuadros.BytesPorCuadro; i++)
@@ -474,6 +542,7 @@ namespace LinkVentanita
     internal sealed class VentanaLink : Window
     {
         private readonly int puerto;
+        private readonly string rutaPosicion;
         private readonly VistaVentanita vista;
         private readonly DispatcherTimer timerTerminales;
         private readonly DispatcherTimer timerConsulta;
@@ -487,10 +556,23 @@ namespace LinkVentanita
         private int fallosSeguidos;
         private Rect ultimaArea = Rect.Empty;
 
+        private bool tienePosicionGuardada;
+        private double derechaGuardada;
+        private double abajoGuardada;
+        private bool presionado;
+        private bool arrastrando;
+        private Point puntoInicioCursor;
+        private double inicioVentanaX;
+        private double inicioVentanaY;
+
         public VentanaLink(int puerto, string carpetaRecursos)
         {
             this.puerto = puerto;
+            rutaPosicion = string.IsNullOrEmpty(carpetaRecursos)
+                ? null
+                : System.IO.Path.Combine(carpetaRecursos, "posicion.json");
             vista = new VistaVentanita(carpetaRecursos);
+            CargarPosicionGuardada();
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -515,12 +597,11 @@ namespace LinkVentanita
                 OcultarVentana();
             };
 
-            vista.Tarjeta.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
-            {
-                if (e.Handled) return;
-                e.Handled = true;
-                RestaurarTerminal();
-            };
+            vista.Tarjeta.MouseLeftButtonDown += AlPresionarArrastre;
+            vista.ImagenLink.MouseLeftButtonDown += AlPresionarArrastre;
+            vista.Raiz.MouseMove += AlMoverArrastre;
+            vista.Raiz.MouseLeftButtonUp += AlSoltarArrastre;
+            vista.Raiz.LostMouseCapture += AlPerderCaptura;
 
             SourceInitialized += AlInicializarFuente;
             SizeChanged += delegate { Recolocar(); };
@@ -593,16 +674,303 @@ namespace LinkVentanita
             catch { }
         }
 
-        private void Recolocar()
+        private void AlPresionarArrastre(object sender, MouseButtonEventArgs e)
+        {
+            if (e.Handled) return;
+            e.Handled = true;
+            try
+            {
+                presionado = true;
+                arrastrando = false;
+                puntoInicioCursor = ObtenerCursorEnDip();
+                inicioVentanaX = Left;
+                inicioVentanaY = Top;
+                vista.Raiz.CaptureMouse();
+            }
+            catch
+            {
+                presionado = false;
+                arrastrando = false;
+            }
+        }
+
+        private void AlMoverArrastre(object sender, MouseEventArgs e)
+        {
+            if (!presionado) return;
+            try
+            {
+                if (e.LeftButton != MouseButtonState.Pressed)
+                {
+                    TerminarArrastreSinAbrir();
+                    return;
+                }
+
+                Point actual = ObtenerCursorEnDip();
+                double dx = actual.X - puntoInicioCursor.X;
+                double dy = actual.Y - puntoInicioCursor.Y;
+
+                if (!arrastrando)
+                {
+                    if (!ReglasPosicion.EsArrastre(
+                        dx,
+                        dy,
+                        SystemParameters.MinimumHorizontalDragDistance,
+                        SystemParameters.MinimumVerticalDragDistance))
+                    {
+                        return;
+                    }
+                    arrastrando = true;
+                    AplicarCursorArrastre(true);
+                }
+
+                Left = inicioVentanaX + dx;
+                Top = inicioVentanaY + dy;
+            }
+            catch { }
+        }
+
+        private void AlSoltarArrastre(object sender, MouseButtonEventArgs e)
+        {
+            if (!presionado) return;
+            e.Handled = true;
+            bool fueArrastre = arrastrando;
+            presionado = false;
+            arrastrando = false;
+            AplicarCursorArrastre(false);
+            try
+            {
+                if (vista.Raiz.IsMouseCaptured) vista.Raiz.ReleaseMouseCapture();
+            }
+            catch { }
+
+            if (fueArrastre)
+            {
+                FinalizarYGuardarArrastre();
+            }
+            else
+            {
+                RestaurarTerminal();
+            }
+        }
+
+        private void AlPerderCaptura(object sender, MouseEventArgs e)
+        {
+            TerminarArrastreSinAbrir();
+        }
+
+        private void TerminarArrastreSinAbrir()
+        {
+            if (!presionado) return;
+            bool fueArrastre = arrastrando;
+            presionado = false;
+            arrastrando = false;
+            AplicarCursorArrastre(false);
+            try
+            {
+                if (vista.Raiz.IsMouseCaptured) vista.Raiz.ReleaseMouseCapture();
+            }
+            catch { }
+
+            if (fueArrastre)
+            {
+                FinalizarYGuardarArrastre();
+            }
+        }
+
+        private void AplicarCursorArrastre(bool moviendo)
         {
             try
             {
-                Rect area = SystemParameters.WorkArea;
-                ultimaArea = area;
+                vista.Raiz.Cursor = moviendo ? Cursors.SizeAll : null;
+                vista.Tarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
+                vista.ImagenLink.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
+            }
+            catch { }
+        }
+
+        private void FinalizarYGuardarArrastre()
+        {
+            try
+            {
                 double ancho = ActualWidth > 0 ? ActualWidth : 340;
                 double alto = ActualHeight > 0 ? ActualHeight : 140;
-                Left = area.Right - ancho - 12;
-                Top = area.Bottom - alto - 12;
+                Rect areaMonitor = ObtenerAreaMonitorMasCercano(Left, Top, ancho, alto);
+                Point ajustado = ReglasPosicion.AjustarDentroDeArea(Left, Top, ancho, alto, areaMonitor);
+                Left = ajustado.X;
+                Top = ajustado.Y;
+
+                derechaGuardada = Left + ancho;
+                abajoGuardada = Top + alto;
+                tienePosicionGuardada = true;
+                GuardarPosicion(derechaGuardada, abajoGuardada);
+            }
+            catch { }
+        }
+
+        private Point ObtenerCursorEnDip()
+        {
+            Win32.POINT pt;
+            if (!Win32.GetCursorPos(out pt)) return new Point(0, 0);
+            Point fisico = new Point(pt.X, pt.Y);
+            PresentationSource fuente = PresentationSource.FromVisual(this);
+            if (fuente != null && fuente.CompositionTarget != null)
+            {
+                return fuente.CompositionTarget.TransformFromDevice.Transform(fisico);
+            }
+            return fisico;
+        }
+
+        private Rect ObtenerAreaMonitorMasCercano(double x, double y, double ancho, double alto)
+        {
+            try
+            {
+                PresentationSource fuente = PresentationSource.FromVisual(this);
+                if (fuente != null && fuente.CompositionTarget != null)
+                {
+                    Matrix aDispositivo = fuente.CompositionTarget.TransformToDevice;
+                    Matrix desdeDispositivo = fuente.CompositionTarget.TransformFromDevice;
+
+                    Point supIzqFis = aDispositivo.Transform(new Point(x, y));
+                    Point infDerFis = aDispositivo.Transform(new Point(x + ancho, y + alto));
+
+                    Win32.RECT rectFisico = new Win32.RECT();
+                    rectFisico.Left = (int)Math.Round(supIzqFis.X);
+                    rectFisico.Top = (int)Math.Round(supIzqFis.Y);
+                    rectFisico.Right = (int)Math.Round(infDerFis.X);
+                    rectFisico.Bottom = (int)Math.Round(infDerFis.Y);
+
+                    IntPtr hMonitor = Win32.MonitorFromRect(ref rectFisico, Win32.MONITOR_DEFAULTTONEAREST);
+                    if (hMonitor != IntPtr.Zero)
+                    {
+                        Win32.MONITORINFO info = new Win32.MONITORINFO();
+                        info.cbSize = Marshal.SizeOf(typeof(Win32.MONITORINFO));
+                        if (Win32.GetMonitorInfo(hMonitor, ref info))
+                        {
+                            Point trabajoSupIzq = desdeDispositivo.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
+                            Point trabajoInfDer = desdeDispositivo.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
+                            if (trabajoInfDer.X > trabajoSupIzq.X && trabajoInfDer.Y > trabajoSupIzq.Y)
+                            {
+                                return new Rect(trabajoSupIzq, trabajoInfDer);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return SystemParameters.WorkArea;
+        }
+
+        private void CargarPosicionGuardada()
+        {
+            tienePosicionGuardada = false;
+            try
+            {
+                if (string.IsNullOrEmpty(rutaPosicion) || !File.Exists(rutaPosicion)) return;
+                string json = File.ReadAllText(rutaPosicion, Encoding.UTF8);
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
+                if (obj == null) return;
+
+                double derecha;
+                double abajo;
+                if (IntentarLeerNumeroFinito(obj, "derecha", out derecha) &&
+                    IntentarLeerNumeroFinito(obj, "abajo", out abajo))
+                {
+                    derechaGuardada = derecha;
+                    abajoGuardada = abajo;
+                    tienePosicionGuardada = true;
+                }
+            }
+            catch
+            {
+                tienePosicionGuardada = false;
+            }
+        }
+
+        private static bool IntentarLeerNumeroFinito(Dictionary<string, object> obj, string clave, out double valor)
+        {
+            valor = 0;
+            object crudo;
+            if (!obj.TryGetValue(clave, out crudo) || crudo == null) return false;
+            if (!(crudo is int || crudo is long || crudo is double || crudo is float || crudo is decimal))
+            {
+                return false;
+            }
+            double num = Convert.ToDouble(crudo, CultureInfo.InvariantCulture);
+            if (double.IsNaN(num) || double.IsInfinity(num)) return false;
+            valor = num;
+            return true;
+        }
+
+        private void GuardarPosicion(double derecha, double abajo)
+        {
+            if (string.IsNullOrEmpty(rutaPosicion)) return;
+            if (double.IsNaN(derecha) || double.IsInfinity(derecha) || double.IsNaN(abajo) || double.IsInfinity(abajo))
+            {
+                return;
+            }
+            string temporal = null;
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaPosicion));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                temporal = rutaPosicion + ".tmp." + Guid.NewGuid().ToString("N");
+                string contenido = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{{\"derecha\":{0},\"abajo\":{1}}}",
+                    derecha,
+                    abajo);
+                File.WriteAllText(temporal, contenido, new UTF8Encoding(false));
+                if (File.Exists(rutaPosicion))
+                {
+                    File.Replace(temporal, rutaPosicion, null);
+                }
+                else
+                {
+                    File.Move(temporal, rutaPosicion);
+                }
+                temporal = null;
+            }
+            catch
+            {
+                // Ningún error cierra la ventanita.
+            }
+            finally
+            {
+                if (temporal != null)
+                {
+                    try { if (File.Exists(temporal)) File.Delete(temporal); } catch { }
+                }
+            }
+        }
+
+        private void Recolocar()
+        {
+            if (presionado || arrastrando) return;
+            try
+            {
+                Rect areaPrimaria = SystemParameters.WorkArea;
+                ultimaArea = areaPrimaria;
+                double ancho = ActualWidth > 0 ? ActualWidth : 340;
+                double alto = ActualHeight > 0 ? ActualHeight : 140;
+
+                double x;
+                double y;
+                if (tienePosicionGuardada)
+                {
+                    x = derechaGuardada - ancho;
+                    y = abajoGuardada - alto;
+                }
+                else
+                {
+                    x = areaPrimaria.Right - ancho - 12;
+                    y = areaPrimaria.Bottom - alto - 12;
+                }
+
+                Rect areaMonitor = ObtenerAreaMonitorMasCercano(x, y, ancho, alto);
+                Point ajustado = ReglasPosicion.AjustarDentroDeArea(x, y, ancho, alto, areaMonitor);
+                Left = ajustado.X;
+                Top = ajustado.Y;
             }
             catch { }
         }
@@ -637,6 +1005,7 @@ namespace LinkVentanita
 
         private void RevisarTerminales()
         {
+            if (presionado || arrastrando) return;
             try
             {
                 List<IntPtr> minimizadas = new List<IntPtr>();
@@ -812,6 +1181,9 @@ namespace LinkVentanita
                 bool cerrar = false;
                 string capturaSalida = null;
                 string capturaDatos = null;
+                string ajustarVentana = null;
+                string ajustarArea = null;
+                string rutaSalida = null;
 
                 for (int i = 0; i < args.Length; i++)
                 {
@@ -834,6 +1206,20 @@ namespace LinkVentanita
                         capturaSalida = args[++i];
                         capturaDatos = args[++i];
                     }
+                    else if (a == "--ajustar" && i + 2 < args.Length)
+                    {
+                        ajustarVentana = args[++i];
+                        ajustarArea = args[++i];
+                    }
+                    else if (a == "--salida" && i + 1 < args.Length)
+                    {
+                        rutaSalida = args[++i];
+                    }
+                }
+
+                if (ajustarVentana != null && ajustarArea != null && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarAjustar(ajustarVentana, ajustarArea, rutaSalida);
                 }
 
                 if (capturaSalida != null && capturaDatos != null)
@@ -863,6 +1249,47 @@ namespace LinkVentanita
         private static string NombreEventoCerrar(int puerto)
         {
             return "Local\\LinkVentanitaCerrar-" + puerto;
+        }
+
+        private static bool IntentarLeerCuatroNumeros(string texto, out double a, out double b, out double c, out double d)
+        {
+            a = 0;
+            b = 0;
+            c = 0;
+            d = 0;
+            if (string.IsNullOrEmpty(texto)) return false;
+            string[] partes = texto.Split(',');
+            if (partes.Length != 4) return false;
+            if (!double.TryParse(partes[0], NumberStyles.Float, CultureInfo.InvariantCulture, out a)) return false;
+            if (!double.TryParse(partes[1], NumberStyles.Float, CultureInfo.InvariantCulture, out b)) return false;
+            if (!double.TryParse(partes[2], NumberStyles.Float, CultureInfo.InvariantCulture, out c)) return false;
+            if (!double.TryParse(partes[3], NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return false;
+            if (double.IsNaN(a) || double.IsInfinity(a)) return false;
+            if (double.IsNaN(b) || double.IsInfinity(b)) return false;
+            if (double.IsNaN(c) || double.IsInfinity(c)) return false;
+            if (double.IsNaN(d) || double.IsInfinity(d)) return false;
+            return true;
+        }
+
+        private static int EjecutarAjustar(string strVentana, string strArea, string rutaSalida)
+        {
+            double x, y, ancho, alto;
+            double areaX, areaY, areaAncho, areaAlto;
+            if (!IntentarLeerCuatroNumeros(strVentana, out x, out y, out ancho, out alto)) return 1;
+            if (!IntentarLeerCuatroNumeros(strArea, out areaX, out areaY, out areaAncho, out areaAlto)) return 1;
+            if (ancho < 0 || alto < 0 || areaAncho < 0 || areaAlto < 0) return 1;
+
+            Point ajustado = ReglasPosicion.AjustarDentroDeArea(x, y, ancho, alto, new Rect(areaX, areaY, areaAncho, areaAlto));
+            string json = string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"x\":{0},\"y\":{1}}}",
+                ajustado.X,
+                ajustado.Y);
+
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalida));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(rutaSalida, json, new UTF8Encoding(false));
+            return 0;
         }
 
         private static int EjecutarCaptura(string rutaSalida, string rutaDatos, string recursos)

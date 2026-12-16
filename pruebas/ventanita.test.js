@@ -291,6 +291,50 @@ test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda
   assert.ok(alto > 140, `Alto esperado > 140, obtenido ${alto}`);
 });
 
+test('ventanita --ajustar mantiene la ventana dentro del área de trabajo', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-ajustar-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const salida = path.join(tmpCasa, 'resultado.json');
+  const ajustar = (ventana, area) => {
+    const r = spawnSync(prep.exe, ['--ajustar', ventana.join(','), area.join(','), '--salida', salida], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: entornoVentanita(),
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout || 'falló --ajustar');
+    return JSON.parse(fs.readFileSync(salida, 'utf8'));
+  };
+
+  const area = [0, 0, 1536, 824];
+
+  // Dentro del área no cambia (incluye decimales con punto)
+  assert.deepEqual(ajustar([120.5, 80.25, 340, 180], area), { x: 120.5, y: 80.25 });
+
+  // Se corrige al salirse por cada lado
+  assert.deepEqual(ajustar([-50, 100, 340, 180], area), { x: 0, y: 100 });
+  assert.deepEqual(ajustar([1400, 100, 340, 180], area), { x: 1196, y: 100 });
+  assert.deepEqual(ajustar([100, -40, 340, 180], area), { x: 100, y: 0 });
+  assert.deepEqual(ajustar([100, 700, 340, 180], area), { x: 100, y: 644 });
+
+  // Área con coordenadas negativas (monitor a la izquierda)
+  const areaIzq = [-1920, 0, 1920, 1040];
+  assert.deepEqual(ajustar([-1000, 200, 340, 180], areaIzq), { x: -1000, y: 200 });
+  assert.deepEqual(ajustar([-2100, 200, 340, 180], areaIzq), { x: -1920, y: 200 });
+  assert.deepEqual(ajustar([-100, 200, 340, 180], areaIzq), { x: -340, y: 200 });
+
+  // Ventana más alta que el área: se respeta el borde superior
+  const areaBaja = [0, 50, 1536, 600];
+  assert.deepEqual(ajustar([100, 200, 340, 900], areaBaja), { x: 100, y: 50 });
+  assert.deepEqual(ajustar([100, -100, 340, 900], areaBaja), { x: 100, y: 50 });
+});
+
 test('panel con LINK_HOME no lanza ni prepara la ventanita', async (t) => {
   const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-panel-no-ventanita-'));
   const puerto = await puertoLibre();
