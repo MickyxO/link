@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { aLaPrimera, cuotaDeJob, fallosDeGemini, loHaceClaude, preciosDeCuota } from './aprendizaje.mjs';
+import { aLaPrimera, cuotaDeJob, fallosDeGemini, preciosDeCuota } from './aprendizaje.mjs';
 
 export const CASA = process.env.LINK_HOME || path.join(os.homedir(), 'Link');
 export const AGY = process.env.LINK_AGY || path.join(os.homedir(), '.gemini', 'bin', 'agy.exe');
@@ -81,8 +81,7 @@ export function estadisticas() {
   const todos = idsProyectos().flatMap(encargosDe);
   const precios = preciosDeCuota(todos);
   for (const e of todos) {
-    // Lo que programó Claude desde el inicio no mide a Gemini.
-    if (!['aprobado', 'integrado'].includes(e.estado) || loHaceClaude(e)) continue;
+    if (!['aprobado', 'integrado'].includes(e.estado)) continue;
     const s = (t[`${e.tipo}|${e.modeloInicial}`] ||= { tipo: e.tipo, modelo: e.modeloInicial, n: 0, primera: 0, correcciones: 0, claude: 0, salida: 0, entrada: 0, segundos: 0, cuota: 0, conCuota: 0 });
     s.n++;
     if (e.resueltoPor === 'claude') s.claude++;

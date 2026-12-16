@@ -2,16 +2,13 @@
 // Funciones puras: reciben los datos y no leen ni escriben archivos.
 
 // De más ligero a más pesado. Orchestrator coordina varios modelos, por eso va al final.
-export const ESCALERA = [
-  'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high',
-  'gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high',
-  'gemini-pro-orchestrator-neon',
-];
+// El usuario decidió quedarse en Neon: ni Hydrogen (más ligero) ni Carbon (gasta varias veces más cuota).
+export const ESCALERA = ['gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high', 'gemini-pro-orchestrator-neon'];
 
 // Punto de partida de cada tipo mientras no haya resultados medidos.
 export const MODELO_INICIAL = {
-  mecanico: 'gemini-4-hydrogen-medium',
-  pruebas: 'gemini-4-hydrogen-high',
+  mecanico: 'gemini-4-neon-low',
+  pruebas: 'gemini-4-neon-medium',
   interfaz: 'gemini-4-neon-medium',
   codigo: 'gemini-4-neon-medium',
   error: 'gemini-4-neon-medium',
@@ -26,20 +23,19 @@ export const NIVELES = ['sencillo', 'normal'];
 
 // Punto de partida para encargos de nivel sencillo.
 export const MODELO_SENCILLO = {
-  mecanico: 'gemini-4-hydrogen-low',
-  pruebas: 'gemini-4-hydrogen-medium',
-  interfaz: 'gemini-4-hydrogen-high',
+  mecanico: 'gemini-4-neon-low',
+  pruebas: 'gemini-4-neon-low',
+  interfaz: 'gemini-4-neon-low',
   codigo: 'gemini-4-neon-medium',
   error: 'gemini-4-neon-medium',
   funcionalidad: 'gemini-4-neon-high',
 };
 
-// Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) lo programa Claude, no Gemini.
-export const MODELO_SENSIBLE = 'claude-opus';
-export const loHaceClaude = (e) => String(e.modeloInicial).startsWith('claude');
+// Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) va directo al Neon más fuerte.
+export const MODELO_SENSIBLE = 'gemini-4-neon-high';
 
-// Carbon gasta varias veces más cuota por token: está bloqueado y solo se usa si el usuario lo pide para un job.
-export const esPesado = (modelo) => /carbon/i.test(String(modelo));
+// Cualquier otro modelo está bloqueado y solo se usa si el usuario lo pide para un job.
+export const esNeon = (modelo) => ESCALERA.includes(modelo);
 
 const VENTANA = 4; // se miran los últimos jobs de cada modelo...
 const FALLOS_PARA_SUBIR = 2; // ...y con esta cantidad de jobs corregidos se sube un escalón
@@ -60,7 +56,6 @@ const grave = (e) => e.resueltoPor === 'claude' || fallosDeGemini(e) >= CORRECCI
 // Dice por qué no se puede corregir, o null si se puede. Son 2 correcciones por fallos y una tercera si va
 // avanzando; lo que pide el usuario no gasta el límite.
 export function impideCorregir(e, { por = 'gemini', avanza = null } = {}) {
-  if (loHaceClaude(e)) return 'Este encargo lo programa Claude: corrige tú en la copia y ejecuta revisar.';
   const fallos = fallosDeGemini(e);
   if (por === 'usuario' || fallos < CORRECCIONES_AGOTADAS) return null;
   if (fallos >= MAX_SI_AVANZA) return `Ya se usaron las ${MAX_SI_AVANZA} correcciones. Ahora le toca a Claude: tomar.`;
@@ -92,7 +87,8 @@ export function tokensDeJob(e) {
 const MEDIDAS_POR_PRECIO = 3;
 
 // Cuánta cuota gasta cada token de un modelo, aprendido de las ejecuciones medidas. Antigravity descuenta en
-// proporción al costo de los tokens, y la mediana evita que una lectura mala de la cuota cambie el precio.
+// proporción al costo de los tokens, y la mediana evita que una lectura mala cambie el precio
+// (con un número par, la menor de las dos centrales: las lecturas malas casi siempre cuentan de más).
 export function preciosDeCuota(encargos) {
   const medidas = {};
   for (const r of encargos.flatMap((e) => e.ejecuciones || [])) {
@@ -100,7 +96,7 @@ export function preciosDeCuota(encargos) {
     if (tokens && r.cuota?.cincoHoras > 0) (medidas[r.modelo] ||= []).push(r.cuota.cincoHoras / tokens);
   }
   return Object.fromEntries(Object.entries(medidas).filter(([, l]) => l.length >= MEDIDAS_POR_PRECIO)
-    .map(([m, l]) => [m, l.sort((a, b) => a - b)[Math.floor(l.length / 2)]]));
+    .map(([m, l]) => [m, l.sort((a, b) => a - b)[Math.floor((l.length - 1) / 2)]]));
 }
 
 // Puntos del límite de 5 horas que cuesta el job completo, o null si falta el precio de algún modelo que usó.
@@ -156,10 +152,10 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   if (!partida) return null;
   const areaPedida = area || null;
   if (sensible) {
-    return { tipo, area: areaPedida, nivel, modelo: MODELO_SENSIBLE, probar: null, motivo: 'toca seguridad, así que lo programa Claude con Opus' };
+    return { tipo, area: areaPedida, nivel, modelo: MODELO_SENSIBLE, probar: null, motivo: 'toca seguridad, así que va directo a neon-high' };
   }
 
-  // Lo sensible no lo hace Gemini: no dice nada de qué modelo conviene en lo demás.
+  // Lo sensible usa siempre el mismo modelo: no dice nada de qué modelo conviene en lo demás.
   const delNivel = encargos
     .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && !e.sensible && cerrado(e) && !cambioDeModelo(e))
     .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
@@ -225,7 +221,7 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   const l = (vigentes[modelo] || []).slice(-VENTANA);
   const malos = corregidos(l);
   const desempeno = !l.length ? null
-    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no se sube más: carbon-high está bloqueado`
+    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero es el tope: no se sale de Neon`
       : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
         : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
   const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';
@@ -240,7 +236,7 @@ const pesoClaude = (m) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((x) => 
 export function estadisticasClaude(encargos) {
   const t = {};
   for (const e of encargos) {
-    if (!cerrado(e) || !e.claude?.planeo || loHaceClaude(e)) continue;
+    if (!cerrado(e) || !e.claude?.planeo) continue;
     const s = (t[`${e.tipo}|${e.claude.planeo}`] ||= { tipo: e.tipo, modelo: e.claude.planeo, n: 0, primera: 0, salida: 0, medidos: 0 });
     s.n++;
     if (aLaPrimera(e)) s.primera++;
