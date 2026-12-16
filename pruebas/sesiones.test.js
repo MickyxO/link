@@ -8,7 +8,7 @@ import { guardarJson } from '../scripts/datos.mjs';
 import { sesionesDeProyecto, codificarCarpeta, limpiarMensajeUsuario } from '../panel/sesiones.mjs';
 import { planRetomar, planNueva, argumentosWt, prepararPlanParaExe, entornoTerminal } from '../panel/continuar.mjs';
 import { crearServidor } from '../panel/servidor.mjs';
-import { elegirProyectoActivo, filtrarSesiones, resultadoAperturaNueva } from '../panel/web/proyectos.js';
+import { elegirProyectoActivo, filtrarSesiones, resultadoAperturaNueva, notasDeProyecto } from '../panel/web/proyectos.js';
 
 const UUID_1 = '11111111-1111-4111-8111-111111111111';
 const UUID_2 = '22222222-2222-4222-8222-222222222222';
@@ -763,5 +763,64 @@ describe('vista Proyectos: selección, búsqueda sin acentos y conservación de 
     const fallo = resultadoAperturaNueva(false, { error: 'No se encontró Claude Code.' });
     assert.equal(fallo.limpiarTexto, false);
     assert.equal(fallo.mensaje, 'No se encontró Claude Code.');
+  });
+
+  it('notasDeProyecto filtra por id, ignora entradas inválidas y asigna avisos por job', () => {
+    const estado = {
+      proyectos: [
+        { id: 'cerrajeria-jmg', nombre: 'Tienda' },
+        { id: 'otra-tienda', nombre: 'Tienda' },
+      ],
+      encargos: [
+        { id: 'jmg-001', proyecto: 'cerrajeria-jmg' },
+        { id: 'otra-001', proyecto: 'otra-tienda' },
+      ],
+      avisos: [
+        { encargo: 'jmg-001', proyecto: 'Tienda', tipo: 'integrar', texto: 'Listo para integrar.' },
+        { encargo: 'otra-001', proyecto: 'Tienda', tipo: 'trabajando', texto: 'En marcha en la otra.' },
+        { encargo: 'fantasma-001', proyecto: 'Tienda', tipo: 'integrar', texto: 'Sin job.' },
+        null,
+        { encargo: 123, texto: 'Mal formado' },
+      ],
+      bitacora: {
+        pendientes: [
+          { proyecto: 'cerrajeria-jmg', texto: '  Confirmar impresora y medida de las etiquetas  ' },
+          { proyecto: 'otra-tienda', texto: 'No mezclar con otro proyecto' },
+          'Texto suelto antiguo, sin proyecto',
+          { proyecto: 'general', texto: 'Actualizar Node' },
+          { proyecto: 'cerrajeria-jmg', texto: '   ' },
+          { proyecto: 'cerrajeria-jmg', texto: 42 },
+          null,
+        ],
+        sugerencias: [
+          { proyecto: 'cerrajeria-jmg', texto: '  Agregar vista previa de etiqueta ' },
+          { proyecto: 'general', texto: 'Limpiar temporales' },
+          { proyecto: 'otra-tienda', texto: 'Otra sugerencia' },
+          'Suelta',
+          { proyecto: 'cerrajeria-jmg', texto: '' },
+          undefined,
+        ],
+      },
+    };
+
+    const jmg = notasDeProyecto(estado, 'cerrajeria-jmg');
+    assert.deepEqual(jmg.pendientes, ['Confirmar impresora y medida de las etiquetas']);
+    assert.deepEqual(jmg.sugerencias, ['Agregar vista previa de etiqueta']);
+    assert.deepEqual(jmg.avisos.map((a) => a.encargo), ['jmg-001']);
+
+    const otra = notasDeProyecto(estado, 'otra-tienda');
+    assert.deepEqual(otra.pendientes, ['No mezclar con otro proyecto']);
+    assert.deepEqual(otra.sugerencias, ['Otra sugerencia']);
+    assert.deepEqual(otra.avisos.map((a) => a.encargo), ['otra-001']);
+
+    // Proyecto sin notas ni avisos.
+    assert.deepEqual(notasDeProyecto(estado, 'sin-notas'), { avisos: [], pendientes: [], sugerencias: [] });
+
+    // Estado nulo, sin listas o sin proyectoId devuelve vacíos sin lanzar.
+    assert.deepEqual(notasDeProyecto(null, 'cerrajeria-jmg'), { avisos: [], pendientes: [], sugerencias: [] });
+    assert.deepEqual(notasDeProyecto({}, 'cerrajeria-jmg'), { avisos: [], pendientes: [], sugerencias: [] });
+    assert.deepEqual(notasDeProyecto({ bitacora: null }, 'cerrajeria-jmg'), { avisos: [], pendientes: [], sugerencias: [] });
+    assert.deepEqual(notasDeProyecto(estado, null), { avisos: [], pendientes: [], sugerencias: [] });
+    assert.deepEqual(notasDeProyecto(estado, ''), { avisos: [], pendientes: [], sugerencias: [] });
   });
 });

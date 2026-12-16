@@ -53,6 +53,45 @@ export function resultadoAperturaNueva(ok, datos) {
   };
 }
 
+export function notasDeProyecto(estado, proyectoId) {
+  const vacio = { avisos: [], pendientes: [], sugerencias: [] };
+  if (!estado || typeof estado !== 'object' || !proyectoId || typeof proyectoId !== 'string') {
+    return vacio;
+  }
+
+  const filtrarNotas = (lista) => {
+    if (!Array.isArray(lista)) return [];
+    const res = [];
+    for (const item of lista) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.proyecto !== proyectoId || item.proyecto === 'general') continue;
+      if (typeof item.texto !== 'string') continue;
+      const texto = item.texto.trim();
+      if (texto) res.push(texto);
+    }
+    return res;
+  };
+
+  const encargosIds = new Set();
+  if (Array.isArray(estado.encargos)) {
+    for (const e of estado.encargos) {
+      if (e && typeof e === 'object' && typeof e.id === 'string' && e.proyecto === proyectoId) {
+        encargosIds.add(e.id);
+      }
+    }
+  }
+
+  const avisos = Array.isArray(estado.avisos)
+    ? estado.avisos.filter((a) => a && typeof a === 'object' && typeof a.encargo === 'string' && encargosIds.has(a.encargo))
+    : [];
+
+  return {
+    avisos,
+    pendientes: filtrarNotas(estado.bitacora?.pendientes),
+    sugerencias: filtrarNotas(estado.bitacora?.sugerencias),
+  };
+}
+
 function textoEncargosProyecto(enc) {
   const abiertos = Number(enc?.abiertos) || 0;
   const total = Number(enc?.total) || 0;
@@ -92,6 +131,7 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
 
   let firmaMenu = '';
   let firmaCabecera = '';
+  let firmaNotas = '';
   let firmaSesiones = '';
 
   // ----- Panel izquierdo: lista de proyectos -----
@@ -123,6 +163,26 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
   const avisoClaude = el('div', { className: 'proyectos-aviso-claude', role: 'status', hidden: true },
     crearIcono('alerta'),
     el('span', { text: 'No se encontró Claude Code en esta computadora. No se pueden abrir ni retomar sesiones.' }),
+  );
+
+  // Tarjetas de pendientes y sugerencias del proyecto elegido.
+  const listaPendientes = el('ul', { className: 'sigue-lista' });
+  const listaSugerencias = el('ul', { className: 'ideas-lista' });
+  const cabeceraNota = (id, icono, texto, tono) => el('div', { className: `tarjeta-cabecera tono-${tono}` },
+    el('span', { className: 'tarjeta-icono' }, crearIcono(icono)),
+    el('h2', { id, className: 'tarjeta-titulo', text: texto }),
+  );
+  const tarjetaPendientes = el('article', { className: 'tarjeta', 'aria-labelledby': 'tit-proyecto-pendiente' },
+    cabeceraNota('tit-proyecto-pendiente', 'reloj', 'Pendiente', 'ambar'),
+    listaPendientes,
+  );
+  const tarjetaSugerencias = el('article', { className: 'tarjeta tarjeta-ideas', 'aria-labelledby': 'tit-proyecto-ideas' },
+    cabeceraNota('tit-proyecto-ideas', 'chispa', 'Sugerencias de Link', 'violeta'),
+    listaSugerencias,
+  );
+  const bloqueNotas = el('div', { className: 'proyectos-notas', hidden: true },
+    tarjetaPendientes,
+    tarjetaSugerencias,
   );
 
   // Bloque "Nueva sesión" (DOM fijo: nunca se recrea al refrescar sesiones).
@@ -179,6 +239,7 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
     avisoVacio,
     tarjetaCabecera,
     avisoClaude,
+    bloqueNotas,
     tarjetaNueva,
     tarjetaSesiones,
   );
@@ -233,12 +294,14 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
     estadosFila.clear();
     firmaSesiones = '';
     firmaCabecera = '';
+    firmaNotas = '';
 
     textareaTarea.value = proyectoElegidoId ? (borradores.get(proyectoElegidoId) || '') : '';
     inputBuscar.value = proyectoElegidoId ? (busquedas.get(proyectoElegidoId) || '') : '';
     mostrarEstadoNueva('');
     pintarMenu();
     pintarCabecera();
+    pintarNotas();
     actualizarEstadoControles();
 
     if (proyectoElegidoId && activa) {
@@ -355,6 +418,68 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
     rutaEl.title = actual?.ruta || '';
     rutaEl.hidden = !actual?.ruta;
     btnVerEncargos.disabled = !proyectoElegidoId;
+  }
+
+  function pintarNotas() {
+    const proyectos = Array.isArray(ultimoEstado?.proyectos) ? ultimoEstado.proyectos : [];
+    const proyectoInexistente = Boolean(ultimoEstado && idSolicitado && !proyectos.some((p) => p.id === idSolicitado));
+    const sinProyectos = Boolean(ultimoEstado && proyectos.length === 0 && !idSolicitado);
+    const ocultar = !ultimoEstado || !proyectoElegidoId || sinProyectos || proyectoInexistente;
+
+    if (ocultar) {
+      const nuevaFirma = JSON.stringify([true, proyectoElegidoId]);
+      if (nuevaFirma === firmaNotas) return;
+      firmaNotas = nuevaFirma;
+      bloqueNotas.hidden = true;
+      limpiar(listaPendientes);
+      limpiar(listaSugerencias);
+      return;
+    }
+
+    const { avisos, pendientes, sugerencias } = notasDeProyecto(ultimoEstado, proyectoElegidoId);
+    const nuevaFirma = JSON.stringify([false, proyectoElegidoId, avisos, pendientes, sugerencias]);
+    if (nuevaFirma === firmaNotas) return;
+    firmaNotas = nuevaFirma;
+
+    bloqueNotas.hidden = false;
+    limpiar(listaPendientes);
+    for (const a of avisos) {
+      const tono = a.tipo === 'trabajando' ? 'vivo' : 'espera';
+      listaPendientes.append(el('li', {},
+        el('button', { type: 'button', className: `sigue-item sigue-${tono}`, onClick: () => abrirEncargo(a.encargo) },
+          el('span', { className: 'sigue-punto', 'aria-hidden': 'true' }),
+          el('span', { className: 'sigue-texto' },
+            el('span', { text: a.texto }),
+            el('small', { text: a.encargo }),
+          ),
+          crearIcono('flecha', 'sigue-flecha'),
+        ),
+      ));
+    }
+    for (const texto of pendientes) {
+      listaPendientes.append(el('li', {},
+        el('div', { className: 'sigue-item sigue-nota' },
+          el('span', { className: 'sigue-punto', 'aria-hidden': 'true' }),
+          el('span', { className: 'sigue-texto' },
+            el('span', { text: texto }),
+          ),
+        ),
+      ));
+    }
+    if (!avisos.length && !pendientes.length) {
+      listaPendientes.append(el('li', { className: 'vacio', text: 'Nada pendiente en este proyecto.' }));
+    }
+
+    limpiar(listaSugerencias);
+    sugerencias.forEach((texto, i) => listaSugerencias.append(el('li', { className: 'idea' },
+      el('span', { className: 'idea-num cifras', text: String(i + 1).padStart(2, '0') }),
+      el('span', { className: 'sigue-texto' },
+        el('span', { text: texto }),
+      ),
+    )));
+    if (!sugerencias.length) {
+      listaSugerencias.append(el('li', { className: 'vacio', text: 'Sin sugerencias para este proyecto.' }));
+    }
   }
 
   function pintarSesiones(forzar = false) {
@@ -686,6 +811,7 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
     } else {
       pintarMenu();
       pintarCabecera();
+      pintarNotas();
       actualizarEstadoControles();
       pintarSesiones();
     }
@@ -714,6 +840,7 @@ export function crearVistaProyectos({ abrirProyecto, abrirEncargo, abrirProyecto
     resolverSeleccionDesdeEstado();
     pintarMenu();
     pintarCabecera();
+    pintarNotas();
     actualizarEstadoControles();
     pintarSesiones();
   }
