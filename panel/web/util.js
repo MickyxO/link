@@ -540,7 +540,7 @@ export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
     }
   } else {
     for (const e of encargos) {
-      if (!['aprobado', 'integrado'].includes(e?.estado)) continue;
+      if (!['aprobado', 'integrado'].includes(e?.estado) || String(e.modeloInicial).startsWith('claude')) continue;
       cerrados++;
       if (e.resueltoPor === 'claude') claude++;
       else if ((e.correcciones || 0) <= (e.correccionesUsuario?.length || 0)) primera++;

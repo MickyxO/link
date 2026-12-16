@@ -13,8 +13,8 @@ export const MODELO_INICIAL = {
   mecanico: 'gemini-4-hydrogen-medium',
   pruebas: 'gemini-4-hydrogen-high',
   interfaz: 'gemini-4-neon-medium',
-  codigo: 'gemini-4-neon-high',
-  error: 'gemini-4-neon-high',
+  codigo: 'gemini-4-neon-medium',
+  error: 'gemini-4-neon-medium',
   funcionalidad: 'gemini-pro-orchestrator-neon',
 };
 
@@ -34,12 +34,12 @@ export const MODELO_SENCILLO = {
   funcionalidad: 'gemini-4-neon-high',
 };
 
-// Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) no se usa para ahorrar.
-export const MODELO_SENSIBLE = 'gemini-4-carbon-high';
-// Carbon gasta varias veces más cuota por token: no está en la escalera ni se llega a él por fallos.
-// Solo se usa en lo sensible y como último intento de un job.
-export const esPesado = (modelo) => /carbon/.test(String(modelo));
-export const sirveParaSensible = (modelo) => esPesado(modelo) || modelo === ESCALERA.at(-1);
+// Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) lo programa Claude, no Gemini.
+export const MODELO_SENSIBLE = 'claude-opus';
+export const loHaceClaude = (e) => String(e.modeloInicial).startsWith('claude');
+
+// Carbon gasta varias veces más cuota por token: está bloqueado y solo se usa si el usuario lo pide para un job.
+export const esPesado = (modelo) => /carbon/i.test(String(modelo));
 
 const VENTANA = 4; // se miran los últimos jobs de cada modelo...
 const FALLOS_PARA_SUBIR = 2; // ...y con esta cantidad de jobs corregidos se sube un escalón
@@ -57,31 +57,19 @@ export const fallosDeGemini = (e) => Math.max(0, (e.correcciones || 0) - new Set
 export const aLaPrimera = (e) => !fallosDeGemini(e) && e.resueltoPor !== 'claude';
 const grave = (e) => e.resueltoPor === 'claude' || fallosDeGemini(e) >= CORRECCIONES_AGOTADAS;
 
-// Qué corrección toca. Devuelve { error } o { ultimo }, que marca el intento final con el modelo pesado.
-// Lo que pide el usuario no gasta el límite: 2 correcciones por fallos, una tercera si va avanzando y un último
-// intento con Carbon antes de que lo termine Claude.
-export function revisarCorreccion(e, { por = 'gemini', modelo, avanza = null }) {
-  const pesado = esPesado(modelo) && !e.sensible;
-  if (por === 'usuario') return pesado ? { error: `${modelo} es solo el último recurso; un cambio pedido por el usuario va con un modelo normal.` } : { ultimo: false };
+// Dice por qué no se puede corregir, o null si se puede. Son 2 correcciones por fallos y una tercera si va
+// avanzando; lo que pide el usuario no gasta el límite.
+export function impideCorregir(e, { por = 'gemini', avanza = null } = {}) {
+  if (loHaceClaude(e)) return 'Este encargo lo programa Claude: corrige tú en la copia y ejecuta revisar.';
   const fallos = fallosDeGemini(e);
-  if (e.ultimoIntento) return { error: 'Ya se usó el último intento. Ahora le toca a Claude: tomar.' };
-  if (pesado) {
-    return fallos < CORRECCIONES_AGOTADAS
-      ? { error: `${modelo} es solo el último recurso: antes van ${CORRECCIONES_AGOTADAS} correcciones con un modelo normal (lleva ${fallos}).` }
-      : { ultimo: true };
-  }
-  const salida = e.sensible ? 'tomar' : `un último intento con --modelo ${MODELO_SENSIBLE}`;
-  if (fallos >= MAX_SI_AVANZA) return { error: `Ya se usaron las ${MAX_SI_AVANZA} correcciones. Sigue: ${salida}.` };
-  if (fallos >= CORRECCIONES_AGOTADAS && !avanza) return { error: `Ya van ${fallos} correcciones. Si la última resolvió la mayoría y falta algo pequeño, repite con --avanza "qué falta". Si no avanza: ${salida}.` };
-  return { ultimo: false };
+  if (por === 'usuario' || fallos < CORRECCIONES_AGOTADAS) return null;
+  if (fallos >= MAX_SI_AVANZA) return `Ya se usaron las ${MAX_SI_AVANZA} correcciones. Ahora le toca a Claude: tomar.`;
+  return avanza ? null : `Ya van ${fallos} correcciones. Si la última resolvió la mayoría y falta algo pequeño, repite con --avanza "qué falta". Si no avanza, le toca a Claude: tomar.`;
 }
 
-// Claude entra cuando Gemini agotó sus correcciones y el último intento, o si ese intento no se puede hacer.
-export function revisarTomar(e, sinUltimo = null) {
-  const fallos = fallosDeGemini(e);
-  if (fallos < CORRECCIONES_AGOTADAS) return `Gemini todavía tiene ${CORRECCIONES_AGOTADAS - fallos} corrección(es). Claude solo entra cuando se agotan.`;
-  if (e.ultimoIntento || e.sensible || sinUltimo) return null;
-  return `Falta el último intento: corregir --modelo ${MODELO_SENSIBLE}. Si no se puede (por ejemplo, no queda cuota), usa --sin-ultimo "motivo".`;
+export function impideTomar(e) {
+  const quedan = CORRECCIONES_AGOTADAS - fallosDeGemini(e);
+  return quedan > 0 ? `Gemini todavía tiene ${quedan} corrección(es). Claude solo entra cuando se agotan.` : null;
 }
 
 // Si el encargo se continuó con otro modelo (por cuota, por ejemplo), su resultado no dice nada del inicial.
@@ -168,11 +156,10 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   if (!partida) return null;
   const areaPedida = area || null;
   if (sensible) {
-    const modelo = sirveParaSensible(MODELO_INICIAL[tipo]) ? MODELO_INICIAL[tipo] : MODELO_SENSIBLE;
-    return { tipo, area: areaPedida, nivel, modelo, probar: null, motivo: 'toca seguridad, así que va directo a un modelo fuerte' };
+    return { tipo, area: areaPedida, nivel, modelo: MODELO_SENSIBLE, probar: null, motivo: 'toca seguridad, así que lo programa Claude con Opus' };
   }
 
-  // Lo sensible usa siempre el modelo fuerte: no dice nada de qué modelo conviene en lo demás.
+  // Lo sensible no lo hace Gemini: no dice nada de qué modelo conviene en lo demás.
   const delNivel = encargos
     .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && !e.sensible && cerrado(e) && !cambioDeModelo(e))
     .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
@@ -180,10 +167,10 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   const sinPropios = Boolean(areaPedida && !propios.some((e) => ESCALERA.includes(e.modeloInicial)));
   const historia = !areaPedida || sinPropios ? delNivel : propios;
 
-  // Un área empieza donde empezó su primer job; lo sencillo, nunca más arriba de su punto de partida.
+  // Un área empieza donde empezó su primer job, pero nunca más arriba del punto de partida.
   let i = ESCALERA.indexOf(partida);
   const primero = ESCALERA.indexOf(propios?.find((e) => ESCALERA.includes(e.modeloInicial))?.modeloInicial);
-  if (primero >= 0 && (nivel !== 'sencillo' || primero < i)) i = primero;
+  if (primero >= 0 && primero < i) i = primero;
   // Orchestrator no es el siguiente paso de un modelo normal: solo se usa si es el inicial del tipo.
   const tope = Math.max(ESCALERA.indexOf(partida), ESCALERA.length - 2);
 
@@ -238,7 +225,7 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
   const l = (vigentes[modelo] || []).slice(-VENTANA);
   const malos = corregidos(l);
   const desempeno = !l.length ? null
-    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no se sube más: carbon-high es solo el último recurso`
+    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no se sube más: carbon-high está bloqueado`
       : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
         : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
   const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';
@@ -253,7 +240,7 @@ const pesoClaude = (m) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((x) => 
 export function estadisticasClaude(encargos) {
   const t = {};
   for (const e of encargos) {
-    if (!cerrado(e) || !e.claude?.planeo) continue;
+    if (!cerrado(e) || !e.claude?.planeo || loHaceClaude(e)) continue;
     const s = (t[`${e.tipo}|${e.claude.planeo}`] ||= { tipo: e.tipo, modelo: e.claude.planeo, n: 0, primera: 0, salida: 0, medidos: 0 });
     s.n++;
     if (aLaPrimera(e)) s.primera++;

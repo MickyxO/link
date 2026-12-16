@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELO_INICIAL, revisarCorreccion, revisarTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
+import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
 
-const ALTO = 'gemini-4-neon-high';
-const MEDIO = 'gemini-4-neon-medium';
+const TOPE = 'gemini-4-neon-high';
+const ALTO = 'gemini-4-neon-medium'; // punto de partida de «codigo»
+const MEDIO = 'gemini-4-neon-low';
 let reloj = 0;
 const cerrar = (modeloInicial, bien = true, mas = {}) => ({
   tipo: 'codigo', estado: 'integrado', modeloInicial, correcciones: bien ? 0 : 1, cerrado: new Date(++reloj * 1000).toISOString(), ejecuciones: [], ...mas,
@@ -20,7 +21,7 @@ describe('aprendizaje del modelo más ligero', () => {
     assert.deepEqual(ver(tres), [ALTO, MEDIO]);
     assert.deepEqual(ver([...tres, ...varios(4, MEDIO)]), [ALTO, MEDIO]);
     assert.deepEqual(ver([...tres, ...varios(5, MEDIO)]), [MEDIO, null]);
-    assert.deepEqual(ver([...tres, ...varios(8, MEDIO)]), [MEDIO, 'gemini-4-neon-low']);
+    assert.deepEqual(ver([...tres, ...varios(8, MEDIO)]), [MEDIO, 'gemini-4-hydrogen-high']);
   });
 
   it('un solo fallo no descarta al que está a prueba; dos de cuatro sí, y se espera 5 jobs', () => {
@@ -34,56 +35,46 @@ describe('aprendizaje del modelo más ligero', () => {
   });
 
   it('sube con 2 jobs corregidos de los últimos 4, o de inmediato si necesitó 2 correcciones o lo terminó Claude', () => {
-    const BAJO = 'gemini-4-hydrogen-high';
-    const sube = (...l) => recomendarModelo('interfaz', l.map((e) => ({ ...e, tipo: 'interfaz' })), { nivel: 'normal' }).modelo;
-    const J = (bien = true, mas = {}) => cerrar(MEDIO, bien, mas);
-    assert.equal(sube(J(false)), MEDIO);
-    assert.equal(sube(J(false), J(), J(), J(false)), ALTO);
-    assert.equal(sube(J(false), J(), J(), J(), J(false)), MEDIO);
-    assert.equal(sube(J(false, { correcciones: 2 })), ALTO);
-    assert.equal(sube(J(true, { resueltoPor: 'claude' })), ALTO);
-    assert.equal(sube(J(), J(), J(), cerrar(BAJO, false)), MEDIO);
+    const J = (...a) => cerrar(ALTO, ...a);
+    assert.equal(ver([J(false)])[0], ALTO);
+    assert.equal(ver([J(false), J(), J(), J(false)])[0], TOPE);
+    assert.equal(ver([J(false), J(), J(), J(), J(false)])[0], ALTO);
+    assert.equal(ver([J(false, { correcciones: 2 })])[0], TOPE);
+    assert.equal(ver([J(true, { resueltoPor: 'claude' })])[0], TOPE);
     // Un job ya en marcha con el modelo recién descartado no lo vuelve a proponer.
-    const r = recomendarModelo('interfaz', [J(false), J(), J(false), J(false), cerrar(ALTO)].map((e) => ({ ...e, tipo: 'interfaz' })));
-    assert.deepEqual([r.modelo, r.probar], [ALTO, null]);
+    assert.deepEqual(ver([J(false), J(), J(false), J(false), cerrar(TOPE)]), [TOPE, null]);
   });
 
-  it('nunca sube a Carbon, ni por fallos, ni porque el área empezó con él, ni por costo', () => {
+  it('empieza en neon-medium aunque los jobs anteriores del área usaran neon-high', () => {
+    for (const tipo of ['codigo', 'error']) {
+      const r = recomendarModelo(tipo, varios(2, TOPE, false, { tipo, area: 'general' }), { area: 'general' });
+      assert.equal(r.modelo, ALTO);
+    }
+  });
+
+  it('nunca recomienda Carbon, ni por fallos, ni porque el área empezó con él, ni por costo', () => {
     const CARBON = 'gemini-4-carbon-high';
-    const r = recomendarModelo('codigo', varios(6, ALTO, false, { correcciones: 3 }));
-    assert.equal(r.modelo, ALTO);
-    assert.equal(r.probar, null, 'si el actual falla, no se prueba uno más ligero');
-    assert.match(r.motivo, /último recurso/);
-    assert.equal(recomendarModelo('error', varios(6, CARBON, true, { tipo: 'error', area: 'web' }), { area: 'web' }).modelo, ALTO);
+    const r = recomendarModelo('codigo', [...varios(2, ALTO, false), ...varios(6, TOPE, false, { correcciones: 3 })]);
+    assert.deepEqual([r.modelo, r.probar], [TOPE, null]);
+    assert.match(r.motivo, /bloqueado/);
     for (const tipo of Object.keys(MODELO_INICIAL)) for (const nivel of ['sencillo', 'normal']) {
-      for (const l of [[], varios(6, CARBON, true, { tipo, nivel }), varios(6, ALTO, false, { tipo, nivel })]) {
-        const x = recomendarModelo(tipo, l, { nivel });
+      for (const l of [[], varios(6, CARBON, true, { tipo, nivel, area: 'web' }), varios(6, TOPE, false, { tipo, nivel })]) {
+        const x = recomendarModelo(tipo, l, { nivel, area: 'web' });
         assert.ok(!/carbon/.test(`${x.modelo} ${x.probar}`), `${tipo} ${nivel}`);
       }
     }
   });
 
-  it('orden de las correcciones: 2, una tercera si avanza, un último intento con Carbon y Claude', () => {
-    const CARBON = 'gemini-4-carbon-high';
-    const paso = (e, o) => { const r = revisarCorreccion(e, { modelo: ALTO, ...o }); return r.error ? 'error' : r.ultimo ? 'ultimo' : 'ok'; };
-    const con = (correcciones, mas) => ({ correcciones, ...mas });
-    assert.deepEqual([0, 1, 2, 3].map((n) => paso(con(n))), ['ok', 'ok', 'error', 'error']);
-    assert.deepEqual([2, 3].map((n) => paso(con(n), { avanza: 'un texto' })), ['ok', 'error']);
-    assert.deepEqual([0, 1, 2, 3].map((n) => paso(con(n), { modelo: CARBON })), ['error', 'error', 'ultimo', 'ultimo']);
-    assert.equal(paso(con(3, { ultimoIntento: 3 }), { modelo: CARBON }), 'error');
-    // Lo que pide el usuario no gasta el límite, pero tampoco abre la puerta a Carbon.
-    assert.equal(paso(con(3), { por: 'usuario' }), 'ok');
-    assert.equal(paso(con(3), { por: 'usuario', modelo: CARBON }), 'error');
-    assert.equal(paso(con(3, { correccionesUsuario: [2, 3] })), 'ok');
-    // En lo sensible Carbon es el modelo normal.
-    assert.deepEqual([0, 1, 2].map((n) => paso(con(n, { sensible: true }), { modelo: CARBON })), ['ok', 'ok', 'error']);
-
-    assert.match(revisarTomar(con(1)), /todavía tiene 1/);
-    assert.match(revisarTomar(con(2)), /último intento/);
-    assert.equal(revisarTomar(con(2), 'sin cuota'), null);
-    assert.equal(revisarTomar(con(3, { ultimoIntento: 3 })), null);
-    assert.equal(revisarTomar(con(2, { sensible: true })), null);
-    assert.match(revisarTomar(con(2, { correccionesUsuario: [1] })), /todavía tiene 1/);
+  it('orden de las correcciones: 2, una tercera si avanza y después Claude', () => {
+    const puede = (e, o) => impideCorregir({ modeloInicial: ALTO, ...e }, o) === null;
+    assert.deepEqual([0, 1, 2, 3].map((correcciones) => puede({ correcciones })), [true, true, false, false]);
+    assert.deepEqual([2, 3].map((correcciones) => puede({ correcciones }, { avanza: 'un texto' })), [true, false]);
+    assert.equal(puede({ correcciones: 3 }, { por: 'usuario' }), true);
+    assert.equal(puede({ correcciones: 3, correccionesUsuario: [2, 3] }), true);
+    assert.equal(puede({ modeloInicial: 'claude-opus', correcciones: 0 }), false);
+    assert.match(impideTomar({ correcciones: 1 }), /todavía tiene 1/);
+    assert.match(impideTomar({ correcciones: 2, correccionesUsuario: [1] }), /todavía tiene 1/);
+    assert.equal(impideTomar({ correcciones: 2 }), null);
   });
 
   it('una corrección pedida por el usuario no cuenta como fallo de Gemini', () => {
@@ -93,10 +84,9 @@ describe('aprendizaje del modelo más ligero', () => {
     assert.equal(ver(varios(4, ALTO, false, { correcciones: 1, correccionesUsuario: [1] }))[0], ALTO);
   });
 
-  it('lo sensible va al modelo fuerte y no altera la recomendación de lo demás', () => {
+  it('lo sensible lo programa Claude y no altera la recomendación de lo demás', () => {
     const r = recomendarModelo('codigo', varios(9, MEDIO), { nivel: 'sencillo', sensible: true });
-    assert.deepEqual([r.modelo, r.probar], ['gemini-4-carbon-high', null]);
-    assert.equal(recomendarModelo('funcionalidad', [], { sensible: true }).modelo, 'gemini-pro-orchestrator-neon');
+    assert.deepEqual([r.modelo, r.probar], ['claude-opus', null]);
     assert.deepEqual(ver(varios(4, ALTO, false, { sensible: true })), [ALTO, null]);
   });
 
@@ -214,7 +204,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     assert.equal(rNormal.nivel, 'normal');
 
     const rSencilloVacio = recomendarModelo('codigo', antiguos, { nivel: 'sencillo' });
-    assert.equal(rSencilloVacio.modelo, MEDIO);
+    assert.equal(rSencilloVacio.modelo, 'gemini-4-neon-medium');
     assert.equal(rSencilloVacio.probar, null);
     assert.equal(rSencilloVacio.area, null);
     assert.equal(rSencilloVacio.nivel, 'sencillo');
@@ -226,7 +216,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
       ...varios(2, 'gemini-4-neon-medium', false, { area: 'node', nivel: 'sencillo' }),
     ];
     const rSencilloSubio = recomendarModelo('codigo', conFallosSencillos, { nivel: 'sencillo' });
-    assert.equal(rSencilloSubio.modelo, ALTO);
+    assert.equal(rSencilloSubio.modelo, TOPE);
     assert.equal(recomendarModelo('codigo', conFallosSencillos).probar, MEDIO);
   });
 
@@ -251,21 +241,21 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
 
   it('área con datos usa solo los suyos y arranca en el modeloInicial del primero', () => {
     const historia = [
-      // En general / web falló neon-high dos veces: es el tope, no sube a Carbon.
+      // En general / web falló dos veces y subió un escalón.
       ...varios(2, ALTO, false),
       ...varios(2, ALTO, false, { area: 'web', nivel: 'normal' }),
-      // En node se empezó directamente con neon-medium y acertó 3 veces seguidas.
+      // En node se empezó directamente con neon-low y acertó 3 veces seguidas.
       ...varios(3, MEDIO, true, { area: 'node', nivel: 'normal' }),
     ];
 
     const rWeb = recomendarModelo('codigo', historia, { area: 'web', nivel: 'normal' });
-    assert.equal(rWeb.modelo, ALTO);
+    assert.equal(rWeb.modelo, TOPE);
 
     const rNode = recomendarModelo('codigo', historia, { area: 'node', nivel: 'normal' });
     assert.equal(rNode.area, 'node');
     assert.equal(rNode.nivel, 'normal');
     assert.equal(rNode.modelo, MEDIO);
-    assert.equal(rNode.probar, 'gemini-4-neon-low');
+    assert.equal(rNode.probar, 'gemini-4-hydrogen-high');
     assert.doesNotMatch(rNode.motivo, /todavía sin resultados propios/);
 
     // Si el primer encargo del área tiene un modelo fuera de ESCALERA, arranca en el punto de partida del nivel.

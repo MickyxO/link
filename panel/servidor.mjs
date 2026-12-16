@@ -620,12 +620,14 @@ function textoDeEncargo(e, vivo, proyectos) {
     case 'trabajando':
       return `«${titulo}» se detuvo a la mitad en ${proyectoNombre}. Se puede continuar desde donde quedó.`;
     case 'claude':
-      return `Gemini no logró «${titulo}» con sus correcciones. Lo estoy terminando yo.`;
+      return String(e.modeloInicial).startsWith('claude')
+        ? `«${titulo}» toca la seguridad de ${proyectoNombre}, así que lo estoy programando yo.`
+        : `Gemini no logró «${titulo}» con sus correcciones. Lo estoy terminando yo.`;
     case 'aprobado':
       return `Terminé de revisar «${titulo}» en ${proyectoNombre} y quedó aprobado. Solo falta tu sí para pasarlo a tu proyecto.`;
     case 'integrado': {
       const cierre = e.resueltoPor === 'claude'
-        ? 'Lo terminé yo.'
+        ? (String(e.modeloInicial).startsWith('claude') ? 'Lo programé yo.' : 'Lo terminé yo.')
         : correcciones === 0
           ? 'Gemini lo hizo bien a la primera.'
           : correcciones === 1
@@ -661,7 +663,7 @@ function animacionDeEncargo(e, vivo, hechoMs, ahoraMs) {
     case 'fallo-preparacion':
       return { animacion: 'mareado', etiqueta: 'No se pudo preparar' };
     case 'claude':
-      return { animacion: 'preparando', etiqueta: 'Claude lo está terminando' };
+      return { animacion: 'preparando', etiqueta: String(e.modeloInicial).startsWith('claude') ? 'Claude está programando' : 'Claude lo está terminando' };
     case 'aprobado':
       return { animacion: 'esperando', etiqueta: 'Hace falta tu sí' };
     case 'integrado':
@@ -776,7 +778,7 @@ export function avisosAutomaticos(encargos, proyectos) {
     else if (e.espera === 'revisar') avisos.push({ ...base, tipo: 'revisar', texto: `Claude debe revisar «${e.titulo}».` });
     else if (e.espera === 'integrar') avisos.push({ ...base, tipo: 'integrar', texto: `«${e.titulo}» está aprobado y espera tu sí para integrarlo.` });
     else if (e.espera === 'continuar') avisos.push({ ...base, tipo: 'continuar', texto: `«${e.titulo}» se cortó a la mitad: se puede continuar.` });
-    else if (e.espera === 'claude') avisos.push({ ...base, tipo: 'claude', texto: `Gemini no pudo con «${e.titulo}»: lo termina Claude.` });
+    else if (e.espera === 'claude') avisos.push({ ...base, tipo: 'claude', texto: String(e.modeloInicial).startsWith('claude') ? `Claude está programando «${e.titulo}».` : `Gemini no pudo con «${e.titulo}»: lo termina Claude.` });
   }
   return avisos.slice(0, 8);
 }

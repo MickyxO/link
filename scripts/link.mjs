@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, esPesado, fallosDeGemini, revisarCorreccion, revisarTomar, sirveParaSensible, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPesado, loHaceClaude, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
@@ -363,25 +363,34 @@ function dejarInstrucciones(x, archivo, nombre) {
   fs.writeFileSync(path.join(x.e.copia, '.link', nombre), completo);
 }
 
+// Carbon solo entra con el permiso explícito del usuario, y ese permiso vale para un solo encargo.
+function exigirPermisoCarbon(modelo, o, e = {}) {
+  if (o['carbon-autorizado'] !== undefined) e.carbonAutorizado = pedir(o, 'carbon-autorizado');
+  if (esPesado(modelo) && !e.carbonAutorizado) fallar(`${modelo} está bloqueado. Solo se usa si el usuario lo pide para este job: --carbon-autorizado "lo que dijo".`);
+}
+
 async function encargar(o) {
   const p = proyecto(pedir(o, 'proyecto'));
   const titulo = pedir(o, 'titulo');
   const tipo = validarTipo(pedir(o, 'tipo'));
   const area = validarArea(pedir(o, 'area'));
   const nivel = o.nivel === undefined ? 'normal' : validarNivel(pedir(o, 'nivel'));
-  const modeloInicial = pedir(o, 'modelo');
   const sensible = o.sensible === undefined ? false : validarSensible(o.sensible);
-  if (!sensible && esPesado(modeloInicial)) fallar(`${modeloInicial} es solo para lo sensible de seguridad (--sensible) o como último intento de un job. Usa el modelo que recomienda contexto.`);
-  if (sensible && !sirveParaSensible(modeloInicial)) fallar(`Con --sensible el modelo debe ser fuerte (gemini-4-carbon-high), no ${modeloInicial}.`);
-  const instrucciones = pedir(o, 'instrucciones');
-  if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
+  const modeloInicial = sensible && o.modelo === undefined ? MODELO_SENSIBLE : pedir(o, 'modelo');
+  const permiso = {};
+  exigirPermisoCarbon(modeloInicial, o, permiso);
+  const deClaude = loHaceClaude({ modeloInicial });
+  if (deClaude && !sensible) fallar('Claude solo programa desde el inicio lo sensible de seguridad (--sensible).');
+  if (sensible && !deClaude && !esPesado(modeloInicial)) fallar('Lo sensible de seguridad lo programa Claude: quita --modelo.');
+  const instrucciones = deClaude && o.instrucciones === undefined ? null : pedir(o, 'instrucciones');
+  if (instrucciones && !fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
   const d0 = path.join(dirProyecto(p.id), 'encargos');
   fs.mkdirSync(d0, { recursive: true });
   const num = Math.max(0, ...fs.readdirSync(d0).map((x) => Number(/(\d+)$/.exec(x)?.[1] || 0))) + 1;
   const id = `${p.id}-${String(num).padStart(3, '0')}`;
   const e = {
-    id, proyecto: p.id, titulo, tipo, area, nivel, ...(sensible && { sensible }), modeloInicial, creado: ahora(),
+    id, proyecto: p.id, titulo, tipo, area, nivel, ...(sensible && { sensible }), ...permiso, modeloInicial, creado: ahora(),
     base: git(p.ruta, ['rev-parse', 'HEAD']), ramaDestino, rama: `link/${id}`, copia: path.join(CASA, 'trabajo', id),
     estado: 'preparando', correcciones: 0, ejecuciones: [], revisiones: [],
   };
@@ -394,11 +403,11 @@ async function encargar(o) {
   x.guardar();
   console.log(`Encargo ${id}: ${e.titulo}\nCopia aislada: ${e.copia} (rama ${e.rama}, desde ${ramaDestino} ${e.base.slice(0, 7)})`);
   const sueltos = git(p.ruta, ['status', '--porcelain']);
-  if (sueltos) console.log(`AVISO: la carpeta principal tiene cambios sin commit que Antigravity NO verá:\n${sueltos}`);
+  if (sueltos) console.log(`AVISO: la carpeta principal tiene cambios sin commit que NO llegan a la copia:\n${sueltos}`);
   try {
     crearCopia(p, e, o.instalar === true);
     e.lineaBase = lineaBase(p, e);
-    dejarInstrucciones(x, instrucciones, 'encargo.md');
+    if (instrucciones) dejarInstrucciones(x, instrucciones, 'encargo.md');
     e.huella = huella(p.ruta);
     x.guardar();
   } catch (err) {
@@ -409,6 +418,12 @@ async function encargar(o) {
   }
   const rotas = Object.entries(e.lineaBase).filter(([, b]) => !b.ok).map(([k]) => k);
   if (rotas.length) console.log(`AVISO: ya fallaban antes del cambio: ${rotas.join(', ')}`);
+  if (deClaude) {
+    Object.assign(e, { estado: 'claude', resueltoPor: 'claude' });
+    x.guardar();
+    if (e.claude?.planeo && !e.claude.planeo.includes('opus')) console.log(`AVISO: esta sesión usa ${e.claude.planeo}. El usuario quiere Opus para lo sensible: pídele cambiar con /model antes de programar.`);
+    return console.log(`Lo programas tú, sin Gemini. Edita en ${e.copia} y después: revisar --encargo ${e.id}`);
+  }
   await trabajar(x, 'encargo', e.modeloInicial, 'Lee completo el archivo .link/encargo.md y realiza el encargo que describe, de principio a fin. Lee también CLAUDE.md si existe: son las reglas del proyecto. Para listar, buscar y leer usa solo tus herramientas de archivos: cualquier comando de terminal que no esté autorizado en el encargo (ls, dir, Get-ChildItem, cat, grep...) corta tu turno.');
 }
 
@@ -437,19 +452,17 @@ async function corregir(o) {
   const archivo = pedir(o, 'instrucciones');
   const por = o.por === undefined ? 'gemini' : pedir(o, 'por');
   if (!['gemini', 'usuario'].includes(por)) fallar('--por debe ser gemini (falló) o usuario (cambió de idea o pidió algo nuevo).');
-  // Sin --modelo sigue el último que usó, salvo el pesado: ese hay que pedirlo.
-  const modelo = typeof o.modelo === 'string' ? o.modelo
-    : e.ejecuciones.findLast((r) => e.sensible || !esPesado(r.modelo))?.modelo || e.modeloInicial;
   const avanza = o.avanza === undefined ? null : pedir(o, 'avanza');
-  const paso = revisarCorreccion(e, { por, modelo, avanza });
-  if (paso.error) fallar(paso.error);
+  const impide = impideCorregir(e, { por, avanza });
+  if (impide) fallar(impide);
+  const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1).modelo;
+  exigirPermisoCarbon(modelo, o, e);
   const n = e.correcciones + 1;
   dejarInstrucciones(x, archivo, `correccion-${n}.md`);
   e.correcciones = n;
   if (por === 'usuario') e.correccionesUsuario = [...(e.correccionesUsuario || []), n];
   e.revisiones.at(-1).veredicto = 'rechazado';
-  if (paso.ultimo) e.ultimoIntento = n;
-  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por, ...(avanza && { avanza }), ...(paso.ultimo && { ultimoIntento: true }) });
+  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por, ...(avanza && { avanza }) });
   await trabajar(x, `correccion-${n}`, modelo, `La revisión rechazó el trabajo. Lee .link/correccion-${n}.md y aplica todas las correcciones sobre lo que ya hay. El encargo original sigue en .link/encargo.md.`);
 }
 
@@ -459,7 +472,7 @@ async function continuar(o) {
   // "trabajando" sin proceso vivo: la sesión anterior se cerró a medias.
   exigirEstado(e, 'interrumpido', ...(o.forzar ? ['trabajando'] : []));
   const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1)?.modelo || e.modeloInicial;
-  if (esPesado(modelo) && !e.sensible && !esPesado(e.ejecuciones.at(-1)?.modelo)) fallar(`${modelo} es solo el último recurso; continúa con otro modelo.`);
+  exigirPermisoCarbon(modelo, o, e);
   const f = e.correcciones ? `.link/correccion-${e.correcciones}.md` : '.link/encargo.md';
   await trabajar(x, 'continuacion', modelo, `El trabajo quedó interrumpido. Lee ${f}, revisa qué ya está hecho en los archivos y completa lo que falte. Termina con el informe final.`);
 }
@@ -520,8 +533,8 @@ function revisar(o) {
 function tomar(o) {
   const { e, guardar } = ubicar(pedir(o, 'encargo'));
   exigirEstado(e, 'revisado');
-  const falta = revisarTomar(e, o['sin-ultimo'] === undefined ? null : pedir(o, 'sin-ultimo'));
-  if (falta) fallar(falta);
+  const impide = impideTomar(e);
+  if (impide) fallar(impide);
   const motivo = pedir(o, 'motivo');
   e.revisiones.at(-1).veredicto = 'rechazado';
   e.estado = 'claude'; e.resueltoPor = 'claude'; e.motivoClaude = motivo;
@@ -942,13 +955,15 @@ function diagnostico() {
 const AYUDA = `Comandos de Link
   registrar  --id --ruta [--nombre] [--verificar nombre=comando]... [--enlazar node_modules]... [--instalar comando]... [--permitir comando]...
   contexto   --proyecto [--tipo [--area] [--nivel] [--sensible]] (con --tipo, solo las lecciones y modelos que aplican)
-  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] [--sensible] --modelo --instrucciones archivo.md [--instalar]
+  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar]
+             (--sensible en lugar de --modelo: lo programa Claude, con instrucciones opcionales)
   clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]...  (no altera su sesión)
   revisar    --encargo
   corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario] [--avanza "qué falta"]
-             (2 por fallos, una 3.ª con --avanza y un último intento con --modelo gemini-4-carbon-high)
+             (2 por fallos y una 3.ª con --avanza; las que pide el usuario no cuentan)
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
-  tomar      --encargo --motivo [--sin-ultimo motivo]            (Claude, tras las correcciones y el último intento)
+  tomar      --encargo --motivo                                  (Claude, tras las correcciones)
+  (gemini-4-carbon-high está bloqueado; encargar, corregir y continuar lo aceptan con --carbon-autorizado "lo que dijo el usuario")
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo

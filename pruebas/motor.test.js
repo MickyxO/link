@@ -108,7 +108,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal(codigo.status, 0, codigo.stderr);
     assert.doesNotMatch(codigo.stdout, /Revisar las pantallas/);
     assert.match(codigo.stdout, /1 de otros tipos de encargo, omitidas/);
-    assert.match(codigo.stdout, /\| codigo \| normal \| todas \| gemini-4-neon-high \| todavía no \|/);
+    assert.match(codigo.stdout, /\| codigo \| normal \| todas \| gemini-4-neon-medium \| todavía no \|/);
     assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'interfaz').stdout, /Revisar las pantallas/);
     assert.match(correr('contexto', '--proyecto', 'app').stdout, /Revisar las pantallas/);
   });
@@ -390,10 +390,14 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
 
     const debil = correr('encargar', '--proyecto', 'demo', '--titulo', 'Sensible', '--tipo', 'codigo', '--area', 'node', '--sensible', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
     assert.equal(debil.status, 1);
-    assert.match(debil.stderr, /modelo debe ser fuerte/);
+    assert.match(debil.stderr, /lo programa Claude/);
     const caro = correr('encargar', '--proyecto', 'demo', '--titulo', 'Caro', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-carbon-high', '--instrucciones', fInstr);
     assert.equal(caro.status, 1);
-    assert.match(caro.stderr, /último intento/);
+    assert.match(caro.stderr, /bloqueado/);
+    assert.deepEqual(fs.readdirSync(dEncargos), []);
+
+    const soloClaude = correr('encargar', '--proyecto', 'demo', '--titulo', 'X', '--tipo', 'codigo', '--area', 'node', '--modelo', 'claude-opus', '--instrucciones', fInstr);
+    assert.match(soloClaude.stderr, /solo programa desde el inicio lo sensible/);
     assert.deepEqual(fs.readdirSync(dEncargos), []);
 
     // Con --area válida (nivel por defecto normal) y con --nivel sencillo se guardan en encargo.json.
@@ -406,6 +410,61 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const e2 = JSON.parse(fs.readFileSync(path.join(dEncargos, 'demo-002', 'encargo.json'), 'utf8'));
     assert.equal(e2.area, 'web');
     assert.equal(e2.nivel, 'sencillo');
+  });
+
+  it('lo sensible lo programa Claude en la copia aislada, sin llamar a Antigravity, y se revisa y aprueba igual', () => {
+    const repo = path.join(base, 'repo-sensible');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8', windowsHide: true });
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    fs.writeFileSync(path.join(repo, 'login.js'), 'export const intentos = 99;\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+    const leer = () => JSON.parse(fs.readFileSync(path.join(home, 'proyectos', 'demo', 'encargos', 'demo-001', 'encargo.json'), 'utf8'));
+
+    const r = correr('encargar', '--proyecto', 'demo', '--titulo', 'Límite de intentos', '--tipo', 'error', '--area', 'node', '--sensible');
+    assert.equal(r.status, 0, r.stderr);
+    const e = leer();
+    assert.deepEqual([e.estado, e.modeloInicial, e.resueltoPor, e.ejecuciones], ['claude', 'claude-opus', 'claude', []]);
+
+    fs.writeFileSync(path.join(e.copia, 'login.js'), 'export const intentos = 5;\n');
+    assert.equal(correr('revisar', '--encargo', 'demo-001').status, 0);
+    const fCorr = path.join(base, 'corr.md');
+    fs.writeFileSync(fCorr, 'x'.repeat(100));
+    assert.match(correr('corregir', '--encargo', 'demo-001', '--instrucciones', fCorr).stderr, /lo programa Claude/);
+    const ok = correr('aprobar', '--encargo', 'demo-001', '--mensaje', 'fix: límite de intentos');
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(leer().estado, 'aprobado');
+    assert.equal(git('show', 'link/demo-001:login.js').stdout.trim(), 'export const intentos = 5;');
+    assert.equal(fs.readFileSync(path.join(repo, 'login.js'), 'utf8').includes('99'), true);
+    // No mide a Gemini: no aparece en los resultados por modelo.
+    assert.doesNotMatch(fs.readFileSync(path.join(home, 'modelos.md'), 'utf8'), /claude-opus/);
+  });
+
+  it('Carbon exige el permiso del usuario y lo guarda en el encargo', () => {
+    const repo = path.join(base, 'repo-carbon');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { windowsHide: true });
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, 'a.md'), 'a\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    correr('registrar', '--id', 'demo', '--ruta', repo);
+    const fInstr = path.join(base, 'instr-carbon.md');
+    fs.writeFileSync(fInstr, 'Instrucciones suficientemente largas para el motor de Link. '.repeat(3));
+    const base2 = ['encargar', '--proyecto', 'demo', '--titulo', 'T', '--tipo', 'codigo', '--area', 'node', '--instrucciones', fInstr, '--modelo'];
+    assert.match(correr(...base2, 'gemini-4-carbon-high').stderr, /bloqueado/);
+    assert.equal(correr(...base2, 'gemini-4-carbon-high', '--carbon-autorizado', 'úsalo en este').status, 0);
+    const f = path.join(home, 'proyectos', 'demo', 'encargos', 'demo-001', 'encargo.json');
+    assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).carbonAutorizado, 'úsalo en este');
+    // agy no existe en la prueba, así que quedó interrumpido: cambiar a Carbon sin permiso tampoco se puede al continuar.
+    correr(...base2, 'gemini-4-neon-medium');
+    assert.match(correr('continuar', '--encargo', 'demo-002', '--modelo', 'gemini-4-carbon-high').stderr, /bloqueado/);
   });
 
   it('clasificar actualiza solo area y nivel sin tocar la sesión, registra clasificado y actualiza modelos.md y contexto', () => {
@@ -462,7 +521,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
 
     const modelosMd = fs.readFileSync(path.join(home, 'modelos.md'), 'utf8');
     assert.match(modelosMd, /\| Tipo \| Nivel \| Área \| Usar \| Probar uno más ligero \| Por qué \|/);
-    assert.match(modelosMd, /\| codigo \| normal \| todas \| gemini-4-neon-high \|/);
+    assert.match(modelosMd, /\| codigo \| normal \| todas \| gemini-4-neon-medium \|/);
     assert.match(modelosMd, /\| codigo \| sencillo \| datos \| gemini-4-neon-medium \| todavía no \| acertó a la primera en su último job \|/);
 
     // Las marcas de sensible y de corrección pedida por el usuario se validan y se guardan.
@@ -472,7 +531,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const tras4 = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
     assert.deepEqual([tras4.correccionesUsuario, tras4.sensible, tras4.area], [[2], true, 'datos']);
     const ctxSensible = correr('contexto', '--proyecto', 'demo', '--tipo', 'error', '--area', 'node', '--nivel', 'sencillo', '--sensible');
-    assert.match(ctxSensible.stdout, /\| error \| sencillo \| node \| gemini-4-carbon-high \| todavía no \| toca seguridad/);
+    assert.match(ctxSensible.stdout, /\| error \| sencillo \| node \| claude-opus \| todavía no \| toca seguridad/);
     fs.writeFileSync(fEnc1, JSON.stringify(tras3));
 
     // contexto: --area y --nivel requieren --tipo.

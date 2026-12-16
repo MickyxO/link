@@ -5,7 +5,7 @@ description: Asistente global que planea con Claude, encarga el código a Antigr
 
 # Link
 
-Claude planea, encarga, revisa y aprende. **Gemini escribe el código.** El usuario decidió que todo cambio de código se delega primero, sea del tamaño que sea; no evalúes si "conviene" ni lo hagas tú por ser pequeño. Claude solo programa cuando Gemini agotó sus correcciones y el último intento (paso 4). Preguntas, análisis y explicaciones no son encargos: respóndelas directo.
+Claude planea, encarga, revisa y aprende. **Gemini escribe el código.** El usuario decidió que todo cambio de código se delega primero, sea del tamaño que sea; no evalúes si "conviene" ni lo hagas tú por ser pequeño. Claude solo programa en dos casos: lo sensible de seguridad (`--sensible`, paso 2), que el usuario prefiere que haga Opus, y cuando Gemini agotó sus correcciones (paso 4). Preguntas, análisis y explicaciones no son encargos: respóndelas directo.
 
 Habla con el usuario en español y en lenguaje claro. Al usuario se le habla de "job" y "jobs"; "encargo" queda solo como nombre interno de comandos y archivos.
 
@@ -35,17 +35,18 @@ Escribe las instrucciones en un archivo temporal siguiendo [references/encargo.m
 | `mecanico` | textos, renombrar, ajustes pequeños | `gemini-4-hydrogen-medium` | `gemini-4-hydrogen-low` |
 | `pruebas` | agregar pruebas | `gemini-4-hydrogen-high` | `gemini-4-hydrogen-medium` |
 | `interfaz` | pantallas y estilos | `gemini-4-neon-medium` | `gemini-4-hydrogen-high` |
-| `codigo` | lógica en uno o varios archivos | `gemini-4-neon-high` | `gemini-4-neon-medium` |
-| `error` | encontrar y corregir un fallo | `gemini-4-neon-high` | `gemini-4-neon-medium` |
+| `codigo` | lógica en uno o varios archivos | `gemini-4-neon-medium` | `gemini-4-neon-medium` |
+| `error` | encontrar y corregir un fallo | `gemini-4-neon-medium` | `gemini-4-neon-medium` |
 | `funcionalidad` | algo completo de punta a punta | `gemini-pro-orchestrator-neon` | `gemini-4-neon-high` |
 
 - **`--area` (obligatoria):** `node` (servidor o scripts Node), `web` (pantallas de navegador), `movil` (app móvil), `datos` (SQL y migraciones) o `general` (varias a la vez). Para encargos anteriores sin área usa `clasificar --encargo id --area area [--nivel nivel]`.
 - **`--nivel` (opcional, `normal` por defecto):** usa `sencillo` solo cuando la causa sea conocida o el cambio esté acotado, toque pocos archivos y sea comprobable con pruebas; en duda, `normal`.
 
-- **`--sensible`:** solo para lo delicado de seguridad: inicio de sesión, contraseñas, claves, cifrado o vulnerabilidades. Va a `gemini-4-carbon-high`. Una pantalla que muestra u oculta cosas según el rol, una migración o un borrado normal no lo son: ahí se ahorra como en todo lo demás.
+- **`--sensible`:** solo para lo delicado de seguridad: inicio de sesión, contraseñas, claves, cifrado o vulnerabilidades. Lo programa Claude con Opus, no Gemini: `encargar ... --sensible` sin `--modelo` prepara la copia aislada, tú programas ahí y después sigues con `revisar`, `aprobar` e `integrar` como siempre. Si la sesión no usa Opus, pide al usuario cambiar con `/model` antes de empezar. Una pantalla que muestra u oculta cosas según el rol, una migración o un borrado normal no lo son: ahí se ahorra como en todo lo demás.
 
 Es un punto de partida: usa el modelo de la columna "Usar" que muestra `contexto`. El usuario quiere que los tokens rindan, aunque haya un poco más de correcciones: cuenta lo que cuesta cada job terminado, con sus correcciones y lo tuyo, no solo acertar a la primera. Por tipo, área y nivel:
-- Un fallo aislado no cambia nada. Sube un escalón si 2 de los últimos 4 jobs necesitaron corrección, o de inmediato si uno necesitó 2 correcciones o lo terminaste tú. Nunca sube a `gemini-4-carbon-high`: gasta varias veces más cuota y es solo el último recurso.
+- Un fallo aislado no cambia nada. Sube un escalón si 2 de los últimos 4 jobs necesitaron corrección, o de inmediato si uno necesitó 2 correcciones o lo terminaste tú. El tope es `gemini-4-neon-high`.
+- **`gemini-4-carbon-high` está bloqueado** porque gasta varias veces más cuota. Úsalo solo si el usuario lo pide para ese job, con `--carbon-autorizado "lo que dijo"`; no se lo propongas como salida habitual.
 - Tras 3 jobs que cumplen, "Probar uno más ligero" propone el escalón anterior: úsalo. Con 5 jobs se queda si cumple y no sale más caro; si no, se vuelve al anterior y se reintenta después de 5 jobs.
 
 **Divide lo grande.** Si el cambio junta objetivos que se pueden revisar por separado, haz un job por cada uno, en orden e integrando entre uno y otro si dependen. Una corrección que en realidad es una función nueva también va en su propio job.
@@ -68,11 +69,11 @@ Ejecuta `revisar --encargo id`. El informe de Gemini no es evidencia. El motor c
 **Aprobado:** `aprobar --mensaje "..."`, con el estilo de commits del proyecto y sin mencionar a la IA. Esto hace el commit en la rama `link/...`, no en la del usuario. Da un resumen corto: qué cambió, cómo se comprobó, qué modelo lo hizo y cuántas correcciones necesitó. Pregunta si lo integras; usa `integrar` solo con su sí. Link nunca hace push.
 
 **Rechazado:** escribe correcciones concretas (archivo, problema, evidencia, resultado esperado) y usa `corregir`. Si la corrección es porque el usuario cambió de idea o pidió algo nuevo, agrega `--por usuario`: no cuenta como fallo ni gasta el límite. Por fallos de Gemini:
-1. Hasta 2 correcciones, con el mismo modelo.
+1. Hasta 2 correcciones, con el mismo modelo. Si usó neon-medium y no entiende el problema, sube a `--modelo gemini-4-neon-high`.
 2. Una tercera solo si va avanzando: la segunda resolvió la mayoría y lo que falta es pequeño y concreto (`--avanza "qué falta"`).
-3. Si no avanza o ya van 3, un último intento con `--modelo gemini-4-carbon-high`. Antes mira la cuota con `resumen`: una sola ejecución puede gastar un tercio o más del límite de 5 horas. Si no alcanza, pasa al siguiente.
+3. Si no avanza o ya van 3, lo terminas tú.
 
-**Agotado todo:** vuelve a revisar y, si sigue mal, usa `tomar --motivo "..."` (con `--sin-ultimo "motivo"` si el último intento no se pudo hacer). Corrige tú en la copia aislada, ejecuta `revisar` de nuevo y aprueba. Dile al usuario que lo terminaste tú y por qué falló Gemini.
+**Agotado todo:** vuelve a revisar y, si sigue mal, usa `tomar --motivo "..."`. Corrige tú en la copia aislada, ejecuta `revisar` de nuevo y aprueba. Dile al usuario que lo terminaste tú y por qué falló Gemini.
 
 `--pese-a` solo sirve si el usuario aceptó el bloqueo o comprobaste que es un falso positivo. `descartar` borra la copia: úsalo con permiso del usuario.
 
