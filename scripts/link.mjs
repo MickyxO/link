@@ -7,11 +7,10 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, sirveParaSensible, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, recomendarModelo, esPesado, fallosDeGemini, revisarCorreccion, revisarTomar, sirveParaSensible, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
-const MAX_CORRECCIONES = 2;
 const MAX_CONTINUACIONES = 2;
 const MIN_SIN_ACTIVIDAD = Number(process.env.LINK_MIN_INACTIVO || 10);
 const LECTURA_GIT = ['git status', 'git diff', 'git log'];
@@ -372,7 +371,8 @@ async function encargar(o) {
   const nivel = o.nivel === undefined ? 'normal' : validarNivel(pedir(o, 'nivel'));
   const modeloInicial = pedir(o, 'modelo');
   const sensible = o.sensible === undefined ? false : validarSensible(o.sensible);
-  if (sensible && !sirveParaSensible(modeloInicial)) fallar(`Con --sensible el modelo debe ser fuerte (gemini-4-carbon-high o superior), no ${modeloInicial}.`);
+  if (!sensible && esPesado(modeloInicial)) fallar(`${modeloInicial} es solo para lo sensible de seguridad (--sensible) o como último intento de un job. Usa el modelo que recomienda contexto.`);
+  if (sensible && !sirveParaSensible(modeloInicial)) fallar(`Con --sensible el modelo debe ser fuerte (gemini-4-carbon-high), no ${modeloInicial}.`);
   const instrucciones = pedir(o, 'instrucciones');
   if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
@@ -434,17 +434,22 @@ async function corregir(o) {
   const x = ubicar(pedir(o, 'encargo'));
   const { e } = x;
   exigirEstado(e, 'revisado');
-  if (e.correcciones >= MAX_CORRECCIONES) fallar(`Ya se usaron las ${MAX_CORRECCIONES} correcciones. Ahora le toca a Claude: tomar --encargo ${e.id} --motivo "..."`);
   const archivo = pedir(o, 'instrucciones');
   const por = o.por === undefined ? 'gemini' : pedir(o, 'por');
   if (!['gemini', 'usuario'].includes(por)) fallar('--por debe ser gemini (falló) o usuario (cambió de idea o pidió algo nuevo).');
+  // Sin --modelo sigue el último que usó, salvo el pesado: ese hay que pedirlo.
+  const modelo = typeof o.modelo === 'string' ? o.modelo
+    : e.ejecuciones.findLast((r) => e.sensible || !esPesado(r.modelo))?.modelo || e.modeloInicial;
+  const avanza = o.avanza === undefined ? null : pedir(o, 'avanza');
+  const paso = revisarCorreccion(e, { por, modelo, avanza });
+  if (paso.error) fallar(paso.error);
   const n = e.correcciones + 1;
   dejarInstrucciones(x, archivo, `correccion-${n}.md`);
   e.correcciones = n;
   if (por === 'usuario') e.correccionesUsuario = [...(e.correccionesUsuario || []), n];
   e.revisiones.at(-1).veredicto = 'rechazado';
-  const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1).modelo;
-  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por });
+  if (paso.ultimo) e.ultimoIntento = n;
+  registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por, ...(avanza && { avanza }), ...(paso.ultimo && { ultimoIntento: true }) });
   await trabajar(x, `correccion-${n}`, modelo, `La revisión rechazó el trabajo. Lee .link/correccion-${n}.md y aplica todas las correcciones sobre lo que ya hay. El encargo original sigue en .link/encargo.md.`);
 }
 
@@ -454,6 +459,7 @@ async function continuar(o) {
   // "trabajando" sin proceso vivo: la sesión anterior se cerró a medias.
   exigirEstado(e, 'interrumpido', ...(o.forzar ? ['trabajando'] : []));
   const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1)?.modelo || e.modeloInicial;
+  if (esPesado(modelo) && !e.sensible && !esPesado(e.ejecuciones.at(-1)?.modelo)) fallar(`${modelo} es solo el último recurso; continúa con otro modelo.`);
   const f = e.correcciones ? `.link/correccion-${e.correcciones}.md` : '.link/encargo.md';
   await trabajar(x, 'continuacion', modelo, `El trabajo quedó interrumpido. Lee ${f}, revisa qué ya está hecho en los archivos y completa lo que falte. Termina con el informe final.`);
 }
@@ -508,13 +514,14 @@ function revisar(o) {
   if (claves.length) console.log(`\nPosibles claves (sin mostrar el valor):\n- ${claves.join('\n- ')}`);
   if (pruebas.length) console.log(`\nPruebas existentes modificadas, revisa que no se hayan debilitado:\n- ${pruebas.join('\n- ')}`);
   if (principalCambio) console.log('\nAVISO: la carpeta principal cambió durante el encargo. Puede haber sido el usuario; compruébalo.');
-  console.log(`\nBloqueos automáticos: ${bloqueos.join('; ') || 'ninguno'}\nDiff completo: ${path.join(d, 'cambios.diff')}\nFalta leer el diff contra los criterios del encargo. Correcciones usadas: ${e.correcciones}/${MAX_CORRECCIONES}`);
+  console.log(`\nBloqueos automáticos: ${bloqueos.join('; ') || 'ninguno'}\nDiff completo: ${path.join(d, 'cambios.diff')}\nFalta leer el diff contra los criterios del encargo. Correcciones por fallos de Gemini: ${fallosDeGemini(e)}${e.correccionesUsuario?.length ? ` (y ${e.correccionesUsuario.length} pedidas por el usuario)` : ''}`);
 }
 
 function tomar(o) {
   const { e, guardar } = ubicar(pedir(o, 'encargo'));
   exigirEstado(e, 'revisado');
-  if (e.correcciones < MAX_CORRECCIONES) fallar(`Gemini todavía tiene ${MAX_CORRECCIONES - e.correcciones} corrección(es). Claude solo entra cuando se agotan.`);
+  const falta = revisarTomar(e, o['sin-ultimo'] === undefined ? null : pedir(o, 'sin-ultimo'));
+  if (falta) fallar(falta);
   const motivo = pedir(o, 'motivo');
   e.revisiones.at(-1).veredicto = 'rechazado';
   e.estado = 'claude'; e.resueltoPor = 'claude'; e.motivoClaude = motivo;
@@ -938,9 +945,10 @@ const AYUDA = `Comandos de Link
   encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] [--sensible] --modelo --instrucciones archivo.md [--instalar]
   clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]...  (no altera su sesión)
   revisar    --encargo
-  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario]   (máximo ${MAX_CORRECCIONES})
+  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario] [--avanza "qué falta"]
+             (2 por fallos, una 3.ª con --avanza y un último intento con --modelo gemini-4-carbon-high)
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
-  tomar      --encargo --motivo                                  (Claude, tras ${MAX_CORRECCIONES} correcciones)
+  tomar      --encargo --motivo [--sin-ultimo motivo]            (Claude, tras las correcciones y el último intento)
   aprobar    --encargo --mensaje [--pese-a motivo]
   integrar   --encargo                                           (solo con permiso del usuario)
   descartar  --encargo --motivo

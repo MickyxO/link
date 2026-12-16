@@ -601,7 +601,7 @@ describe('mensaje automático de Link', () => {
     const bitacora = { fecha: '2026-12-15T01:59:00.000Z', mensaje: 'Hola', enfoque: 'Otro' };
 
     assert.deepEqual(mensajeDeLink([encargo], proyectos, bitacora, ahoraMs), {
-      mensaje: 'Encontré detalles en «Interfaz del panel» y Gemini los está corrigiendo en Link (corrección 1 de 2).',
+      mensaje: 'Encontré detalles en «Interfaz del panel» y Gemini los está corrigiendo en Link (corrección 1).',
       enfoque: 'Link · Interfaz del panel',
       fecha: '2026-12-15T00:12:00.000Z',
       automatico: true,
@@ -676,7 +676,7 @@ describe('mensaje automático de Link', () => {
           revisiones: [{ n: 2, fecha: '2026-12-15T00:40:00.000Z' }],
         },
         esperado: {
-          mensaje: 'Gemini no logró «Cinco» en dos correcciones. Lo estoy terminando yo.',
+          mensaje: 'Gemini no logró «Cinco» con sus correcciones. Lo estoy terminando yo.',
           enfoque: 'Link · Cinco',
           fecha: '2026-12-15T00:40:00.000Z',
           automatico: true,

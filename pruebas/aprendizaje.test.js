@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
+import { MODELO_INICIAL, revisarCorreccion, revisarTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
 
 const ALTO = 'gemini-4-neon-high';
 const MEDIO = 'gemini-4-neon-medium';
@@ -33,16 +33,57 @@ describe('aprendizaje del modelo más ligero', () => {
     assert.deepEqual(ver([...dosFallos, ...varios(5, ALTO)]), [ALTO, MEDIO]);
   });
 
-  it('sube con 2 jobs corregidos de los últimos 4, o de inmediato si agotó las correcciones o lo terminó Claude', () => {
+  it('sube con 2 jobs corregidos de los últimos 4, o de inmediato si necesitó 2 correcciones o lo terminó Claude', () => {
+    const BAJO = 'gemini-4-hydrogen-high';
+    const sube = (...l) => recomendarModelo('interfaz', l.map((e) => ({ ...e, tipo: 'interfaz' })), { nivel: 'normal' }).modelo;
+    const J = (bien = true, mas = {}) => cerrar(MEDIO, bien, mas);
+    assert.equal(sube(J(false)), MEDIO);
+    assert.equal(sube(J(false), J(), J(), J(false)), ALTO);
+    assert.equal(sube(J(false), J(), J(), J(), J(false)), MEDIO);
+    assert.equal(sube(J(false, { correcciones: 2 })), ALTO);
+    assert.equal(sube(J(true, { resueltoPor: 'claude' })), ALTO);
+    assert.equal(sube(J(), J(), J(), cerrar(BAJO, false)), MEDIO);
+    // Un job ya en marcha con el modelo recién descartado no lo vuelve a proponer.
+    const r = recomendarModelo('interfaz', [J(false), J(), J(false), J(false), cerrar(ALTO)].map((e) => ({ ...e, tipo: 'interfaz' })));
+    assert.deepEqual([r.modelo, r.probar], [ALTO, null]);
+  });
+
+  it('nunca sube a Carbon, ni por fallos, ni porque el área empezó con él, ni por costo', () => {
     const CARBON = 'gemini-4-carbon-high';
-    assert.deepEqual(ver([cerrar(ALTO, false)]), [ALTO, null]);
-    assert.equal(ver([cerrar(ALTO, false), ...varios(2, ALTO), cerrar(ALTO, false)])[0], CARBON);
-    assert.equal(ver([cerrar(ALTO, false), ...varios(3, ALTO), cerrar(ALTO, false)])[0], ALTO);
-    assert.equal(ver([cerrar(ALTO, false, { correcciones: 2 })])[0], CARBON);
-    assert.equal(ver([cerrar(ALTO, true, { resueltoPor: 'claude' })])[0], CARBON);
-    assert.deepEqual(ver([...varios(2, ALTO, false), ...varios(4, CARBON, false)]), [CARBON, null]);
-    // Caso real: un job ya en marcha con el modelo recién descartado no lo vuelve a proponer.
-    assert.deepEqual(ver([cerrar(ALTO, false), cerrar(ALTO), ...varios(2, ALTO, false), cerrar(CARBON)]), [CARBON, null]);
+    const r = recomendarModelo('codigo', varios(6, ALTO, false, { correcciones: 3 }));
+    assert.equal(r.modelo, ALTO);
+    assert.equal(r.probar, null, 'si el actual falla, no se prueba uno más ligero');
+    assert.match(r.motivo, /último recurso/);
+    assert.equal(recomendarModelo('error', varios(6, CARBON, true, { tipo: 'error', area: 'web' }), { area: 'web' }).modelo, ALTO);
+    for (const tipo of Object.keys(MODELO_INICIAL)) for (const nivel of ['sencillo', 'normal']) {
+      for (const l of [[], varios(6, CARBON, true, { tipo, nivel }), varios(6, ALTO, false, { tipo, nivel })]) {
+        const x = recomendarModelo(tipo, l, { nivel });
+        assert.ok(!/carbon/.test(`${x.modelo} ${x.probar}`), `${tipo} ${nivel}`);
+      }
+    }
+  });
+
+  it('orden de las correcciones: 2, una tercera si avanza, un último intento con Carbon y Claude', () => {
+    const CARBON = 'gemini-4-carbon-high';
+    const paso = (e, o) => { const r = revisarCorreccion(e, { modelo: ALTO, ...o }); return r.error ? 'error' : r.ultimo ? 'ultimo' : 'ok'; };
+    const con = (correcciones, mas) => ({ correcciones, ...mas });
+    assert.deepEqual([0, 1, 2, 3].map((n) => paso(con(n))), ['ok', 'ok', 'error', 'error']);
+    assert.deepEqual([2, 3].map((n) => paso(con(n), { avanza: 'un texto' })), ['ok', 'error']);
+    assert.deepEqual([0, 1, 2, 3].map((n) => paso(con(n), { modelo: CARBON })), ['error', 'error', 'ultimo', 'ultimo']);
+    assert.equal(paso(con(3, { ultimoIntento: 3 }), { modelo: CARBON }), 'error');
+    // Lo que pide el usuario no gasta el límite, pero tampoco abre la puerta a Carbon.
+    assert.equal(paso(con(3), { por: 'usuario' }), 'ok');
+    assert.equal(paso(con(3), { por: 'usuario', modelo: CARBON }), 'error');
+    assert.equal(paso(con(3, { correccionesUsuario: [2, 3] })), 'ok');
+    // En lo sensible Carbon es el modelo normal.
+    assert.deepEqual([0, 1, 2].map((n) => paso(con(n, { sensible: true }), { modelo: CARBON })), ['ok', 'ok', 'error']);
+
+    assert.match(revisarTomar(con(1)), /todavía tiene 1/);
+    assert.match(revisarTomar(con(2)), /último intento/);
+    assert.equal(revisarTomar(con(2), 'sin cuota'), null);
+    assert.equal(revisarTomar(con(3, { ultimoIntento: 3 })), null);
+    assert.equal(revisarTomar(con(2, { sensible: true })), null);
+    assert.match(revisarTomar(con(2, { correccionesUsuario: [1] })), /todavía tiene 1/);
   });
 
   it('una corrección pedida por el usuario no cuenta como fallo de Gemini', () => {
@@ -149,7 +190,7 @@ describe('lecciones vigentes', () => {
 });
 
 describe('aprendizaje por área y nivel y filtro combinado de lecciones', async () => {
-  const { AREAS, NIVELES, MODELO_INICIAL, MODELO_SENCILLO } = await import('../scripts/aprendizaje.mjs');
+  const { AREAS, NIVELES, MODELO_SENCILLO } = await import('../scripts/aprendizaje.mjs');
 
   it('exporta AREAS, NIVELES y MODELO_SENCILLO y mantiene separado el nivel sencillo del normal', () => {
     assert.deepEqual(AREAS, ['node', 'web', 'movil', 'datos', 'general']);
@@ -160,7 +201,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
       interfaz: 'gemini-4-hydrogen-high',
       codigo: 'gemini-4-neon-medium',
       error: 'gemini-4-neon-medium',
-      funcionalidad: 'gemini-4-carbon-high',
+      funcionalidad: 'gemini-4-neon-high',
     });
     assert.equal(recomendarModelo('codigo', [], { nivel: 'inventado' }), null);
 
@@ -210,7 +251,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
 
   it('área con datos usa solo los suyos y arranca en el modeloInicial del primero', () => {
     const historia = [
-      // En general / web falló neon-high dos veces y subió a carbon-high.
+      // En general / web falló neon-high dos veces: es el tope, no sube a Carbon.
       ...varios(2, ALTO, false),
       ...varios(2, ALTO, false, { area: 'web', nivel: 'normal' }),
       // En node se empezó directamente con neon-medium y acertó 3 veces seguidas.
@@ -218,7 +259,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     ];
 
     const rWeb = recomendarModelo('codigo', historia, { area: 'web', nivel: 'normal' });
-    assert.equal(rWeb.modelo, 'gemini-4-carbon-high');
+    assert.equal(rWeb.modelo, ALTO);
 
     const rNode = recomendarModelo('codigo', historia, { area: 'node', nivel: 'normal' });
     assert.equal(rNode.area, 'node');
@@ -231,7 +272,7 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     const raro = [cerrar('modelo-externo', true, { area: 'datos', nivel: 'sencillo' })];
     const rDatos = recomendarModelo('error', raro, { area: 'datos', nivel: 'sencillo' });
     assert.equal(rDatos.modelo, MODELO_SENCILLO.error);
-    assert.equal(MODELO_INICIAL.error, 'gemini-4-carbon-high');
+    assert.equal(MODELO_INICIAL.error, ALTO);
   });
 
   it('filtra lecciones por tipo y área combinados, respetando general y sin etiquetas', () => {

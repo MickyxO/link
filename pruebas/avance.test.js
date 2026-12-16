@@ -378,7 +378,7 @@ describe('avance en interfaz, rutas y textos de jobs', () => {
       },
     }, { vivo: true });
 
-    assert.equal(corr.frase, 'Gemini (gemini-4-carbon-high) está corrigiendo ahora mismo (corrección 1 de 2); lleva 35 s.');
+    assert.equal(corr.frase, 'Gemini (gemini-4-carbon-high) está corrigiendo ahora mismo (corrección 1); lleva 35 s.');
     assert.equal(corr.segundosIntento, 35);
     assert.equal(corr.segundos, 95);
 

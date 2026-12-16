@@ -605,7 +605,7 @@ function textoDeEncargo(e, vivo, proyectos) {
 
   if (vivo) {
     return correcciones > 0
-      ? `Encontré detalles en «${titulo}» y Gemini los está corrigiendo en ${proyectoNombre} (corrección ${correcciones} de 2).`
+      ? `Encontré detalles en «${titulo}» y Gemini los está corrigiendo en ${proyectoNombre} (corrección ${correcciones}).`
       : `Gemini está programando «${titulo}» en ${proyectoNombre} con ${modelo}. Cuando termine, lo reviso.`;
   }
 
@@ -620,7 +620,7 @@ function textoDeEncargo(e, vivo, proyectos) {
     case 'trabajando':
       return `«${titulo}» se detuvo a la mitad en ${proyectoNombre}. Se puede continuar desde donde quedó.`;
     case 'claude':
-      return `Gemini no logró «${titulo}» en dos correcciones. Lo estoy terminando yo.`;
+      return `Gemini no logró «${titulo}» con sus correcciones. Lo estoy terminando yo.`;
     case 'aprobado':
       return `Terminé de revisar «${titulo}» en ${proyectoNombre} y quedó aprobado. Solo falta tu sí para pasarlo a tu proyecto.`;
     case 'integrado': {

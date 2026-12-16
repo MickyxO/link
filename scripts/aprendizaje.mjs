@@ -5,7 +5,7 @@
 export const ESCALERA = [
   'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high',
   'gemini-4-neon-low', 'gemini-4-neon-medium', 'gemini-4-neon-high',
-  'gemini-4-carbon-high', 'gemini-pro-orchestrator-neon',
+  'gemini-pro-orchestrator-neon',
 ];
 
 // Punto de partida de cada tipo mientras no haya resultados medidos.
@@ -14,7 +14,7 @@ export const MODELO_INICIAL = {
   pruebas: 'gemini-4-hydrogen-high',
   interfaz: 'gemini-4-neon-medium',
   codigo: 'gemini-4-neon-high',
-  error: 'gemini-4-carbon-high',
+  error: 'gemini-4-neon-high',
   funcionalidad: 'gemini-pro-orchestrator-neon',
 };
 
@@ -31,16 +31,20 @@ export const MODELO_SENCILLO = {
   interfaz: 'gemini-4-hydrogen-high',
   codigo: 'gemini-4-neon-medium',
   error: 'gemini-4-neon-medium',
-  funcionalidad: 'gemini-4-carbon-high',
+  funcionalidad: 'gemini-4-neon-high',
 };
 
 // Lo sensible de seguridad (inicio de sesión, contraseñas, claves, vulnerabilidades) no se usa para ahorrar.
 export const MODELO_SENSIBLE = 'gemini-4-carbon-high';
-export const sirveParaSensible = (modelo) => ESCALERA.indexOf(modelo) >= ESCALERA.indexOf(MODELO_SENSIBLE);
+// Carbon gasta varias veces más cuota por token: no está en la escalera ni se llega a él por fallos.
+// Solo se usa en lo sensible y como último intento de un job.
+export const esPesado = (modelo) => /carbon/.test(String(modelo));
+export const sirveParaSensible = (modelo) => esPesado(modelo) || modelo === ESCALERA.at(-1);
 
 const VENTANA = 4; // se miran los últimos jobs de cada modelo...
 const FALLOS_PARA_SUBIR = 2; // ...y con esta cantidad de jobs corregidos se sube un escalón
 const CORRECCIONES_AGOTADAS = 2;
+const MAX_SI_AVANZA = 3;
 const JOBS_PARA_PROBAR = 3;
 const JOBS_PARA_COMPARAR = 5;
 const ESPERA_TRAS_FALLO = 5;
@@ -52,6 +56,33 @@ const cerrado = (e) => ['aprobado', 'integrado'].includes(e.estado);
 export const fallosDeGemini = (e) => Math.max(0, (e.correcciones || 0) - new Set(e.correccionesUsuario || []).size);
 export const aLaPrimera = (e) => !fallosDeGemini(e) && e.resueltoPor !== 'claude';
 const grave = (e) => e.resueltoPor === 'claude' || fallosDeGemini(e) >= CORRECCIONES_AGOTADAS;
+
+// Qué corrección toca. Devuelve { error } o { ultimo }, que marca el intento final con el modelo pesado.
+// Lo que pide el usuario no gasta el límite: 2 correcciones por fallos, una tercera si va avanzando y un último
+// intento con Carbon antes de que lo termine Claude.
+export function revisarCorreccion(e, { por = 'gemini', modelo, avanza = null }) {
+  const pesado = esPesado(modelo) && !e.sensible;
+  if (por === 'usuario') return pesado ? { error: `${modelo} es solo el último recurso; un cambio pedido por el usuario va con un modelo normal.` } : { ultimo: false };
+  const fallos = fallosDeGemini(e);
+  if (e.ultimoIntento) return { error: 'Ya se usó el último intento. Ahora le toca a Claude: tomar.' };
+  if (pesado) {
+    return fallos < CORRECCIONES_AGOTADAS
+      ? { error: `${modelo} es solo el último recurso: antes van ${CORRECCIONES_AGOTADAS} correcciones con un modelo normal (lleva ${fallos}).` }
+      : { ultimo: true };
+  }
+  const salida = e.sensible ? 'tomar' : `un último intento con --modelo ${MODELO_SENSIBLE}`;
+  if (fallos >= MAX_SI_AVANZA) return { error: `Ya se usaron las ${MAX_SI_AVANZA} correcciones. Sigue: ${salida}.` };
+  if (fallos >= CORRECCIONES_AGOTADAS && !avanza) return { error: `Ya van ${fallos} correcciones. Si la última resolvió la mayoría y falta algo pequeño, repite con --avanza "qué falta". Si no avanza: ${salida}.` };
+  return { ultimo: false };
+}
+
+// Claude entra cuando Gemini agotó sus correcciones y el último intento, o si ese intento no se puede hacer.
+export function revisarTomar(e, sinUltimo = null) {
+  const fallos = fallosDeGemini(e);
+  if (fallos < CORRECCIONES_AGOTADAS) return `Gemini todavía tiene ${CORRECCIONES_AGOTADAS - fallos} corrección(es). Claude solo entra cuando se agotan.`;
+  if (e.ultimoIntento || e.sensible || sinUltimo) return null;
+  return `Falta el último intento: corregir --modelo ${MODELO_SENSIBLE}. Si no se puede (por ejemplo, no queda cuota), usa --sin-ultimo "motivo".`;
+}
 
 // Si el encargo se continuó con otro modelo (por cuota, por ejemplo), su resultado no dice nada del inicial.
 const cambioDeModelo = (e) => (e.ejecuciones || []).some((r) => !String(r.clase || '').startsWith('correccion') && r.modelo && r.modelo !== e.modeloInicial);
@@ -124,7 +155,7 @@ const ahorro = (c) => (c.razon >= 1 ? 'no gasta muchos más tokens, que además 
 const corregidos = (l) => l.filter((e) => !aLaPrimera(e)).length;
 const noAlcanza = (l) => Boolean(l.length && grave(l.at(-1))) || corregidos(l.slice(-VENTANA)) >= FALLOS_PARA_SUBIR;
 function explicarFallo(modelo, l) {
-  if (grave(l.at(-1))) return `${corto(modelo)} ${l.at(-1).resueltoPor === 'claude' ? 'no pudo terminar un job y lo acabó Claude' : 'agotó sus 2 correcciones en un job'}`;
+  if (grave(l.at(-1))) return `${corto(modelo)} ${l.at(-1).resueltoPor === 'claude' ? 'no pudo terminar un job y lo acabó Claude' : 'necesitó 2 correcciones o más en un mismo job'}`;
   const v = l.slice(-VENTANA);
   return `${corto(modelo)} necesitó correcciones en ${corregidos(v) === v.length ? `sus últimos ${v.length} jobs` : `${corregidos(v)} de sus últimos ${v.length} jobs`}`;
 }
@@ -146,12 +177,12 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
     .filter((e) => e.tipo === tipo && (e.nivel || 'normal') === nivel && !e.sensible && cerrado(e) && !cambioDeModelo(e))
     .sort((a, b) => String(a.cerrado || a.creado || '').localeCompare(String(b.cerrado || b.creado || '')));
   const propios = areaPedida ? delNivel.filter((e) => e.area === areaPedida) : null;
-  const sinPropios = Boolean(areaPedida && !propios.length);
+  const sinPropios = Boolean(areaPedida && !propios.some((e) => ESCALERA.includes(e.modeloInicial)));
   const historia = !areaPedida || sinPropios ? delNivel : propios;
 
   // Un área empieza donde empezó su primer job; lo sencillo, nunca más arriba de su punto de partida.
   let i = ESCALERA.indexOf(partida);
-  const primero = ESCALERA.indexOf(propios?.[0]?.modeloInicial);
+  const primero = ESCALERA.indexOf(propios?.find((e) => ESCALERA.includes(e.modeloInicial))?.modeloInicial);
   if (primero >= 0 && (nivel !== 'sencillo' || primero < i)) i = primero;
   // Orchestrator no es el siguiente paso de un modelo normal: solo se usa si es el inicial del tipo.
   const tope = Math.max(ESCALERA.indexOf(partida), ESCALERA.length - 2);
@@ -169,11 +200,13 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
     i = destino;
   };
 
+  const tocaProbar = () => usados >= meta && !noAlcanza(vigentes[ESCALERA[i]] || []);
+
   for (const e of historia) {
     const m = e.modeloInicial;
     (todos[m] ||= []).push(e);
     // Un job con el más ligero solo es prueba si ya tocaba probarlo: si no, recién descartado volvería por un job suelto.
-    if (i > 0 && m === ESCALERA[i - 1] && !vigentes[m]?.length && usados < meta) continue;
+    if (i > 0 && m === ESCALERA[i - 1] && !vigentes[m]?.length && !tocaProbar()) continue;
     const l = (vigentes[m] ||= []);
     l.push(e);
     if (m === ESCALERA[i]) {
@@ -201,11 +234,11 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
 
   const ligero = modelo === ESCALERA[i] && i > 0 ? ESCALERA[i - 1] : null;
   const enPrueba = ligero && vigentes[ligero]?.length && vigentes[ligero].length < JOBS_PARA_COMPARAR;
-  const probar = ligero && (enPrueba || usados >= meta) ? ligero : null;
+  const probar = ligero && (enPrueba || tocaProbar()) ? ligero : null;
   const l = (vigentes[modelo] || []).slice(-VENTANA);
   const malos = corregidos(l);
   const desempeno = !l.length ? null
-    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no hay un modelo más fuerte`
+    : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero no se sube más: carbon-high es solo el último recurso`
       : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
         : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
   const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';

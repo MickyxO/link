@@ -87,7 +87,7 @@ export function resumirUltimoEncargo(d, { vivo = false, avance = undefined } = {
   let frasePrefijo = null;
   if (estaVivo) {
     frasePrefijo = numCorreccion > 0
-      ? `Gemini (${modelo}) está corrigiendo ahora mismo (corrección ${numCorreccion} de 2); lleva `
+      ? `Gemini (${modelo}) está corrigiendo ahora mismo (corrección ${numCorreccion}); lleva `
       : `Gemini (${modelo}) está programando ahora mismo; lleva `;
     frase = `${frasePrefijo}${formatearDuracion(segundosIntento)}.`;
   } else if (d.estado === 'interrumpido' || d.estado === 'trabajando') {

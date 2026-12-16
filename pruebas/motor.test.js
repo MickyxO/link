@@ -391,6 +391,9 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const debil = correr('encargar', '--proyecto', 'demo', '--titulo', 'Sensible', '--tipo', 'codigo', '--area', 'node', '--sensible', '--modelo', 'gemini-4-neon-high', '--instrucciones', fInstr);
     assert.equal(debil.status, 1);
     assert.match(debil.stderr, /modelo debe ser fuerte/);
+    const caro = correr('encargar', '--proyecto', 'demo', '--titulo', 'Caro', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-carbon-high', '--instrucciones', fInstr);
+    assert.equal(caro.status, 1);
+    assert.match(caro.stderr, /último intento/);
     assert.deepEqual(fs.readdirSync(dEncargos), []);
 
     // Con --area válida (nivel por defecto normal) y con --nivel sencillo se guardan en encargo.json.
