@@ -277,15 +277,34 @@ describe('POST /api/claude/limites', () => {
       },
     });
     const puerto = await instancia.iniciar();
+    const ventanas = [{ nombre: '5-hour limit', usado: 11, reinicia: '2026-12-15T23:10:00.000Z' }];
+    let p1;
+    let p2;
     try {
-      const p1 = peticion({ puerto, cabeceras: { 'X-Link': '1' } });
-      const p2 = peticion({ puerto, cabeceras: { 'X-Link': '1' } });
-      // Espera a que ambos pedidos hayan entrado al servidor.
-      await new Promise((r) => setTimeout(r, 30));
+      const dosPedidos = new Promise((resolve, reject) => {
+        let recibidos = 0;
+        const tope = setTimeout(() => {
+          instancia.server.off('request', alRecibir);
+          reject(new Error(`Solo llegaron ${recibidos} de 2 pedidos en 5 s`));
+        }, 5000);
+        const alRecibir = () => {
+          recibidos++;
+          if (recibidos === 2) {
+            clearTimeout(tope);
+            instancia.server.off('request', alRecibir);
+            setImmediate(resolve);
+          }
+        };
+        instancia.server.on('request', alRecibir);
+      });
+
+      p1 = peticion({ puerto, cabeceras: { 'X-Link': '1' } });
+      p2 = peticion({ puerto, cabeceras: { 'X-Link': '1' } });
+      await dosPedidos;
       assert.equal(llamadas, 1);
 
-      const ventanas = [{ nombre: '5-hour limit', usado: 11, reinicia: '2026-12-15T23:10:00.000Z' }];
       resolver({ visto: '2026-12-15T18:20:00.000Z', ventanas });
+      resolver = null;
 
       const [r1, r2] = await Promise.all([p1, p2]);
       assert.equal(llamadas, 1);
@@ -293,6 +312,8 @@ describe('POST /api/claude/limites', () => {
       assert.equal(r2.status, 200);
       assert.deepEqual(r1.json, r2.json);
     } finally {
+      if (resolver) resolver({ visto: '2026-12-15T18:20:00.000Z', ventanas });
+      await Promise.allSettled([p1, p2]);
       await instancia.cerrar();
     }
   });
