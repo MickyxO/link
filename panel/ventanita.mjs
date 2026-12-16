@@ -6,15 +6,16 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rutaCasa, leerJson, guardarJson } from '../scripts/datos.mjs';
 import { formatearDuracion } from './web/avance.js';
-import { ANCHO_ASOMADO, ALTO_ASOMADO, ESTADOS_ASOMADO, cuadroAsomado } from './web/asomado.js';
+import { ANCHO, ALTO, ESTADOS, cuadro } from './web/personaje.js';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const DIR_RAIZ = path.resolve(DIR_PANEL, '..');
 const FUENTE_CS = path.join(DIR_RAIZ, 'ventanita', 'Ventanita.cs');
-const FUENTE_ASOMADO = path.join(DIR_PANEL, 'web', 'asomado.js');
+const FUENTE_PERSONAJE = path.join(DIR_PANEL, 'web', 'personaje.js');
 const FUENTE_LETRA = path.join(DIR_RAIZ, 'ventanita', 'jersey-10.ttf');
 const FUENTE_OFL = path.join(DIR_RAIZ, 'ventanita', 'OFL.txt');
-const BYTES_CUADRO = ANCHO_ASOMADO * ALTO_ASOMADO; // 92 * 40 = 3680
+const BYTES_CUADRO = (ANCHO * ALTO) / 2; // 184 * 120 / 2 = 11040 (2 píxeles por byte)
+const FORMATO_CUADROS = `personaje:${ANCHO}x${ALTO}:4bpp`;
 
 const VARS_ENTORNO_WIN = [
   'SystemRoot',
@@ -105,11 +106,11 @@ function copiarSiCambio(origen, destino) {
   fs.copyFileSync(origen, destino);
 }
 
-function cuadrosActualizados(dirCuadros, hashAsomado) {
+function cuadrosActualizados(dirCuadros, hashCuadros) {
   const fHash = path.join(dirCuadros, 'hash.txt');
   if (!fs.existsSync(fHash)) return false;
-  if (fs.readFileSync(fHash, 'utf8').trim() !== hashAsomado) return false;
-  for (const [id, info] of Object.entries(ESTADOS_ASOMADO)) {
+  if (fs.readFileSync(fHash, 'utf8').trim() !== hashCuadros) return false;
+  for (const [id, info] of Object.entries(ESTADOS)) {
     const f = path.join(dirCuadros, `${id}.bin`);
     if (!fs.existsSync(f)) return false;
     if (fs.statSync(f).size !== info.n * BYTES_CUADRO) return false;
@@ -117,17 +118,21 @@ function cuadrosActualizados(dirCuadros, hashAsomado) {
   return true;
 }
 
-function generarCuadros(dirCuadros, hashAsomado) {
+function generarCuadros(dirCuadros, hashCuadros) {
   fs.mkdirSync(dirCuadros, { recursive: true });
-  for (const [id, info] of Object.entries(ESTADOS_ASOMADO)) {
+  for (const [id, info] of Object.entries(ESTADOS)) {
     const buf = Buffer.allocUnsafe(info.n * BYTES_CUADRO);
     for (let f = 0; f < info.n; f++) {
-      const c = cuadroAsomado(id, f);
-      buf.set(c, f * BYTES_CUADRO);
+      const c = cuadro(id, f);
+      const base = f * BYTES_CUADRO;
+      for (let i = 0; i < BYTES_CUADRO; i++) {
+        const p = i * 2;
+        buf[base + i] = ((c[p] & 0x0f) << 4) | (c[p + 1] & 0x0f);
+      }
     }
     fs.writeFileSync(path.join(dirCuadros, `${id}.bin`), buf);
   }
-  fs.writeFileSync(path.join(dirCuadros, 'hash.txt'), `${hashAsomado}\n`, 'utf8');
+  fs.writeFileSync(path.join(dirCuadros, 'hash.txt'), `${hashCuadros}\n`, 'utf8');
 }
 
 export function prepararVentanita({ casa = rutaCasa() } = {}) {
@@ -184,10 +189,16 @@ export function prepararVentanita({ casa = rutaCasa() } = {}) {
       }
     }
 
-    const hashAsomado = crypto.createHash('sha256').update(fs.readFileSync(FUENTE_ASOMADO)).digest('hex').slice(0, 12);
+    const hashCuadros = crypto
+      .createHash('sha256')
+      .update(FORMATO_CUADROS)
+      .update('\n')
+      .update(fs.readFileSync(FUENTE_PERSONAJE))
+      .digest('hex')
+      .slice(0, 12);
     const dirCuadros = path.join(dir, 'cuadros');
-    if (!cuadrosActualizados(dirCuadros, hashAsomado)) {
-      generarCuadros(dirCuadros, hashAsomado);
+    if (!cuadrosActualizados(dirCuadros, hashCuadros)) {
+      generarCuadros(dirCuadros, hashCuadros);
     }
 
     copiarSiCambio(FUENTE_LETRA, path.join(dir, 'jersey-10.ttf'));

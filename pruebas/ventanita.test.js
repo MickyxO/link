@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { datosVentanita, prepararVentanita, entornoVentanita, rutaCsc } from '../panel/ventanita.mjs';
 import { crearServidor, mensajeDeLink } from '../panel/servidor.mjs';
-import { ESTADOS_ASOMADO } from '../panel/web/asomado.js';
+import { ANCHO, ALTO, ESTADOS, cuadro } from '../panel/web/personaje.js';
 
 const DIR_PRUEBAS = path.dirname(fileURLToPath(import.meta.url));
 const LINK_SCRIPT = path.resolve(DIR_PRUEBAS, '..', 'scripts', 'link.mjs');
@@ -243,17 +243,31 @@ test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda
 
   const mtime1 = fs.statSync(r1.exe).mtimeMs;
 
-  // Verifica los 10 archivos de cuadros con tamaño múltiplo de 3680
+  // Verifica los 10 archivos de cuadros con tamaño n * 11040 (2 píxeles por byte)
+  const bytesCuadro = (ANCHO * ALTO) / 2;
+  assert.equal(bytesCuadro, 11040);
   const dirCuadros = path.join(r1.recursos, 'cuadros');
-  const ids = Object.keys(ESTADOS_ASOMADO);
+  const ids = Object.keys(ESTADOS);
   assert.equal(ids.length, 10);
   for (const id of ids) {
     const f = path.join(dirCuadros, `${id}.bin`);
     assert.ok(fs.existsSync(f), `Falta ${id}.bin`);
     const tam = fs.statSync(f).size;
-    assert.ok(tam > 0 && tam % 3680 === 0, `${id}.bin tamaño inválido: ${tam}`);
-    assert.equal(tam, ESTADOS_ASOMADO[id].n * 3680);
+    assert.ok(tam > 0 && tam % bytesCuadro === 0, `${id}.bin tamaño inválido: ${tam}`);
+    assert.equal(tam, ESTADOS[id].n * bytesCuadro);
   }
+
+  // Al desempacar un cuadro de trabajando sale igual que cuadro('trabajando', f)
+  const fPrueba = 20 % ESTADOS.trabajando.n;
+  const binTrabajando = fs.readFileSync(path.join(dirCuadros, 'trabajando.bin'));
+  const desempacado = new Uint8Array(ANCHO * ALTO);
+  const base = fPrueba * bytesCuadro;
+  for (let i = 0; i < bytesCuadro; i++) {
+    const b = binTrabajando[base + i];
+    desempacado[i * 2] = b >> 4;
+    desempacado[i * 2 + 1] = b & 0x0f;
+  }
+  assert.deepEqual(desempacado, cuadro('trabajando', fPrueba));
 
   // La segunda vez no recompila
   const r2 = prepararVentanita({ casa: tmpCasa });
@@ -261,7 +275,7 @@ test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda
   assert.equal(r2.exe, r1.exe);
   assert.equal(fs.statSync(r2.exe).mtimeMs, mtime1);
 
-  // --captura con título y detalle largos produce un PNG válido de >= 340 px de ancho
+  // --captura con título y detalle largos produce un PNG válido de 260 px de ancho
   const fDatos = path.join(tmpCasa, 'datos.json');
   const fPng = path.join(tmpCasa, 'captura.png');
   fs.writeFileSync(fDatos, JSON.stringify({
@@ -287,8 +301,8 @@ test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda
   assert.equal(png.toString('ascii', 12, 16), 'IHDR');
   const ancho = png.readUInt32BE(16);
   const alto = png.readUInt32BE(20);
-  assert.ok(ancho >= 340, `Ancho esperado >= 340, obtenido ${ancho}`);
-  assert.ok(alto > 140, `Alto esperado > 140, obtenido ${alto}`);
+  assert.equal(ancho, 260, `Ancho esperado 260, obtenido ${ancho}`);
+  assert.ok(alto > 200, `Alto esperado > 200, obtenido ${alto}`);
 });
 
 test('ventanita --ajustar mantiene la ventana dentro del área de trabajo', { skip: !hayCsc }, (t) => {

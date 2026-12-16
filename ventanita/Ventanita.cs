@@ -1,5 +1,5 @@
 // Ventanita nativa de Link en Windows (WPF, C# 5 / .NET Framework 4.8).
-// Muestra a Link asomado y el estado actual cuando se minimiza la terminal.
+// Muestra a Link de cuerpo entero y el estado actual cuando se minimiza la terminal.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -212,12 +212,12 @@ namespace LinkVentanita
 
     internal sealed class RepositorioCuadros
     {
-        public const int Ancho = 92;
-        public const int Alto = 40;
-        public const int BytesPorCuadro = Ancho * Alto;
+        public const int Ancho = 184;
+        public const int Alto = 120;
+        public const int PixelesPorCuadro = Ancho * Alto;
+        public const int BytesPorCuadro = PixelesPorCuadro / 2;
 
         private readonly string carpetaCuadros;
-        private readonly Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
         public RepositorioCuadros(string carpetaRecursos)
         {
@@ -239,10 +239,7 @@ namespace LinkVentanita
         private byte[] CargarUno(string nombre)
         {
             if (string.IsNullOrEmpty(nombre)) return null;
-            byte[] enCache;
-            if (cache.TryGetValue(nombre, out enCache)) return enCache;
 
-            byte[] cargado = null;
             try
             {
                 string ruta = System.IO.Path.Combine(carpetaCuadros, nombre + ".bin");
@@ -251,16 +248,15 @@ namespace LinkVentanita
                     byte[] bytes = File.ReadAllBytes(ruta);
                     if (bytes.Length >= BytesPorCuadro && (bytes.Length % BytesPorCuadro) == 0)
                     {
-                        cargado = bytes;
+                        return bytes;
                     }
                 }
             }
             catch
             {
-                cargado = null;
+                return null;
             }
-            cache[nombre] = cargado;
-            return cargado;
+            return null;
         }
 
         private static string LimpiarNombre(string nombre)
@@ -300,14 +296,17 @@ namespace LinkVentanita
         private readonly SolidColorBrush pincelTexto = CrearPincel(0xEE, 0xE0, 0xCB);
         private readonly SolidColorBrush pincelSec = CrearPincel(0xA8, 0xA1, 0x96);
 
+        public const double AnchoTarjeta = 260;
+
         private readonly RepositorioCuadros cuadros;
         private readonly WriteableBitmap bitmap;
-        private readonly byte[] pixelesBgra = new byte[RepositorioCuadros.BytesPorCuadro * 4];
+        private readonly byte[] pixelesBgra = new byte[RepositorioCuadros.PixelesPorCuadro * 4];
 
         public readonly Grid Raiz;
         public readonly Border Tarjeta;
         public readonly Border BotonCerrar;
         public readonly Image ImagenLink;
+        private readonly Border lineaSeparadora;
         private readonly TextBlock txtTitulo;
         private readonly TextBlock txtDetalle;
         private readonly TextBlock txtMeta;
@@ -327,16 +326,15 @@ namespace LinkVentanita
             FontFamily fuenteTitulo = CargarFuenteTitulo(carpetaRecursos, fuenteUi);
 
             Raiz = new Grid();
-            Raiz.Width = 340;
+            Raiz.Width = AnchoTarjeta;
             Raiz.Background = Brushes.Transparent;
             Raiz.SnapsToDevicePixels = true;
             Raiz.UseLayoutRounding = true;
 
             Tarjeta = new Border();
-            Tarjeta.Width = 340;
+            Tarjeta.Width = AnchoTarjeta;
             Tarjeta.HorizontalAlignment = HorizontalAlignment.Left;
             Tarjeta.VerticalAlignment = VerticalAlignment.Top;
-            Tarjeta.Margin = new Thickness(0, 66, 0, 0);
             Tarjeta.Background = pincelFondo;
             Tarjeta.BorderBrush = pincelBorde;
             Tarjeta.BorderThickness = new Thickness(2);
@@ -346,8 +344,25 @@ namespace LinkVentanita
 
             Grid interior = new Grid();
 
+            StackPanel contenido = new StackPanel();
+
+            ImagenLink = new Image();
+            ImagenLink.Width = RepositorioCuadros.Ancho;
+            ImagenLink.Height = RepositorioCuadros.Alto;
+            ImagenLink.HorizontalAlignment = HorizontalAlignment.Center;
+            ImagenLink.VerticalAlignment = VerticalAlignment.Top;
+            ImagenLink.Margin = new Thickness(0, 4, 0, 0);
+            ImagenLink.Stretch = Stretch.Fill;
+            ImagenLink.Source = bitmap;
+            RenderOptions.SetBitmapScalingMode(ImagenLink, BitmapScalingMode.NearestNeighbor);
+
+            lineaSeparadora = new Border();
+            lineaSeparadora.Height = 2;
+            lineaSeparadora.Background = pincelBorde;
+            lineaSeparadora.HorizontalAlignment = HorizontalAlignment.Stretch;
+
             StackPanel textos = new StackPanel();
-            textos.Margin = new Thickness(16, 20, 16, 14);
+            textos.Margin = new Thickness(14, 10, 14, 14);
 
             txtTitulo = new TextBlock();
             txtTitulo.FontFamily = fuenteTitulo;
@@ -356,7 +371,6 @@ namespace LinkVentanita
             txtTitulo.TextWrapping = TextWrapping.Wrap;
             txtTitulo.LineHeight = 26;
             txtTitulo.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-            txtTitulo.Margin = new Thickness(0, 0, 24, 0);
 
             txtDetalle = new TextBlock();
             txtDetalle.FontFamily = fuenteUi;
@@ -375,6 +389,10 @@ namespace LinkVentanita
             textos.Children.Add(txtTitulo);
             textos.Children.Add(txtDetalle);
             textos.Children.Add(txtMeta);
+
+            contenido.Children.Add(ImagenLink);
+            contenido.Children.Add(lineaSeparadora);
+            contenido.Children.Add(textos);
 
             BotonCerrar = new Border();
             BotonCerrar.Width = 28;
@@ -397,24 +415,11 @@ namespace LinkVentanita
             BotonCerrar.MouseEnter += delegate { iconoCerrar.Stroke = pincelTexto; };
             BotonCerrar.MouseLeave += delegate { iconoCerrar.Stroke = pincelSec; };
 
-            interior.Children.Add(textos);
+            interior.Children.Add(contenido);
             interior.Children.Add(BotonCerrar);
             Tarjeta.Child = interior;
 
-            ImagenLink = new Image();
-            ImagenLink.Width = 184;
-            ImagenLink.Height = 80;
-            ImagenLink.HorizontalAlignment = HorizontalAlignment.Left;
-            ImagenLink.VerticalAlignment = VerticalAlignment.Top;
-            ImagenLink.Margin = new Thickness(10, 0, 0, 0);
-            ImagenLink.Stretch = Stretch.Fill;
-            ImagenLink.Cursor = Cursors.Hand;
-            ImagenLink.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
-            ImagenLink.Source = bitmap;
-            RenderOptions.SetBitmapScalingMode(ImagenLink, BitmapScalingMode.NearestNeighbor);
-
             Raiz.Children.Add(Tarjeta);
-            Raiz.Children.Add(ImagenLink);
         }
 
         public void AplicarDatos(DatosEstado datos)
@@ -469,31 +474,47 @@ namespace LinkVentanita
         {
             if (totalCuadros <= 0)
             {
-                ImagenLink.Visibility = Visibility.Collapsed;
+                MostrarEscena(false);
                 return;
             }
             PintarCuadro(20 % totalCuadros);
+        }
+
+        private void MostrarEscena(bool visible)
+        {
+            ImagenLink.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            lineaSeparadora.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            txtTitulo.Margin = visible ? new Thickness(0) : new Thickness(0, 0, 24, 0);
         }
 
         private void PintarCuadro(int f)
         {
             if (cuadrosActuales == null || totalCuadros <= 0)
             {
-                ImagenLink.Visibility = Visibility.Collapsed;
+                MostrarEscena(false);
                 return;
             }
-            ImagenLink.Visibility = Visibility.Visible;
+            MostrarEscena(true);
             int idx = ((f % totalCuadros) + totalCuadros) % totalCuadros;
             int offset = idx * RepositorioCuadros.BytesPorCuadro;
             for (int i = 0; i < RepositorioCuadros.BytesPorCuadro; i++)
             {
-                byte c = cuadrosActuales[offset + i];
-                if (c > 4) c = 0;
-                int p = i * 4;
-                pixelesBgra[p] = PaletaBgra[c, 0];
-                pixelesBgra[p + 1] = PaletaBgra[c, 1];
-                pixelesBgra[p + 2] = PaletaBgra[c, 2];
-                pixelesBgra[p + 3] = PaletaBgra[c, 3];
+                byte b = cuadrosActuales[offset + i];
+                byte c0 = (byte)(b >> 4);
+                byte c1 = (byte)(b & 0x0F);
+                if (c0 > 4) c0 = 0;
+                if (c1 > 4) c1 = 0;
+
+                int p = i * 8;
+                pixelesBgra[p] = PaletaBgra[c0, 0];
+                pixelesBgra[p + 1] = PaletaBgra[c0, 1];
+                pixelesBgra[p + 2] = PaletaBgra[c0, 2];
+                pixelesBgra[p + 3] = PaletaBgra[c0, 3];
+
+                pixelesBgra[p + 4] = PaletaBgra[c1, 0];
+                pixelesBgra[p + 5] = PaletaBgra[c1, 1];
+                pixelesBgra[p + 6] = PaletaBgra[c1, 2];
+                pixelesBgra[p + 7] = PaletaBgra[c1, 3];
             }
             bitmap.WritePixels(new Int32Rect(0, 0, RepositorioCuadros.Ancho, RepositorioCuadros.Alto), pixelesBgra, RepositorioCuadros.Ancho * 4, 0);
         }
@@ -598,7 +619,6 @@ namespace LinkVentanita
             };
 
             vista.Tarjeta.MouseLeftButtonDown += AlPresionarArrastre;
-            vista.ImagenLink.MouseLeftButtonDown += AlPresionarArrastre;
             vista.Raiz.MouseMove += AlMoverArrastre;
             vista.Raiz.MouseLeftButtonUp += AlSoltarArrastre;
             vista.Raiz.LostMouseCapture += AlPerderCaptura;
@@ -783,7 +803,6 @@ namespace LinkVentanita
             {
                 vista.Raiz.Cursor = moviendo ? Cursors.SizeAll : null;
                 vista.Tarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
-                vista.ImagenLink.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
             }
             catch { }
         }
@@ -792,8 +811,8 @@ namespace LinkVentanita
         {
             try
             {
-                double ancho = ActualWidth > 0 ? ActualWidth : 340;
-                double alto = ActualHeight > 0 ? ActualHeight : 140;
+                double ancho = ActualWidth > 0 ? ActualWidth : VistaVentanita.AnchoTarjeta;
+                double alto = ActualHeight > 0 ? ActualHeight : 220;
                 Rect areaMonitor = ObtenerAreaMonitorMasCercano(Left, Top, ancho, alto);
                 Point ajustado = ReglasPosicion.AjustarDentroDeArea(Left, Top, ancho, alto, areaMonitor);
                 Left = ajustado.X;
@@ -951,8 +970,8 @@ namespace LinkVentanita
             {
                 Rect areaPrimaria = SystemParameters.WorkArea;
                 ultimaArea = areaPrimaria;
-                double ancho = ActualWidth > 0 ? ActualWidth : 340;
-                double alto = ActualHeight > 0 ? ActualHeight : 140;
+                double ancho = ActualWidth > 0 ? ActualWidth : VistaVentanita.AnchoTarjeta;
+                double alto = ActualHeight > 0 ? ActualHeight : 220;
 
                 double x;
                 double y;
@@ -1302,9 +1321,9 @@ namespace LinkVentanita
             vista.PintarCuadroEstatico();
 
             Grid raiz = vista.Raiz;
-            raiz.Measure(new Size(340, double.PositiveInfinity));
+            raiz.Measure(new Size(VistaVentanita.AnchoTarjeta, double.PositiveInfinity));
             Size tam = raiz.DesiredSize;
-            int ancho = Math.Max(340, (int)Math.Ceiling(tam.Width));
+            int ancho = Math.Max((int)VistaVentanita.AnchoTarjeta, (int)Math.Ceiling(tam.Width));
             int alto = Math.Max(1, (int)Math.Ceiling(tam.Height));
             raiz.Arrange(new Rect(0, 0, ancho, alto));
             raiz.UpdateLayout();
