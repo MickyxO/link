@@ -74,6 +74,7 @@ export function leerSesionesVivas({ dir = rutaSesionesVivas(), estaVivo = proces
     if (!sessionId) continue;
 
     const actualizadoMs = msDeActualizacion(datos.statusUpdatedAt);
+    const iniciadoMs = msDeActualizacion(datos.startedAt);
     const sesion = {
       pid,
       sessionId,
@@ -84,6 +85,8 @@ export function leerSesionesVivas({ dir = rutaSesionesVivas(), estaVivo = proces
       entrypoint: 'cli',
       status: typeof datos.status === 'string' ? datos.status : '',
       waitingFor: typeof datos.waitingFor === 'string' ? datos.waitingFor : null,
+      startedAt: datos.startedAt ?? null,
+      iniciadoMs,
       statusUpdatedAt: datos.statusUpdatedAt ?? null,
       actualizadoMs,
     };

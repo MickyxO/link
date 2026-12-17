@@ -91,6 +91,7 @@ namespace LinkVentanita
     internal sealed class DatosEstado
     {
         public string Animacion;
+        public string Nombre;
         public string Titulo;
         public string Detalle;
         public string Meta;
@@ -101,6 +102,7 @@ namespace LinkVentanita
         public DatosEstado()
         {
             Animacion = "reposo";
+            Nombre = "";
             Titulo = "Todo bien por aquí";
             Detalle = "";
             Meta = "";
@@ -109,10 +111,25 @@ namespace LinkVentanita
             Mensaje = null;
         }
 
+        public DatosEstado ClonarConMeta(string nuevaMeta)
+        {
+            DatosEstado d = new DatosEstado();
+            d.Animacion = Animacion;
+            d.Nombre = Nombre;
+            d.Titulo = Titulo;
+            d.Detalle = Detalle;
+            d.Meta = nuevaMeta ?? "";
+            d.Atencion = Atencion;
+            d.Peticion = Peticion;
+            d.Mensaje = Mensaje;
+            return d;
+        }
+
         public static DatosEstado SinConexion()
         {
             DatosEstado d = new DatosEstado();
             d.Animacion = "mareado";
+            d.Nombre = "";
             d.Titulo = "Perdí la conexión";
             d.Detalle = "El panel de Link no responde.";
             d.Meta = "";
@@ -126,11 +143,17 @@ namespace LinkVentanita
         {
             JavaScriptSerializer ser = new JavaScriptSerializer();
             Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
+            return DesdeDiccionario(obj);
+        }
+
+        public static DatosEstado DesdeDiccionario(Dictionary<string, object> obj)
+        {
             if (obj == null) return new DatosEstado();
 
             DatosEstado d = new DatosEstado();
             d.Animacion = LeerTexto(obj, "animacion", "reposo");
             if (d.Animacion.Length == 0) d.Animacion = "reposo";
+            d.Nombre = LeerTexto(obj, "nombre", "");
             d.Titulo = LeerTexto(obj, "titulo", "");
             d.Detalle = LeerTexto(obj, "detalle", "");
             d.Meta = LeerTexto(obj, "meta", "");
@@ -259,7 +282,7 @@ namespace LinkVentanita
             return res;
         }
 
-        private static string LeerTexto(Dictionary<string, object> obj, string clave, string porDefecto)
+        public static string LeerTexto(Dictionary<string, object> obj, string clave, string porDefecto)
         {
             object val;
             if (!obj.TryGetValue(clave, out val) || val == null) return porDefecto;
@@ -267,7 +290,7 @@ namespace LinkVentanita
             return s != null ? s : val.ToString();
         }
 
-        private static bool LeerBool(Dictionary<string, object> obj, string clave, bool porDefecto)
+        public static bool LeerBool(Dictionary<string, object> obj, string clave, bool porDefecto)
         {
             object val;
             if (!obj.TryGetValue(clave, out val) || val == null) return porDefecto;
@@ -276,26 +299,183 @@ namespace LinkVentanita
         }
     }
 
+    internal sealed class DatosSesion
+    {
+        public string Id;
+        public string Nombre;
+        public string Ventana;
+        public DatosEstado Datos;
+
+        public static DatosSesion DesdeDiccionario(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            string id = DatosEstado.LeerTexto(obj, "id", "").Trim();
+            if (string.IsNullOrEmpty(id)) return null;
+
+            DatosSesion s = new DatosSesion();
+            s.Id = id;
+            s.Nombre = DatosEstado.LeerTexto(obj, "nombre", "");
+
+            object crudoVentana;
+            if (obj.TryGetValue("ventana", out crudoVentana) && crudoVentana != null)
+            {
+                string v = crudoVentana.ToString().Trim();
+                s.Ventana = v.Length > 0 ? v : null;
+            }
+            else
+            {
+                s.Ventana = null;
+            }
+
+            object crudoDatos;
+            Dictionary<string, object> datosObj = null;
+            if (obj.TryGetValue("datos", out crudoDatos) && crudoDatos != null)
+            {
+                datosObj = crudoDatos as Dictionary<string, object>;
+            }
+            s.Datos = DatosEstado.DesdeDiccionario(datosObj);
+            if (string.IsNullOrEmpty(s.Datos.Nombre) && !string.IsNullOrEmpty(s.Nombre))
+            {
+                s.Datos.Nombre = s.Nombre;
+            }
+            return s;
+        }
+    }
+
+    internal sealed class RespuestaPanel
+    {
+        public List<DatosSesion> Sesiones;
+        public DatosEstado Global;
+
+        public RespuestaPanel()
+        {
+            Sesiones = new List<DatosSesion>();
+            Global = new DatosEstado();
+        }
+
+        public static RespuestaPanel DesdeJson(string json)
+        {
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
+            RespuestaPanel res = new RespuestaPanel();
+            if (obj == null) return res;
+
+            res.Global = DatosEstado.DesdeDiccionario(obj);
+
+            object crudoSes;
+            if (obj.TryGetValue("sesiones", out crudoSes) && crudoSes != null)
+            {
+                IEnumerable lista = crudoSes as IEnumerable;
+                if (lista != null && !(crudoSes is string))
+                {
+                    foreach (object item in lista)
+                    {
+                        Dictionary<string, object> sObj = item as Dictionary<string, object>;
+                        DatosSesion ses = DatosSesion.DesdeDiccionario(sObj);
+                        if (ses != null) res.Sesiones.Add(ses);
+                    }
+                }
+            }
+            return res;
+        }
+    }
+
     internal static class ReglasVisibilidad
     {
-        // Decisión pura sin llamadas a Windows:
-        // Se muestra si hay al menos una terminal minimizada y ninguna abierta.
-        // La X la oculta hasta que alguna terminal vuelva a abrirse.
-        public static bool DebeMostrarse(int minimizadas, int abiertas, bool ocultadaPorUsuario, out bool limpiarOcultamiento)
+        // Decisión pura por ventana de terminal:
+        // Sale si esa terminal está minimizada, tiene al menos una sesión de Claude
+        // y el usuario no la ocultó. Al volver a abrirla se limpia el ocultamiento.
+        public static bool DebeMostrarseVentana(bool minimizada, bool tieneClaude, bool ocultadaPorUsuario, out bool limpiarOcultamiento)
         {
-            if (abiertas > 0)
+            if (!minimizada)
             {
                 limpiarOcultamiento = true;
                 return false;
             }
             limpiarOcultamiento = false;
-            if (minimizadas <= 0) return false;
+            if (!tieneClaude) return false;
             return !ocultadaPorUsuario;
+        }
+    }
+
+    internal static class ReglasSesiones
+    {
+        public static bool EsAnimacionActiva(string animacion)
+        {
+            if (string.IsNullOrEmpty(animacion)) return false;
+            return string.Equals(animacion, "pensando", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(animacion, "trabajando", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(animacion, "afinando", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Elige qué sesión mostrar cuando una misma ventana de terminal tiene varias pestañas.
+        // No cambia de sesión mientras la actual está bloqueada por interacción o tiene petición sin contestar.
+        public static DatosSesion ElegirSesion(IList<DatosSesion> sesionesVentana, string sesionActualId, bool bloqueadaPorInteraccion)
+        {
+            if (sesionesVentana == null || sesionesVentana.Count == 0) return null;
+
+            DatosSesion actual = null;
+            if (!string.IsNullOrEmpty(sesionActualId))
+            {
+                for (int i = 0; i < sesionesVentana.Count; i++)
+                {
+                    if (string.Equals(sesionesVentana[i].Id, sesionActualId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        actual = sesionesVentana[i];
+                        break;
+                    }
+                }
+            }
+
+            if (actual != null)
+            {
+                bool tienePeticionActual = actual.Datos != null && actual.Datos.Peticion != null;
+                if (bloqueadaPorInteraccion || tienePeticionActual)
+                {
+                    return actual;
+                }
+            }
+
+            for (int i = 0; i < sesionesVentana.Count; i++)
+            {
+                if (sesionesVentana[i].Datos != null && sesionesVentana[i].Datos.Peticion != null)
+                {
+                    return sesionesVentana[i];
+                }
+            }
+            for (int i = 0; i < sesionesVentana.Count; i++)
+            {
+                if (sesionesVentana[i].Datos != null && sesionesVentana[i].Datos.Atencion)
+                {
+                    return sesionesVentana[i];
+                }
+            }
+            for (int i = 0; i < sesionesVentana.Count; i++)
+            {
+                if (sesionesVentana[i].Datos != null && EsAnimacionActiva(sesionesVentana[i].Datos.Animacion))
+                {
+                    return sesionesVentana[i];
+                }
+            }
+            return sesionesVentana[0];
+        }
+
+        public static string AgregarConteoSesiones(string meta, int totalSesiones)
+        {
+            string baseMeta = meta ?? "";
+            if (totalSesiones <= 1) return baseMeta;
+            string sufijo = string.Format(CultureInfo.InvariantCulture, "{0} sesiones en esta ventana", totalSesiones);
+            if (string.IsNullOrEmpty(baseMeta)) return sufijo;
+            return baseMeta + " · " + sufijo;
         }
     }
 
     internal static class ReglasPosicion
     {
+        public const double Margen = 12.0;
+        public const double DesfaseEncime = 24.0;
+        private const double Eps = 0.01;
+
         // Decide si el desplazamiento desde donde se presionó ya cuenta como arrastre.
         public static bool EsArrastre(double deltaX, double deltaY, double umbralX, double umbralY)
         {
@@ -320,6 +500,153 @@ namespace LinkVentanita
             if (ny < area.Top) ny = area.Top;
 
             return new Point(nx, ny);
+        }
+
+        public static Point[] Repartir(IList<Size> tamanos, double derecha, double abajo, Rect area)
+        {
+            return Repartir(tamanos, derecha, abajo, area, null);
+        }
+
+        public static Point[] Repartir(IList<Size> tamanos, double derecha, double abajo, Rect area, IList<Rect> obstaculos)
+        {
+            if (tamanos == null || tamanos.Count == 0) return new Point[0];
+
+            Point[] resultado = new Point[tamanos.Count];
+            List<Rect> ocupadas = new List<Rect>();
+            if (obstaculos != null)
+            {
+                for (int i = 0; i < obstaculos.Count; i++)
+                {
+                    ocupadas.Add(obstaculos[i]);
+                }
+            }
+
+            double w0 = Math.Max(0, tamanos[0].Width);
+            double h0 = Math.Max(0, tamanos[0].Height);
+            Point p0 = AjustarDentroDeArea(derecha - w0, abajo - h0, w0, h0, area);
+            resultado[0] = p0;
+            ocupadas.Add(new Rect(p0.X, p0.Y, w0, h0));
+
+            double centroPrimera = p0.X + (w0 / 2.0);
+            double centroArea = area.Left + (area.Width / 2.0);
+            bool haciaIzquierda = centroPrimera >= centroArea;
+
+            double filaAbajo = p0.Y + h0;
+            double filaArriba = p0.Y;
+            double cursorX = haciaIzquierda ? p0.X : (p0.X + w0);
+            double maxAbajo = p0.Y + h0;
+            int encimadas = 0;
+
+            for (int i = 1; i < tamanos.Count; i++)
+            {
+                double w = Math.Max(0, tamanos[i].Width);
+                double h = Math.Max(0, tamanos[i].Height);
+                Point pos;
+
+                // 1) Intenta en la fila actual, a 12 px y alineada por abajo.
+                double xFilaActual = haciaIzquierda ? (cursorX - Margen - w) : (cursorX + Margen);
+                if (IntentarEnFila(xFilaActual, filaAbajo, w, h, haciaIzquierda, area, ocupadas, out pos))
+                {
+                    resultado[i] = pos;
+                    ocupadas.Add(new Rect(pos.X, pos.Y, w, h));
+                    cursorX = haciaIzquierda ? pos.X : (pos.X + w);
+                    if (pos.Y < filaArriba) filaArriba = pos.Y;
+                    if (pos.Y + h > maxAbajo) maxAbajo = pos.Y + h;
+                    continue;
+                }
+
+                double xInicioFila = haciaIzquierda
+                    ? (Math.Min(p0.X + w0, area.Right) - w)
+                    : Math.Max(p0.X, area.Left);
+
+                // 2) Nueva fila arriba de la más alta de la fila actual.
+                double abajoArriba = filaArriba - Margen;
+                if (IntentarEnFila(xInicioFila, abajoArriba, w, h, haciaIzquierda, area, ocupadas, out pos))
+                {
+                    resultado[i] = pos;
+                    ocupadas.Add(new Rect(pos.X, pos.Y, w, h));
+                    filaAbajo = pos.Y + h;
+                    filaArriba = pos.Y;
+                    cursorX = haciaIzquierda ? pos.X : (pos.X + w);
+                    if (pos.Y + h > maxAbajo) maxAbajo = pos.Y + h;
+                    continue;
+                }
+
+                // 3) Si no cabe arriba, nueva fila abajo.
+                double abajoDebajo = maxAbajo + Margen + h;
+                if (IntentarEnFila(xInicioFila, abajoDebajo, w, h, haciaIzquierda, area, ocupadas, out pos))
+                {
+                    resultado[i] = pos;
+                    ocupadas.Add(new Rect(pos.X, pos.Y, w, h));
+                    filaAbajo = pos.Y + h;
+                    filaArriba = pos.Y;
+                    cursorX = haciaIzquierda ? pos.X : (pos.X + w);
+                    if (pos.Y + h > maxAbajo) maxAbajo = pos.Y + h;
+                    continue;
+                }
+
+                // 4) Si de plano no caben más, se permite encimar desde el inicio con 24 px de desfase.
+                encimadas++;
+                double dx = (haciaIzquierda ? -1.0 : 1.0) * DesfaseEncime * encimadas;
+                double dy = -DesfaseEncime * encimadas;
+                pos = AjustarDentroDeArea(p0.X + dx, p0.Y + dy, w, h, area);
+                resultado[i] = pos;
+                ocupadas.Add(new Rect(pos.X, pos.Y, w, h));
+            }
+
+            return resultado;
+        }
+
+        private static bool IntentarEnFila(
+            double xInicial,
+            double yAbajo,
+            double w,
+            double h,
+            bool haciaIzquierda,
+            Rect area,
+            List<Rect> ocupadas,
+            out Point posicion)
+        {
+            posicion = new Point(0, 0);
+            if (area.IsEmpty) return false;
+
+            double y = yAbajo - h;
+            if (y < area.Top - Eps || (y + h) > area.Bottom + Eps) return false;
+
+            double x = xInicial;
+            int pasos = 0;
+            while (pasos < 64)
+            {
+                pasos++;
+                if (x < area.Left - Eps || (x + w) > area.Right + Eps) return false;
+
+                bool choca = false;
+                Rect obstaculo = Rect.Empty;
+                for (int j = 0; j < ocupadas.Count; j++)
+                {
+                    Rect r = ocupadas[j];
+                    if (x < r.Right - Eps && (x + w) > r.Left + Eps &&
+                        y < r.Bottom - Eps && (y + h) > r.Top + Eps)
+                    {
+                        choca = true;
+                        obstaculo = r;
+                        break;
+                    }
+                }
+
+                if (!choca)
+                {
+                    posicion = new Point(x, y);
+                    return true;
+                }
+
+                double siguienteX = haciaIzquierda ? (obstaculo.Left - Margen - w) : (obstaculo.Right + Margen);
+                if (haciaIzquierda && siguienteX >= x - Eps) return false;
+                if (!haciaIzquierda && siguienteX <= x + Eps) return false;
+                x = siguienteX;
+            }
+
+            return false;
         }
     }
 
@@ -532,6 +859,20 @@ namespace LinkVentanita
             [FieldOffset(16)]
             public uint dwControlKeyState;
         }
+
+        public const uint GA_ROOTOWNER = 3;
+
+        public delegate bool ConsoleCtrlDelegate(uint ctrlType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetConsoleCtrlHandler(ConsoleCtrlDelegate handler, [MarshalAs(UnmanagedType.Bool)] bool add);
+
+        [DllImport("kernel32.dll")]
+        public static extern IntPtr GetConsoleWindow();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -806,10 +1147,15 @@ namespace LinkVentanita
         public const int BytesPorCuadro = PixelesPorCuadro / 2;
 
         private readonly string carpetaCuadros;
+        private readonly Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        public readonly FontFamily FuenteUi;
+        public readonly FontFamily FuenteTitulo;
 
         public RepositorioCuadros(string carpetaRecursos)
         {
             carpetaCuadros = System.IO.Path.Combine(carpetaRecursos ?? "", "cuadros");
+            FuenteUi = new FontFamily("Segoe UI");
+            FuenteTitulo = CargarFuenteTitulo(carpetaRecursos, FuenteUi);
         }
 
         public byte[] Obtener(string animacion)
@@ -827,7 +1173,13 @@ namespace LinkVentanita
         private byte[] CargarUno(string nombre)
         {
             if (string.IsNullOrEmpty(nombre)) return null;
+            byte[] enCache;
+            if (cache.TryGetValue(nombre, out enCache))
+            {
+                return enCache;
+            }
 
+            byte[] resultado = null;
             try
             {
                 string ruta = System.IO.Path.Combine(carpetaCuadros, nombre + ".bin");
@@ -836,15 +1188,49 @@ namespace LinkVentanita
                     byte[] bytes = File.ReadAllBytes(ruta);
                     if (bytes.Length >= BytesPorCuadro && (bytes.Length % BytesPorCuadro) == 0)
                     {
-                        return bytes;
+                        resultado = bytes;
                     }
                 }
             }
             catch
             {
-                return null;
+                resultado = null;
             }
-            return null;
+            cache[nombre] = resultado;
+            return resultado;
+        }
+
+        private static FontFamily CargarFuenteTitulo(string carpetaRecursos, FontFamily respaldo)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(carpetaRecursos)) return respaldo;
+                string rutaTtf = System.IO.Path.Combine(carpetaRecursos, "jersey-10.ttf");
+                if (!File.Exists(rutaTtf)) return respaldo;
+
+                string dirCompleto = System.IO.Path.GetFullPath(carpetaRecursos);
+                if (!dirCompleto.EndsWith(System.IO.Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                {
+                    dirCompleto += System.IO.Path.DirectorySeparatorChar;
+                }
+                Uri uriDir = new Uri(dirCompleto, UriKind.Absolute);
+                ICollection<FontFamily> familias = Fonts.GetFontFamilies(uriDir);
+                FontFamily primera = null;
+                foreach (FontFamily fam in familias)
+                {
+                    if (primera == null) primera = fam;
+                    if (fam.Source != null && fam.Source.IndexOf("Jersey 10", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return fam;
+                    }
+                }
+                if (primera != null) return primera;
+            }
+            catch
+            {
+                // Si la letra no está o no se puede leer, se usa Segoe UI.
+            }
+            return respaldo;
         }
 
         private static string LimpiarNombre(string nombre)
@@ -900,9 +1286,11 @@ namespace LinkVentanita
         public readonly Border BotonCerrar;
         public readonly Image ImagenLink;
         private readonly Border lineaSeparadora;
+        private readonly TextBlock txtNombre;
         private readonly TextBlock txtTitulo;
         private readonly TextBlock txtDetalle;
         private readonly TextBlock txtMeta;
+        private bool escenaVisible = true;
         private readonly System.Windows.Shapes.Path iconoCerrar;
 
         // Sección permiso
@@ -989,6 +1377,28 @@ namespace LinkVentanita
             get { return peticionActual != null; }
         }
 
+        public bool TieneBorrador
+        {
+            get
+            {
+                return !string.IsNullOrEmpty(txtMensaje.Text) ||
+                    !string.IsNullOrEmpty(txtOtraRespuesta.Text);
+            }
+        }
+
+        public bool EstaEnviando
+        {
+            get { return enviandoRespuesta || enviandoMensaje; }
+        }
+
+        public bool EstaBloqueadaParaCambioSesion
+        {
+            get
+            {
+                return TieneCampoEnfocado() || TieneBorrador || EstaEnviando || TienePeticionActiva;
+            }
+        }
+
         public string TextoBotonSi
         {
             get { return txtBtnSi.Text ?? ""; }
@@ -1000,18 +1410,23 @@ namespace LinkVentanita
         }
 
         public VistaVentanita(string carpetaRecursos)
-            : this(carpetaRecursos, false)
+            : this(new RepositorioCuadros(carpetaRecursos), false)
         {
         }
 
         public VistaVentanita(string carpetaRecursos, bool modoCaptura)
+            : this(new RepositorioCuadros(carpetaRecursos), modoCaptura)
+        {
+        }
+
+        public VistaVentanita(RepositorioCuadros cuadrosCompartidos, bool modoCaptura)
         {
             this.modoCaptura = modoCaptura;
-            cuadros = new RepositorioCuadros(carpetaRecursos);
+            cuadros = cuadrosCompartidos ?? new RepositorioCuadros("");
             bitmap = new WriteableBitmap(RepositorioCuadros.Ancho, RepositorioCuadros.Alto, 96, 96, PixelFormats.Bgra32, null);
 
-            fuenteUi = new FontFamily("Segoe UI");
-            FontFamily fuenteTitulo = CargarFuenteTitulo(carpetaRecursos, fuenteUi);
+            fuenteUi = cuadros.FuenteUi;
+            FontFamily fuenteTitulo = cuadros.FuenteTitulo;
 
             Raiz = new Grid();
             Raiz.Width = AnchoTarjeta;
@@ -1052,6 +1467,19 @@ namespace LinkVentanita
 
             StackPanel textos = new StackPanel();
             textos.Margin = new Thickness(14, 10, 14, 14);
+
+            txtNombre = new TextBlock();
+            txtNombre.FontFamily = fuenteUi;
+            txtNombre.FontSize = 13;
+            txtNombre.FontWeight = FontWeights.Normal;
+            txtNombre.Foreground = pincelSec;
+            txtNombre.TextWrapping = TextWrapping.Wrap;
+            txtNombre.TextTrimming = TextTrimming.CharacterEllipsis;
+            txtNombre.LineHeight = 17;
+            txtNombre.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            txtNombre.MaxHeight = 34;
+            txtNombre.Margin = new Thickness(0, 0, 0, 2);
+            txtNombre.Visibility = Visibility.Collapsed;
 
             txtTitulo = new TextBlock();
             txtTitulo.FontFamily = fuenteTitulo;
@@ -1257,6 +1685,7 @@ namespace LinkVentanita
             panelMensaje.Children.Add(btnDestino);
             panelMensaje.Children.Add(txtEstadoMensaje);
 
+            textos.Children.Add(txtNombre);
             textos.Children.Add(txtTitulo);
             textos.Children.Add(txtDetalle);
             textos.Children.Add(panelPermiso);
@@ -1353,6 +1782,18 @@ namespace LinkVentanita
 
         public void AlMostrarVentana()
         {
+            ActivarProteccionMovimiento();
+        }
+
+        public void ActivarProteccionMovimiento()
+        {
+            // Anula cualquier clic que haya empezado antes del movimiento o cambio de sesión
+            // y desactiva los botones el mismo tiempo que al aparecer.
+            botonPresionado = null;
+            idAlPresionar = null;
+            sugeridaPresionada = false;
+            claveSugeridaAlPresionar = null;
+
             if (peticionActual != null)
             {
                 IniciarEnfriamiento();
@@ -1410,20 +1851,27 @@ namespace LinkVentanita
 
             Tarjeta.BorderBrush = datos.Atencion ? pincelAtencion : pincelBorde;
 
+            string nombre = datos.Nombre ?? "";
+            bool hayNombre = !string.IsNullOrEmpty(nombre);
             bool hayTitulo = !string.IsNullOrEmpty(datos.Titulo);
             bool hayDetalle = !string.IsNullOrEmpty(datos.Detalle);
             textoMetaOriginal = datos.Meta ?? "";
+
+            txtNombre.Text = nombre;
+            txtNombre.ToolTip = hayNombre ? nombre : null;
+            txtNombre.Visibility = hayNombre ? Visibility.Visible : Visibility.Collapsed;
 
             txtTitulo.Text = datos.Titulo ?? "";
             txtTitulo.Visibility = hayTitulo ? Visibility.Visible : Visibility.Collapsed;
 
             txtDetalle.Text = datos.Detalle ?? "";
             txtDetalle.Visibility = hayDetalle ? Visibility.Visible : Visibility.Collapsed;
-            txtDetalle.Margin = new Thickness(0, hayTitulo ? 4 : 0, 0, 0);
+            txtDetalle.Margin = new Thickness(0, (hayTitulo || hayNombre) ? 4 : 0, 0, 0);
 
             AplicarPeticion(datos.Peticion);
             AplicarMensaje(datos.Peticion == null ? datos.Mensaje : null);
-            ActualizarMeta(hayTitulo || hayDetalle || peticionActual != null);
+            ActualizarMeta(hayNombre || hayTitulo || hayDetalle || peticionActual != null);
+            ActualizarMargenSuperiorSinEscena();
 
             string nuevaAnim = string.IsNullOrEmpty(datos.Animacion) ? "reposo" : datos.Animacion;
             if (!string.Equals(animacionActual, nuevaAnim, StringComparison.OrdinalIgnoreCase))
@@ -2352,11 +2800,27 @@ namespace LinkVentanita
             PintarCuadro(20 % totalCuadros);
         }
 
+        private void ActualizarMargenSuperiorSinEscena()
+        {
+            bool hayNombre = txtNombre.Visibility == Visibility.Visible;
+            if (escenaVisible)
+            {
+                txtNombre.Margin = new Thickness(0, 0, 0, 2);
+                txtTitulo.Margin = new Thickness(0);
+            }
+            else
+            {
+                txtNombre.Margin = new Thickness(0, 0, 24, 2);
+                txtTitulo.Margin = hayNombre ? new Thickness(0) : new Thickness(0, 0, 24, 0);
+            }
+        }
+
         private void MostrarEscena(bool visible)
         {
+            escenaVisible = visible;
             ImagenLink.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             lineaSeparadora.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            txtTitulo.Margin = visible ? new Thickness(0) : new Thickness(0, 0, 24, 0);
+            ActualizarMargenSuperiorSinEscena();
         }
 
         private void PintarCuadro(int f)
@@ -2397,61 +2861,22 @@ namespace LinkVentanita
             p.Freeze();
             return p;
         }
-
-        private static FontFamily CargarFuenteTitulo(string carpetaRecursos, FontFamily respaldo)
-        {
-            try
-            {
-                if (string.IsNullOrEmpty(carpetaRecursos)) return respaldo;
-                string rutaTtf = System.IO.Path.Combine(carpetaRecursos, "jersey-10.ttf");
-                if (!File.Exists(rutaTtf)) return respaldo;
-
-                string dirCompleto = System.IO.Path.GetFullPath(carpetaRecursos);
-                if (!dirCompleto.EndsWith(System.IO.Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
-                {
-                    dirCompleto += System.IO.Path.DirectorySeparatorChar;
-                }
-                Uri uriDir = new Uri(dirCompleto, UriKind.Absolute);
-                ICollection<FontFamily> familias = Fonts.GetFontFamilies(uriDir);
-                FontFamily primera = null;
-                foreach (FontFamily fam in familias)
-                {
-                    if (primera == null) primera = fam;
-                    if (fam.Source != null && fam.Source.IndexOf("Jersey 10", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        return fam;
-                    }
-                }
-                if (primera != null) return primera;
-            }
-            catch
-            {
-                // Si la letra no está o no se puede leer, se usa Segoe UI.
-            }
-            return respaldo;
-        }
     }
 
     internal sealed class VentanaLink : Window
     {
-        private readonly int puerto;
-        private readonly string rutaPosicion;
-        private readonly VistaVentanita vista;
-        private readonly DispatcherTimer timerTerminales;
-        private readonly DispatcherTimer timerConsulta;
-        private readonly DispatcherTimer timerAnimacion;
+        public readonly IntPtr HwndTerminal;
+        public readonly string ClaveVentana;
+        public readonly VistaVentanita Vista;
+        public readonly List<string> SesionesIds = new List<string>();
 
-        private readonly HashSet<IntPtr> minimizadasPrevias = new HashSet<IntPtr>();
-        private IntPtr ultimaMinimizada = IntPtr.Zero;
-        private bool ocultadaPorUsuario;
-        private bool visibleActualmente;
-        private bool consultando;
-        private int fallosSeguidos;
-        private Rect ultimaArea = Rect.Empty;
+        public bool VisibleActualmente;
+        public string SesionMostradaId;
+        public bool PosicionManual;
+        public double ManualX;
+        public double ManualY;
+        public bool PosicionInicializada;
 
-        private bool tienePosicionGuardada;
-        private double derechaGuardada;
-        private double abajoGuardada;
         private bool presionado;
         private bool arrastrando;
         private bool permitirActivacion;
@@ -2459,14 +2884,29 @@ namespace LinkVentanita
         private double inicioVentanaX;
         private double inicioVentanaY;
 
-        public VentanaLink(int puerto, string carpetaRecursos)
+        public Action<VentanaLink> AlOcultarPorUsuario;
+        public Action<VentanaLink> AlTerminarArrastre;
+        public Action<VentanaLink> AlCambiarTamano;
+        public Action<VentanaLink> AlSoltarFoco;
+        public Action<VentanaLink, string, string> AlResponderPermiso;
+        public Action<VentanaLink, string, Dictionary<string, string>> AlResponderPreguntas;
+        public Action<VentanaLink, string, string, bool> AlEnviarMensaje;
+
+        public bool EstaOcupadaParaAcomodo
         {
-            this.puerto = puerto;
-            rutaPosicion = string.IsNullOrEmpty(carpetaRecursos)
-                ? null
-                : System.IO.Path.Combine(carpetaRecursos, "posicion.json");
-            vista = new VistaVentanita(carpetaRecursos, false);
-            CargarPosicionGuardada();
+            get { return presionado || arrastrando || Vista.TieneCampoEnfocado(); }
+        }
+
+        public bool TienePeticionActiva
+        {
+            get { return Vista.TienePeticionActiva; }
+        }
+
+        public VentanaLink(IntPtr hwndTerminal, RepositorioCuadros cuadrosCompartidos)
+        {
+            HwndTerminal = hwndTerminal;
+            ClaveVentana = hwndTerminal.ToInt64().ToString(CultureInfo.InvariantCulture);
+            Vista = new VistaVentanita(cuadrosCompartidos, false);
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -2476,72 +2916,196 @@ namespace LinkVentanita
             ShowActivated = false;
             ResizeMode = ResizeMode.NoResize;
             SizeToContent = SizeToContent.WidthAndHeight;
-            Content = vista.Raiz;
+            Content = Vista.Raiz;
 
-            vista.AlResponderPermiso = EnviarRespuestaPermiso;
-            vista.AlResponderPreguntas = EnviarRespuestaPreguntas;
-            vista.AlAbrirTerminal = delegate { RestaurarTerminal(); };
-            vista.AlEnviarMensaje = EnviarMensaje;
-            vista.AlPedirFocoCampo = ActivarParaEscribir;
-            vista.AlSoltarFocoCampo = DesactivarEscritura;
+            Vista.AlResponderPermiso = delegate(string id, string decision)
+            {
+                if (AlResponderPermiso != null) AlResponderPermiso(this, id, decision);
+            };
+            Vista.AlResponderPreguntas = delegate(string id, Dictionary<string, string> respuestas)
+            {
+                if (AlResponderPreguntas != null) AlResponderPreguntas(this, id, respuestas);
+            };
+            Vista.AlAbrirTerminal = delegate { RestaurarTerminal(); };
+            Vista.AlEnviarMensaje = delegate(string sesion, string texto, bool esSugerida)
+            {
+                if (AlEnviarMensaje != null) AlEnviarMensaje(this, sesion, texto, esSugerida);
+            };
+            Vista.AlPedirFocoCampo = ActivarParaEscribir;
+            Vista.AlSoltarFocoCampo = DesactivarEscritura;
 
-            vista.AplicarDatos(new DatosEstado());
+            Vista.AplicarDatos(new DatosEstado());
 
-            vista.BotonCerrar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            Vista.BotonCerrar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
             };
-            vista.BotonCerrar.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            Vista.BotonCerrar.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {
                 e.Handled = true;
-                ocultadaPorUsuario = true;
-                OcultarVentana();
+                if (AlOcultarPorUsuario != null) AlOcultarPorUsuario(this);
             };
 
-            vista.Tarjeta.MouseLeftButtonDown += AlPresionarArrastre;
-            vista.Raiz.MouseMove += AlMoverArrastre;
-            vista.Raiz.MouseLeftButtonUp += AlSoltarArrastre;
-            vista.Raiz.LostMouseCapture += AlPerderCaptura;
+            Vista.Tarjeta.MouseLeftButtonDown += AlPresionarArrastre;
+            Vista.Raiz.MouseMove += AlMoverArrastre;
+            Vista.Raiz.MouseLeftButtonUp += AlSoltarArrastre;
+            Vista.Raiz.LostMouseCapture += AlPerderCaptura;
 
             SourceInitialized += AlInicializarFuente;
             Deactivated += delegate { DesactivarEscritura(); };
-            SizeChanged += delegate { Recolocar(); };
-            SystemEvents.DisplaySettingsChanged += AlCambiarPantalla;
-
-            timerTerminales = new DispatcherTimer();
-            timerTerminales.Interval = TimeSpan.FromMilliseconds(400);
-            timerTerminales.Tick += delegate { RevisarTerminales(); };
-
-            timerConsulta = new DispatcherTimer();
-            timerConsulta.Interval = TimeSpan.FromSeconds(2);
-            timerConsulta.Tick += delegate { ConsultarPanel(); };
-
-            timerAnimacion = new DispatcherTimer();
-            timerAnimacion.Interval = TimeSpan.FromMilliseconds(1000.0 / 12.0);
-            timerAnimacion.Tick += delegate
+            SizeChanged += delegate
             {
-                try { vista.AvanzarCuadro(); } catch { }
+                if (AlCambiarTamano != null) AlCambiarTamano(this);
             };
         }
 
-        public void IniciarVigilancia()
+        public double ObtenerAnchoActual()
         {
-            timerTerminales.Start();
-            RevisarTerminales();
+            return ActualWidth > 0 ? ActualWidth : VistaVentanita.AnchoTarjeta;
         }
 
-        public void DetenerTodo()
+        public double ObtenerAltoActual()
         {
-            bool estabaVisible = visibleActualmente;
-            visibleActualmente = false;
-            try { timerTerminales.Stop(); } catch { }
-            try { timerConsulta.Stop(); } catch { }
-            try { timerAnimacion.Stop(); } catch { }
-            try { SystemEvents.DisplaySettingsChanged -= AlCambiarPantalla; } catch { }
-            if (estabaVisible)
+            return ActualHeight > 0 ? ActualHeight : 220;
+        }
+
+        public void AplicarSesiones(IList<DatosSesion> sesionesVentana)
+        {
+            SesionesIds.Clear();
+            if (sesionesVentana != null)
             {
-                MandarSoltar(true);
+                for (int i = 0; i < sesionesVentana.Count; i++)
+                {
+                    if (!string.IsNullOrEmpty(sesionesVentana[i].Id))
+                    {
+                        SesionesIds.Add(sesionesVentana[i].Id);
+                    }
+                }
             }
+
+            DatosSesion elegida = ReglasSesiones.ElegirSesion(
+                sesionesVentana,
+                SesionMostradaId,
+                Vista.EstaBloqueadaParaCambioSesion);
+            if (elegida == null) return;
+
+            bool cambioSesion = !string.IsNullOrEmpty(SesionMostradaId) &&
+                !string.Equals(SesionMostradaId, elegida.Id, StringComparison.OrdinalIgnoreCase);
+            SesionMostradaId = elegida.Id;
+
+            DatosEstado baseDatos = elegida.Datos ?? new DatosEstado();
+            string metaFinal = ReglasSesiones.AgregarConteoSesiones(baseDatos.Meta, sesionesVentana.Count);
+            Vista.AplicarDatos(baseDatos.ClonarConMeta(metaFinal));
+            if (cambioSesion)
+            {
+                Vista.ActivarProteccionMovimiento();
+            }
+        }
+
+        public void AplicarSinConexion()
+        {
+            Vista.AplicarDatos(DatosEstado.SinConexion());
+        }
+
+        public void MoverAutomaticamente(double x, double y)
+        {
+            if (VisibleActualmente && PosicionInicializada)
+            {
+                double dx = Math.Abs(x - Left);
+                double dy = Math.Abs(y - Top);
+                if (dx >= 8.0 || dy >= 8.0)
+                {
+                    Vista.ActivarProteccionMovimiento();
+                }
+            }
+            Left = x;
+            Top = y;
+            PosicionInicializada = true;
+        }
+
+        public void MostrarVentana()
+        {
+            if (VisibleActualmente) return;
+            VisibleActualmente = true;
+            try
+            {
+                Show();
+                Vista.AlMostrarVentana();
+            }
+            catch { }
+        }
+
+        public void OcultarVentana()
+        {
+            if (!VisibleActualmente) return;
+            VisibleActualmente = false;
+            PosicionManual = false;
+            PosicionInicializada = false;
+            try
+            {
+                DesactivarEscritura();
+                Hide();
+            }
+            catch { }
+        }
+
+        public void AvanzarCuadro()
+        {
+            if (!VisibleActualmente) return;
+            try { Vista.AvanzarCuadro(); } catch { }
+        }
+
+        public void RestaurarTerminal()
+        {
+            try
+            {
+                if (HwndTerminal != IntPtr.Zero && Win32.IsWindow(HwndTerminal))
+                {
+                    Win32.ShowWindow(HwndTerminal, Win32.SW_RESTORE);
+                    Win32.SetForegroundWindow(HwndTerminal);
+                }
+            }
+            catch { }
+        }
+
+        public Rect ObtenerAreaMonitorMasCercano(double x, double y, double ancho, double alto)
+        {
+            try
+            {
+                PresentationSource fuente = PresentationSource.FromVisual(this);
+                if (fuente != null && fuente.CompositionTarget != null)
+                {
+                    Matrix aDispositivo = fuente.CompositionTarget.TransformToDevice;
+                    Matrix desdeDispositivo = fuente.CompositionTarget.TransformFromDevice;
+
+                    Point supIzqFis = aDispositivo.Transform(new Point(x, y));
+                    Point infDerFis = aDispositivo.Transform(new Point(x + ancho, y + alto));
+
+                    Win32.RECT rectFisico = new Win32.RECT();
+                    rectFisico.Left = (int)Math.Round(supIzqFis.X);
+                    rectFisico.Top = (int)Math.Round(supIzqFis.Y);
+                    rectFisico.Right = (int)Math.Round(infDerFis.X);
+                    rectFisico.Bottom = (int)Math.Round(infDerFis.Y);
+
+                    IntPtr hMonitor = Win32.MonitorFromRect(ref rectFisico, Win32.MONITOR_DEFAULTTONEAREST);
+                    if (hMonitor != IntPtr.Zero)
+                    {
+                        Win32.MONITORINFO info = new Win32.MONITORINFO();
+                        info.cbSize = Marshal.SizeOf(typeof(Win32.MONITORINFO));
+                        if (Win32.GetMonitorInfo(hMonitor, ref info))
+                        {
+                            Point trabajoSupIzq = desdeDispositivo.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
+                            Point trabajoInfDer = desdeDispositivo.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
+                            if (trabajoInfDer.X > trabajoSupIzq.X && trabajoInfDer.Y > trabajoSupIzq.Y)
+                            {
+                                return new Rect(trabajoSupIzq, trabajoInfDer);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return SystemParameters.WorkArea;
         }
 
         private void AlInicializarFuente(object sender, EventArgs e)
@@ -2611,21 +3175,13 @@ namespace LinkVentanita
                 }
             }
             catch { }
-        }
-
-        private void AlCambiarPantalla(object sender, EventArgs e)
-        {
-            try
-            {
-                Dispatcher.BeginInvoke(new Action(Recolocar));
-            }
-            catch { }
+            if (AlSoltarFoco != null) AlSoltarFoco(this);
         }
 
         private void AlPresionarArrastre(object sender, MouseButtonEventArgs e)
         {
             if (e.Handled) return;
-            if (vista.EsZonaInteractiva(e.OriginalSource as DependencyObject)) return;
+            if (Vista.EsZonaInteractiva(e.OriginalSource as DependencyObject)) return;
             e.Handled = true;
             try
             {
@@ -2634,7 +3190,7 @@ namespace LinkVentanita
                 puntoInicioCursor = ObtenerCursorEnDip();
                 inicioVentanaX = Left;
                 inicioVentanaY = Top;
-                vista.Raiz.CaptureMouse();
+                Vista.Raiz.CaptureMouse();
             }
             catch
             {
@@ -2674,6 +3230,7 @@ namespace LinkVentanita
 
                 Left = inicioVentanaX + dx;
                 Top = inicioVentanaY + dy;
+                PosicionInicializada = true;
             }
             catch { }
         }
@@ -2688,13 +3245,13 @@ namespace LinkVentanita
             AplicarCursorArrastre(false);
             try
             {
-                if (vista.Raiz.IsMouseCaptured) vista.Raiz.ReleaseMouseCapture();
+                if (Vista.Raiz.IsMouseCaptured) Vista.Raiz.ReleaseMouseCapture();
             }
             catch { }
 
             if (fueArrastre)
             {
-                FinalizarYGuardarArrastre();
+                FinalizarArrastre();
             }
             else
             {
@@ -2716,13 +3273,13 @@ namespace LinkVentanita
             AplicarCursorArrastre(false);
             try
             {
-                if (vista.Raiz.IsMouseCaptured) vista.Raiz.ReleaseMouseCapture();
+                if (Vista.Raiz.IsMouseCaptured) Vista.Raiz.ReleaseMouseCapture();
             }
             catch { }
 
             if (fueArrastre)
             {
-                FinalizarYGuardarArrastre();
+                FinalizarArrastre();
             }
         }
 
@@ -2730,29 +3287,26 @@ namespace LinkVentanita
         {
             try
             {
-                vista.Raiz.Cursor = moviendo ? Cursors.SizeAll : null;
-                vista.Tarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
+                Vista.Raiz.Cursor = moviendo ? Cursors.SizeAll : null;
+                Vista.Tarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
             }
             catch { }
         }
 
-        private void FinalizarYGuardarArrastre()
+        private void FinalizarArrastre()
         {
             try
             {
-                double ancho = ActualWidth > 0 ? ActualWidth : VistaVentanita.AnchoTarjeta;
-                double alto = ActualHeight > 0 ? ActualHeight : 220;
+                double ancho = ObtenerAnchoActual();
+                double alto = ObtenerAltoActual();
                 Rect areaMonitor = ObtenerAreaMonitorMasCercano(Left, Top, ancho, alto);
                 Point ajustado = ReglasPosicion.AjustarDentroDeArea(Left, Top, ancho, alto, areaMonitor);
                 Left = ajustado.X;
                 Top = ajustado.Y;
-
-                derechaGuardada = Left + ancho;
-                abajoGuardada = Top + alto;
-                tienePosicionGuardada = true;
-                GuardarPosicion(derechaGuardada, abajoGuardada);
+                PosicionInicializada = true;
             }
             catch { }
+            if (AlTerminarArrastre != null) AlTerminarArrastre(this);
         }
 
         private Point ObtenerCursorEnDip()
@@ -2767,45 +3321,790 @@ namespace LinkVentanita
             }
             return fisico;
         }
+    }
 
-        private Rect ObtenerAreaMonitorMasCercano(double x, double y, double ancho, double alto)
+    internal sealed class Coordinador
+    {
+        private readonly int puerto;
+        private readonly string rutaPosicion;
+        private readonly Dispatcher dispatcher;
+        private readonly RepositorioCuadros cuadros;
+        private readonly DispatcherTimer timerTerminales;
+        private readonly DispatcherTimer timerConsulta;
+        private readonly DispatcherTimer timerAnimacion;
+        private readonly DispatcherTimer timerReintento;
+
+        private readonly Dictionary<IntPtr, VentanaLink> ventanas = new Dictionary<IntPtr, VentanaLink>();
+        private readonly HashSet<IntPtr> ocultadasPorUsuario = new HashSet<IntPtr>();
+        private readonly HashSet<IntPtr> minimizadasPrevias = new HashSet<IntPtr>();
+        private List<DatosSesion> ultimasSesiones = new List<DatosSesion>();
+
+        private bool consultando;
+        private int fallosSeguidos;
+        private int reintentosRestantes;
+        private bool acomodoPendiente;
+        private Rect ultimaArea = Rect.Empty;
+
+        private bool tienePosicionGuardada;
+        private double derechaGuardada;
+        private double abajoGuardada;
+
+        public Coordinador(int puerto, string carpetaRecursos, Dispatcher dispatcher)
+        {
+            this.puerto = puerto;
+            this.dispatcher = dispatcher;
+            rutaPosicion = string.IsNullOrEmpty(carpetaRecursos)
+                ? null
+                : System.IO.Path.Combine(carpetaRecursos, "posicion.json");
+            cuadros = new RepositorioCuadros(carpetaRecursos);
+            CargarPosicionGuardada();
+
+            SystemEvents.DisplaySettingsChanged += AlCambiarPantalla;
+
+            timerTerminales = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            timerTerminales.Interval = TimeSpan.FromMilliseconds(400);
+            timerTerminales.Tick += delegate { RevisarTerminales(); };
+
+            timerConsulta = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            timerConsulta.Interval = TimeSpan.FromSeconds(2);
+            timerConsulta.Tick += delegate { ConsultarPanel(); };
+
+            timerReintento = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            timerReintento.Interval = TimeSpan.FromMilliseconds(700);
+            timerReintento.Tick += delegate
+            {
+                timerReintento.Stop();
+                if (minimizadasPrevias.Count > 0)
+                {
+                    ConsultarPanel();
+                }
+            };
+
+            timerAnimacion = new DispatcherTimer(DispatcherPriority.Normal, dispatcher);
+            timerAnimacion.Interval = TimeSpan.FromMilliseconds(1000.0 / 12.0);
+            timerAnimacion.Tick += delegate
+            {
+                foreach (VentanaLink v in ventanas.Values)
+                {
+                    v.AvanzarCuadro();
+                }
+            };
+        }
+
+        public void IniciarVigilancia()
+        {
+            timerTerminales.Start();
+            RevisarTerminales();
+        }
+
+        public void DetenerTodo()
+        {
+            bool habiaVisible = HayAlgunaVisible();
+            try { timerTerminales.Stop(); } catch { }
+            try { timerConsulta.Stop(); } catch { }
+            try { timerReintento.Stop(); } catch { }
+            try { timerAnimacion.Stop(); } catch { }
+            try { SystemEvents.DisplaySettingsChanged -= AlCambiarPantalla; } catch { }
+
+            List<VentanaLink> copia = new List<VentanaLink>(ventanas.Values);
+            ventanas.Clear();
+            ocultadasPorUsuario.Clear();
+            minimizadasPrevias.Clear();
+            for (int i = 0; i < copia.Count; i++)
+            {
+                try
+                {
+                    copia[i].OcultarVentana();
+                    copia[i].Close();
+                }
+                catch { }
+            }
+
+            if (habiaVisible)
+            {
+                MandarSoltar(null, true);
+            }
+        }
+
+        private bool HayAlgunaVisible()
+        {
+            foreach (VentanaLink v in ventanas.Values)
+            {
+                if (v.VisibleActualmente) return true;
+            }
+            return false;
+        }
+
+        private bool HayAlgunaOcupadaParaAcomodo()
+        {
+            foreach (VentanaLink v in ventanas.Values)
+            {
+                if (v.VisibleActualmente && v.EstaOcupadaParaAcomodo) return true;
+            }
+            return false;
+        }
+
+        private void AlCambiarPantalla(object sender, EventArgs e)
         {
             try
             {
-                PresentationSource fuente = PresentationSource.FromVisual(this);
-                if (fuente != null && fuente.CompositionTarget != null)
+                dispatcher.BeginInvoke(new Action(AcomodarVentanas));
+            }
+            catch { }
+        }
+
+        private void RevisarTerminales()
+        {
+            try
+            {
+                HashSet<IntPtr> todasTerminales = new HashSet<IntPtr>();
+                HashSet<IntPtr> minimizadas = new HashSet<IntPtr>();
+                StringBuilder clase = new StringBuilder(128);
+
+                Win32.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
                 {
-                    Matrix aDispositivo = fuente.CompositionTarget.TransformToDevice;
-                    Matrix desdeDispositivo = fuente.CompositionTarget.TransformFromDevice;
-
-                    Point supIzqFis = aDispositivo.Transform(new Point(x, y));
-                    Point infDerFis = aDispositivo.Transform(new Point(x + ancho, y + alto));
-
-                    Win32.RECT rectFisico = new Win32.RECT();
-                    rectFisico.Left = (int)Math.Round(supIzqFis.X);
-                    rectFisico.Top = (int)Math.Round(supIzqFis.Y);
-                    rectFisico.Right = (int)Math.Round(infDerFis.X);
-                    rectFisico.Bottom = (int)Math.Round(infDerFis.Y);
-
-                    IntPtr hMonitor = Win32.MonitorFromRect(ref rectFisico, Win32.MONITOR_DEFAULTTONEAREST);
-                    if (hMonitor != IntPtr.Zero)
+                    try
                     {
-                        Win32.MONITORINFO info = new Win32.MONITORINFO();
-                        info.cbSize = Marshal.SizeOf(typeof(Win32.MONITORINFO));
-                        if (Win32.GetMonitorInfo(hMonitor, ref info))
+                        if (!Win32.IsWindowVisible(hWnd)) return true;
+                        clase.Length = 0;
+                        int n = Win32.GetClassName(hWnd, clase, clase.Capacity);
+                        if (n <= 0) return true;
+                        string nombre = clase.ToString();
+                        if (!string.Equals(nombre, "CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.Ordinal) &&
+                            !string.Equals(nombre, "ConsoleWindowClass", StringComparison.Ordinal))
                         {
-                            Point trabajoSupIzq = desdeDispositivo.Transform(new Point(info.rcWork.Left, info.rcWork.Top));
-                            Point trabajoInfDer = desdeDispositivo.Transform(new Point(info.rcWork.Right, info.rcWork.Bottom));
-                            if (trabajoInfDer.X > trabajoSupIzq.X && trabajoInfDer.Y > trabajoSupIzq.Y)
+                            return true;
+                        }
+                        todasTerminales.Add(hWnd);
+                        if (Win32.IsIconic(hWnd))
+                        {
+                            minimizadas.Add(hWnd);
+                        }
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+
+                // Cerrar y olvidar Links de terminales que ya no existen.
+                List<IntPtr> cerradas = new List<IntPtr>();
+                foreach (IntPtr h in ventanas.Keys)
+                {
+                    if (!todasTerminales.Contains(h)) cerradas.Add(h);
+                }
+                for (int i = 0; i < cerradas.Count; i++)
+                {
+                    IntPtr h = cerradas[i];
+                    VentanaLink v = ventanas[h];
+                    ventanas.Remove(h);
+                    ocultadasPorUsuario.Remove(h);
+                    List<string> idsSoltar = v.VisibleActualmente ? new List<string>(v.SesionesIds) : null;
+                    try
+                    {
+                        v.OcultarVentana();
+                        v.Close();
+                    }
+                    catch { }
+                    if (idsSoltar != null && idsSoltar.Count > 0)
+                    {
+                        MandarSoltar(idsSoltar, false);
+                    }
+                }
+
+                // Olvidar ocultamientos de terminales que se cerraron o se volvieron a abrir.
+                List<IntPtr> limpiarOcultas = new List<IntPtr>();
+                foreach (IntPtr h in ocultadasPorUsuario)
+                {
+                    if (!todasTerminales.Contains(h) || !minimizadas.Contains(h))
+                    {
+                        limpiarOcultas.Add(h);
+                    }
+                }
+                for (int i = 0; i < limpiarOcultas.Count; i++)
+                {
+                    ocultadasPorUsuario.Remove(limpiarOcultas[i]);
+                }
+
+                List<IntPtr> recienMinimizadas = new List<IntPtr>();
+                foreach (IntPtr h in minimizadas)
+                {
+                    if (!minimizadasPrevias.Contains(h))
+                    {
+                        recienMinimizadas.Add(h);
+                    }
+                }
+
+                minimizadasPrevias.Clear();
+                foreach (IntPtr h in minimizadas)
+                {
+                    minimizadasPrevias.Add(h);
+                }
+
+                SincronizarVentanas();
+
+                if (minimizadasPrevias.Count > 0)
+                {
+                    if (!timerConsulta.IsEnabled)
+                    {
+                        ActualizarIntervaloConsulta();
+                        timerConsulta.Start();
+                    }
+                    if (recienMinimizadas.Count > 0)
+                    {
+                        if (AlgunaMinimizadaSinSesionConocida())
+                        {
+                            reintentosRestantes = 6;
+                        }
+                        ConsultarPanel();
+                    }
+                    if (SystemParameters.WorkArea != ultimaArea)
+                    {
+                        AcomodarVentanas();
+                    }
+                }
+                else
+                {
+                    timerConsulta.Stop();
+                    timerReintento.Stop();
+                    timerAnimacion.Stop();
+                    reintentosRestantes = 0;
+                }
+
+                if (acomodoPendiente && !HayAlgunaOcupadaParaAcomodo())
+                {
+                    AcomodarVentanas();
+                }
+            }
+            catch { }
+        }
+
+        private bool AlgunaMinimizadaSinSesionConocida()
+        {
+            Dictionary<string, List<DatosSesion>> porVentana = AgruparSesionesPorVentana();
+            foreach (IntPtr h in minimizadasPrevias)
+            {
+                if (ocultadasPorUsuario.Contains(h)) continue;
+                string clave = h.ToInt64().ToString(CultureInfo.InvariantCulture);
+                List<DatosSesion> lista;
+                if (!porVentana.TryGetValue(clave, out lista) || lista.Count == 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private Dictionary<string, List<DatosSesion>> AgruparSesionesPorVentana()
+        {
+            Dictionary<string, List<DatosSesion>> mapa = new Dictionary<string, List<DatosSesion>>(StringComparer.Ordinal);
+            if (ultimasSesiones == null) return mapa;
+            for (int i = 0; i < ultimasSesiones.Count; i++)
+            {
+                DatosSesion s = ultimasSesiones[i];
+                if (s == null || string.IsNullOrEmpty(s.Ventana)) continue;
+                List<DatosSesion> lista;
+                if (!mapa.TryGetValue(s.Ventana, out lista))
+                {
+                    lista = new List<DatosSesion>();
+                    mapa[s.Ventana] = lista;
+                }
+                lista.Add(s);
+            }
+            return mapa;
+        }
+
+        private VentanaLink ObtenerOCrearVentana(IntPtr hwnd)
+        {
+            VentanaLink v;
+            if (ventanas.TryGetValue(hwnd, out v)) return v;
+
+            v = new VentanaLink(hwnd, cuadros);
+            v.AlOcultarPorUsuario = AlOcultarPorUsuario;
+            v.AlTerminarArrastre = AlTerminarArrastre;
+            v.AlCambiarTamano = delegate { AcomodarVentanas(); };
+            v.AlSoltarFoco = delegate
+            {
+                if (acomodoPendiente && !HayAlgunaOcupadaParaAcomodo())
+                {
+                    AcomodarVentanas();
+                }
+            };
+            v.AlResponderPermiso = EnviarRespuestaPermiso;
+            v.AlResponderPreguntas = EnviarRespuestaPreguntas;
+            v.AlEnviarMensaje = EnviarMensaje;
+            ventanas[hwnd] = v;
+            return v;
+        }
+
+        private void SincronizarVentanas()
+        {
+            Dictionary<string, List<DatosSesion>> porVentana = AgruparSesionesPorVentana();
+            bool cambioVisibilidad = false;
+
+            foreach (IntPtr hwnd in minimizadasPrevias)
+            {
+                string clave = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture);
+                List<DatosSesion> sesionesDeEsta;
+                bool tieneClaude = porVentana.TryGetValue(clave, out sesionesDeEsta) && sesionesDeEsta.Count > 0;
+                bool ocultada = ocultadasPorUsuario.Contains(hwnd);
+
+                bool limpiar;
+                bool debeMostrar = ReglasVisibilidad.DebeMostrarseVentana(true, tieneClaude, ocultada, out limpiar);
+                if (limpiar) ocultadasPorUsuario.Remove(hwnd);
+
+                if (debeMostrar)
+                {
+                    VentanaLink v = ObtenerOCrearVentana(hwnd);
+                    v.AplicarSesiones(sesionesDeEsta);
+                    if (!v.VisibleActualmente)
+                    {
+                        cambioVisibilidad = true;
+                        v.MostrarVentana();
+                    }
+                }
+                else
+                {
+                    VentanaLink v;
+                    if (ventanas.TryGetValue(hwnd, out v) && v.VisibleActualmente)
+                    {
+                        cambioVisibilidad = true;
+                        List<string> idsSoltar = new List<string>(v.SesionesIds);
+                        v.OcultarVentana();
+                        if (idsSoltar.Count > 0) MandarSoltar(idsSoltar, false);
+                    }
+                }
+            }
+
+            // Ocultar las que correspondan a terminales que ya no están minimizadas (se abrieron).
+            foreach (KeyValuePair<IntPtr, VentanaLink> par in ventanas)
+            {
+                if (minimizadasPrevias.Contains(par.Key)) continue;
+                bool limpiar;
+                ReglasVisibilidad.DebeMostrarseVentana(false, false, ocultadasPorUsuario.Contains(par.Key), out limpiar);
+                if (limpiar) ocultadasPorUsuario.Remove(par.Key);
+
+                if (par.Value.VisibleActualmente)
+                {
+                    cambioVisibilidad = true;
+                    List<string> idsSoltar = new List<string>(par.Value.SesionesIds);
+                    par.Value.OcultarVentana();
+                    if (idsSoltar.Count > 0) MandarSoltar(idsSoltar, false);
+                }
+            }
+
+            if (HayAlgunaVisible())
+            {
+                if (!timerAnimacion.IsEnabled) timerAnimacion.Start();
+            }
+            else
+            {
+                timerAnimacion.Stop();
+            }
+
+            if (cambioVisibilidad || HayAlgunaVisible())
+            {
+                AcomodarVentanas();
+            }
+            ActualizarIntervaloConsulta();
+        }
+
+        private List<VentanaLink> ObtenerVisiblesEnOrdenApi()
+        {
+            Dictionary<string, int> orden = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (ultimasSesiones != null)
+            {
+                for (int i = 0; i < ultimasSesiones.Count; i++)
+                {
+                    string vClave = ultimasSesiones[i] != null ? ultimasSesiones[i].Ventana : null;
+                    if (!string.IsNullOrEmpty(vClave) && !orden.ContainsKey(vClave))
+                    {
+                        orden[vClave] = i;
+                    }
+                }
+            }
+
+            List<VentanaLink> visibles = new List<VentanaLink>();
+            foreach (VentanaLink v in ventanas.Values)
+            {
+                if (v.VisibleActualmente) visibles.Add(v);
+            }
+
+            visibles.Sort(delegate(VentanaLink a, VentanaLink b)
+            {
+                int oa;
+                int ob;
+                if (!orden.TryGetValue(a.ClaveVentana, out oa)) oa = int.MaxValue;
+                if (!orden.TryGetValue(b.ClaveVentana, out ob)) ob = int.MaxValue;
+                int cmp = oa.CompareTo(ob);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.ClaveVentana, b.ClaveVentana, StringComparison.Ordinal);
+            });
+            return visibles;
+        }
+
+        private void AcomodarVentanas()
+        {
+            if (HayAlgunaOcupadaParaAcomodo())
+            {
+                acomodoPendiente = true;
+                return;
+            }
+            acomodoPendiente = false;
+
+            List<VentanaLink> visibles = ObtenerVisiblesEnOrdenApi();
+            if (visibles.Count == 0) return;
+
+            try
+            {
+                Rect areaPrimaria = SystemParameters.WorkArea;
+                ultimaArea = areaPrimaria;
+
+                VentanaLink primera = visibles[0];
+                double w0 = primera.ObtenerAnchoActual();
+                double h0 = primera.ObtenerAltoActual();
+                double derecha = tienePosicionGuardada ? derechaGuardada : (areaPrimaria.Right - ReglasPosicion.Margen);
+                double abajo = tienePosicionGuardada ? abajoGuardada : (areaPrimaria.Bottom - ReglasPosicion.Margen);
+                Rect areaMonitor = primera.ObtenerAreaMonitorMasCercano(derecha - w0, abajo - h0, w0, h0);
+
+                List<VentanaLink> automaticas = new List<VentanaLink>();
+                List<Size> tamanos = new List<Size>();
+                List<Rect> obstaculos = new List<Rect>();
+
+                for (int i = 0; i < visibles.Count; i++)
+                {
+                    VentanaLink v = visibles[i];
+                    double w = v.ObtenerAnchoActual();
+                    double h = v.ObtenerAltoActual();
+
+                    if (i > 0 && v.PosicionManual)
+                    {
+                        Point aj = ReglasPosicion.AjustarDentroDeArea(v.ManualX, v.ManualY, w, h, areaMonitor);
+                        v.ManualX = aj.X;
+                        v.ManualY = aj.Y;
+                        v.MoverAutomaticamente(aj.X, aj.Y);
+                        obstaculos.Add(new Rect(aj.X, aj.Y, w, h));
+                    }
+                    else
+                    {
+                        automaticas.Add(v);
+                        tamanos.Add(new Size(w, h));
+                    }
+                }
+
+                if (automaticas.Count == 0) return;
+
+                Point[] posiciones = ReglasPosicion.Repartir(tamanos, derecha, abajo, areaMonitor, obstaculos);
+                for (int i = 0; i < automaticas.Count && i < posiciones.Length; i++)
+                {
+                    automaticas[i].MoverAutomaticamente(posiciones[i].X, posiciones[i].Y);
+                }
+            }
+            catch { }
+        }
+
+        private void AlOcultarPorUsuario(VentanaLink v)
+        {
+            if (v == null) return;
+            ocultadasPorUsuario.Add(v.HwndTerminal);
+            List<string> idsSoltar = new List<string>(v.SesionesIds);
+            v.OcultarVentana();
+            if (idsSoltar.Count > 0)
+            {
+                MandarSoltar(idsSoltar, false);
+            }
+            if (!HayAlgunaVisible()) timerAnimacion.Stop();
+            AcomodarVentanas();
+            ActualizarIntervaloConsulta();
+        }
+
+        private void AlTerminarArrastre(VentanaLink v)
+        {
+            if (v == null) return;
+            List<VentanaLink> visibles = ObtenerVisiblesEnOrdenApi();
+            if (visibles.Count > 0 && visibles[0] == v)
+            {
+                double ancho = v.ObtenerAnchoActual();
+                double alto = v.ObtenerAltoActual();
+                v.PosicionManual = false;
+                derechaGuardada = v.Left + ancho;
+                abajoGuardada = v.Top + alto;
+                tienePosicionGuardada = true;
+                GuardarPosicion(derechaGuardada, abajoGuardada);
+            }
+            else
+            {
+                v.PosicionManual = true;
+                v.ManualX = v.Left;
+                v.ManualY = v.Top;
+            }
+            AcomodarVentanas();
+        }
+
+        private void ActualizarIntervaloConsulta()
+        {
+            bool algunaConPeticion = false;
+            foreach (VentanaLink v in ventanas.Values)
+            {
+                if (v.VisibleActualmente && v.TienePeticionActiva)
+                {
+                    algunaConPeticion = true;
+                    break;
+                }
+            }
+            TimeSpan deseado = algunaConPeticion ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(2);
+            if (timerConsulta.Interval != deseado)
+            {
+                timerConsulta.Interval = deseado;
+            }
+        }
+
+        private List<string> RecolectarSesionesVisibles()
+        {
+            List<string> lista = new List<string>();
+            HashSet<string> vistos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<VentanaLink> visibles = ObtenerVisiblesEnOrdenApi();
+            for (int i = 0; i < visibles.Count; i++)
+            {
+                List<string> ids = visibles[i].SesionesIds;
+                for (int j = 0; j < ids.Count; j++)
+                {
+                    string id = ids[j];
+                    if (!string.IsNullOrEmpty(id) && vistos.Add(id))
+                    {
+                        lista.Add(id);
+                    }
+                }
+            }
+            return lista;
+        }
+
+        private void ConsultarPanel()
+        {
+            if (minimizadasPrevias.Count == 0 || consultando) return;
+            consultando = true;
+
+            List<string> visibles = RecolectarSesionesVisibles();
+            string url = "http://127.0.0.1:" + puerto + "/api/ventanita";
+            if (visibles.Count > 0)
+            {
+                url += "?visibles=" + Uri.EscapeDataString(string.Join(",", visibles.ToArray()));
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                RespuestaPanel resultado = null;
+                bool ok = false;
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "GET";
+                    req.Proxy = null;
+                    req.Timeout = 5000;
+                    req.ReadWriteTimeout = 5000;
+                    req.KeepAlive = false;
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        if (resp.StatusCode == HttpStatusCode.OK)
+                        {
+                            Stream stream = resp.GetResponseStream();
+                            if (stream != null)
                             {
-                                return new Rect(trabajoSupIzq, trabajoInfDer);
+                                using (StreamReader lector = new StreamReader(stream, Encoding.UTF8))
+                                {
+                                    string cuerpo = lector.ReadToEnd();
+                                    resultado = RespuestaPanel.DesdeJson(cuerpo);
+                                    ok = true;
+                                }
                             }
+                        }
+                    }
+                }
+                catch
+                {
+                    ok = false;
+                }
+
+                try
+                {
+                    dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        consultando = false;
+                        if (ok && resultado != null)
+                        {
+                            fallosSeguidos = 0;
+                            ultimasSesiones = resultado.Sesiones ?? new List<DatosSesion>();
+                            SincronizarVentanas();
+                            if (minimizadasPrevias.Count > 0 && AlgunaMinimizadaSinSesionConocida() && reintentosRestantes > 0)
+                            {
+                                reintentosRestantes--;
+                                timerReintento.Stop();
+                                timerReintento.Start();
+                            }
+                            else
+                            {
+                                timerReintento.Stop();
+                                reintentosRestantes = 0;
+                            }
+                        }
+                        else
+                        {
+                            fallosSeguidos++;
+                            if (fallosSeguidos >= 3)
+                            {
+                                foreach (VentanaLink v in ventanas.Values)
+                                {
+                                    if (v.VisibleActualmente) v.AplicarSinConexion();
+                                }
+                                ActualizarIntervaloConsulta();
+                            }
+                        }
+                    }));
+                }
+                catch
+                {
+                    consultando = false;
+                }
+            });
+        }
+
+        private void EnviarRespuestaPermiso(VentanaLink origen, string id, string decision)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["id"] = id;
+            payload["decision"] = decision;
+            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
+            {
+                if (origen != null) origen.Vista.NotificarResultadoRespuesta(id, ok, error);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void EnviarRespuestaPreguntas(VentanaLink origen, string id, Dictionary<string, string> respuestas)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["id"] = id;
+            payload["respuestas"] = respuestas;
+            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
+            {
+                if (origen != null) origen.Vista.NotificarResultadoRespuesta(id, ok, error);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void EnviarMensaje(VentanaLink origen, string sesion, string texto, bool esSugerida)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["sesion"] = sesion;
+            payload["texto"] = texto;
+            EnviarPostJson("/api/ventanita/mensaje", payload, 15000, delegate(bool ok, string error)
+            {
+                if (origen != null) origen.Vista.NotificarResultadoMensaje(ok, error, esSugerida);
+                if (ok) ConsultarPanel();
+            });
+        }
+
+        private void MandarSoltar(List<string> sesiones, bool sincrono)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            if (sesiones != null)
+            {
+                payload["sesiones"] = sesiones;
+            }
+            if (sincrono)
+            {
+                string err;
+                EjecutarPostHttp("/api/ventanita/soltar", payload, 1500, out err);
+                return;
+            }
+            EnviarPostJson("/api/ventanita/soltar", payload, 5000, null);
+        }
+
+        private void EnviarPostJson(string ruta, Dictionary<string, object> payload, int timeoutMs, Action<bool, string> alTerminar)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string error;
+                bool ok = EjecutarPostHttp(ruta, payload, timeoutMs, out error);
+                if (alTerminar != null)
+                {
+                    try
+                    {
+                        dispatcher.BeginInvoke(new Action(delegate
+                        {
+                            alTerminar(ok, error);
+                        }));
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        private bool EjecutarPostHttp(string ruta, Dictionary<string, object> payload, int timeoutMs, out string error)
+        {
+            error = null;
+            string url = "http://127.0.0.1:" + puerto + ruta;
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string json = ser.Serialize(payload);
+                byte[] bytes = new UTF8Encoding(false).GetBytes(json);
+
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.Method = "POST";
+                req.Proxy = null;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                req.KeepAlive = false;
+                req.ContentType = "application/json; charset=utf-8";
+                req.Headers.Add("X-Link", "1");
+                req.ContentLength = bytes.Length;
+
+                using (Stream reqStream = req.GetRequestStream())
+                {
+                    reqStream.Write(bytes, 0, bytes.Length);
+                }
+
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return resp.StatusCode == HttpStatusCode.OK;
+                }
+            }
+            catch (WebException wex)
+            {
+                error = LeerErrorRespuesta(wex.Response as HttpWebResponse);
+                if (string.IsNullOrEmpty(error)) error = "El panel de Link no respondió.";
+                return false;
+            }
+            catch
+            {
+                error = "No se pudo conectar con Link.";
+                return false;
+            }
+        }
+
+        private static string LeerErrorRespuesta(HttpWebResponse resp)
+        {
+            if (resp == null) return null;
+            try
+            {
+                using (resp)
+                {
+                    Stream stream = resp.GetResponseStream();
+                    if (stream == null) return null;
+                    using (StreamReader lector = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        string cuerpo = lector.ReadToEnd();
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(cuerpo);
+                        object val;
+                        if (obj != null && obj.TryGetValue("error", out val) && val != null)
+                        {
+                            return val.ToString();
                         }
                     }
                 }
             }
             catch { }
-            return SystemParameters.WorkArea;
+            return null;
         }
 
         private void CargarPosicionGuardada()
@@ -2891,380 +4190,6 @@ namespace LinkVentanita
                 }
             }
         }
-
-        private void Recolocar()
-        {
-            if (presionado || arrastrando) return;
-            try
-            {
-                Rect areaPrimaria = SystemParameters.WorkArea;
-                ultimaArea = areaPrimaria;
-                double ancho = ActualWidth > 0 ? ActualWidth : VistaVentanita.AnchoTarjeta;
-                double alto = ActualHeight > 0 ? ActualHeight : 220;
-
-                double x;
-                double y;
-                if (tienePosicionGuardada)
-                {
-                    x = derechaGuardada - ancho;
-                    y = abajoGuardada - alto;
-                }
-                else
-                {
-                    x = areaPrimaria.Right - ancho - 12;
-                    y = areaPrimaria.Bottom - alto - 12;
-                }
-
-                Rect areaMonitor = ObtenerAreaMonitorMasCercano(x, y, ancho, alto);
-                Point ajustado = ReglasPosicion.AjustarDentroDeArea(x, y, ancho, alto, areaMonitor);
-                Left = ajustado.X;
-                Top = ajustado.Y;
-            }
-            catch { }
-        }
-
-        private void MostrarVentana()
-        {
-            if (visibleActualmente) return;
-            visibleActualmente = true;
-            try
-            {
-                Show();
-                Recolocar();
-                vista.AlMostrarVentana();
-                ConsultarPanel();
-                ActualizarIntervaloConsulta();
-                timerConsulta.Start();
-                timerAnimacion.Start();
-            }
-            catch { }
-        }
-
-        private void OcultarVentana()
-        {
-            if (!visibleActualmente) return;
-            visibleActualmente = false;
-            try
-            {
-                DesactivarEscritura();
-                timerConsulta.Stop();
-                timerAnimacion.Stop();
-                Hide();
-                MandarSoltar(false);
-            }
-            catch { }
-        }
-
-        private void RevisarTerminales()
-        {
-            if (presionado || arrastrando) return;
-            try
-            {
-                List<IntPtr> minimizadas = new List<IntPtr>();
-                int abiertas = 0;
-                StringBuilder clase = new StringBuilder(128);
-
-                Win32.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
-                {
-                    try
-                    {
-                        if (!Win32.IsWindowVisible(hWnd)) return true;
-                        clase.Length = 0;
-                        int n = Win32.GetClassName(hWnd, clase, clase.Capacity);
-                        if (n <= 0) return true;
-                        string nombre = clase.ToString();
-                        if (!string.Equals(nombre, "CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.Ordinal) &&
-                            !string.Equals(nombre, "ConsoleWindowClass", StringComparison.Ordinal))
-                        {
-                            return true;
-                        }
-                        if (Win32.IsIconic(hWnd))
-                        {
-                            minimizadas.Add(hWnd);
-                        }
-                        else
-                        {
-                            abiertas++;
-                        }
-                    }
-                    catch { }
-                    return true;
-                }, IntPtr.Zero);
-
-                for (int i = 0; i < minimizadas.Count; i++)
-                {
-                    IntPtr h = minimizadas[i];
-                    if (!minimizadasPrevias.Contains(h))
-                    {
-                        ultimaMinimizada = h;
-                    }
-                }
-                minimizadasPrevias.Clear();
-                for (int i = 0; i < minimizadas.Count; i++)
-                {
-                    minimizadasPrevias.Add(minimizadas[i]);
-                }
-                if (minimizadas.Count > 0 && !minimizadasPrevias.Contains(ultimaMinimizada))
-                {
-                    ultimaMinimizada = minimizadas[0];
-                }
-
-                bool limpiar;
-                bool mostrar = ReglasVisibilidad.DebeMostrarse(minimizadas.Count, abiertas, ocultadaPorUsuario, out limpiar);
-                if (limpiar) ocultadaPorUsuario = false;
-
-                if (mostrar)
-                {
-                    MostrarVentana();
-                    if (SystemParameters.WorkArea != ultimaArea) Recolocar();
-                }
-                else
-                {
-                    OcultarVentana();
-                }
-            }
-            catch { }
-        }
-
-        private void RestaurarTerminal()
-        {
-            try
-            {
-                IntPtr objetivo = ultimaMinimizada;
-                if (objetivo == IntPtr.Zero || !Win32.IsWindow(objetivo))
-                {
-                    foreach (IntPtr h in minimizadasPrevias)
-                    {
-                        if (Win32.IsWindow(h))
-                        {
-                            objetivo = h;
-                            break;
-                        }
-                    }
-                }
-                if (objetivo != IntPtr.Zero)
-                {
-                    Win32.ShowWindow(objetivo, Win32.SW_RESTORE);
-                    Win32.SetForegroundWindow(objetivo);
-                }
-            }
-            catch { }
-        }
-
-        private void ActualizarIntervaloConsulta()
-        {
-            TimeSpan deseado = vista.TienePeticionActiva ? TimeSpan.FromSeconds(1) : TimeSpan.FromSeconds(2);
-            if (timerConsulta.Interval != deseado)
-            {
-                timerConsulta.Interval = deseado;
-            }
-        }
-
-        private void ConsultarPanel()
-        {
-            if (!visibleActualmente || consultando) return;
-            consultando = true;
-            string url = "http://127.0.0.1:" + puerto + "/api/ventanita?visible=1";
-
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                DatosEstado resultado = null;
-                bool ok = false;
-                try
-                {
-                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                    req.Method = "GET";
-                    req.Proxy = null;
-                    req.Timeout = 5000;
-                    req.ReadWriteTimeout = 5000;
-                    req.KeepAlive = false;
-                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                    {
-                        if (resp.StatusCode == HttpStatusCode.OK)
-                        {
-                            Stream stream = resp.GetResponseStream();
-                            if (stream != null)
-                            {
-                                using (StreamReader lector = new StreamReader(stream, Encoding.UTF8))
-                                {
-                                    string cuerpo = lector.ReadToEnd();
-                                    resultado = DatosEstado.DesdeJson(cuerpo);
-                                    ok = true;
-                                }
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                    ok = false;
-                }
-
-                try
-                {
-                    Dispatcher.BeginInvoke(new Action(delegate
-                    {
-                        consultando = false;
-                        if (ok && resultado != null)
-                        {
-                            fallosSeguidos = 0;
-                            vista.AplicarDatos(resultado);
-                            ActualizarIntervaloConsulta();
-                        }
-                        else
-                        {
-                            fallosSeguidos++;
-                            if (fallosSeguidos >= 3)
-                            {
-                                vista.AplicarDatos(DatosEstado.SinConexion());
-                                ActualizarIntervaloConsulta();
-                            }
-                        }
-                    }));
-                }
-                catch
-                {
-                    consultando = false;
-                }
-            });
-        }
-
-        private void EnviarRespuestaPermiso(string id, string decision)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["id"] = id;
-            payload["decision"] = decision;
-            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
-            {
-                vista.NotificarResultadoRespuesta(id, ok, error);
-                if (ok) ConsultarPanel();
-            });
-        }
-
-        private void EnviarRespuestaPreguntas(string id, Dictionary<string, string> respuestas)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["id"] = id;
-            payload["respuestas"] = respuestas;
-            EnviarPostJson("/api/ventanita/respuesta", payload, 5000, delegate(bool ok, string error)
-            {
-                vista.NotificarResultadoRespuesta(id, ok, error);
-                if (ok) ConsultarPanel();
-            });
-        }
-
-        private void EnviarMensaje(string sesion, string texto, bool esSugerida)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["sesion"] = sesion;
-            payload["texto"] = texto;
-            EnviarPostJson("/api/ventanita/mensaje", payload, 15000, delegate(bool ok, string error)
-            {
-                vista.NotificarResultadoMensaje(ok, error, esSugerida);
-                if (ok) ConsultarPanel();
-            });
-        }
-
-        private void MandarSoltar(bool sincrono)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            if (sincrono)
-            {
-                string err;
-                EjecutarPostHttp("/api/ventanita/soltar", payload, 1500, out err);
-                return;
-            }
-            EnviarPostJson("/api/ventanita/soltar", payload, 5000, null);
-        }
-
-        private void EnviarPostJson(string ruta, Dictionary<string, object> payload, int timeoutMs, Action<bool, string> alTerminar)
-        {
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                string error;
-                bool ok = EjecutarPostHttp(ruta, payload, timeoutMs, out error);
-                if (alTerminar != null)
-                {
-                    try
-                    {
-                        Dispatcher.BeginInvoke(new Action(delegate
-                        {
-                            alTerminar(ok, error);
-                        }));
-                    }
-                    catch { }
-                }
-            });
-        }
-
-        private bool EjecutarPostHttp(string ruta, Dictionary<string, object> payload, int timeoutMs, out string error)
-        {
-            error = null;
-            string url = "http://127.0.0.1:" + puerto + ruta;
-            try
-            {
-                JavaScriptSerializer ser = new JavaScriptSerializer();
-                string json = ser.Serialize(payload);
-                byte[] bytes = new UTF8Encoding(false).GetBytes(json);
-
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.Method = "POST";
-                req.Proxy = null;
-                req.Timeout = timeoutMs;
-                req.ReadWriteTimeout = timeoutMs;
-                req.KeepAlive = false;
-                req.ContentType = "application/json; charset=utf-8";
-                req.Headers.Add("X-Link", "1");
-                req.ContentLength = bytes.Length;
-
-                using (Stream reqStream = req.GetRequestStream())
-                {
-                    reqStream.Write(bytes, 0, bytes.Length);
-                }
-
-                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                {
-                    return resp.StatusCode == HttpStatusCode.OK;
-                }
-            }
-            catch (WebException wex)
-            {
-                error = LeerErrorRespuesta(wex.Response as HttpWebResponse);
-                if (string.IsNullOrEmpty(error)) error = "El panel de Link no respondió.";
-                return false;
-            }
-            catch
-            {
-                error = "No se pudo conectar con Link.";
-                return false;
-            }
-        }
-
-        private static string LeerErrorRespuesta(HttpWebResponse resp)
-        {
-            if (resp == null) return null;
-            try
-            {
-                using (resp)
-                {
-                    Stream stream = resp.GetResponseStream();
-                    if (stream == null) return null;
-                    using (StreamReader lector = new StreamReader(stream, Encoding.UTF8))
-                    {
-                        string cuerpo = lector.ReadToEnd();
-                        JavaScriptSerializer ser = new JavaScriptSerializer();
-                        Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(cuerpo);
-                        object val;
-                        if (obj != null && obj.TryGetValue("error", out val) && val != null)
-                        {
-                            return val.ToString();
-                        }
-                    }
-                }
-            }
-            catch { }
-            return null;
-        }
     }
 
     internal static class Programa
@@ -3284,9 +4209,14 @@ namespace LinkVentanita
                 string capturaLuego = null;
                 string ajustarVentana = null;
                 string ajustarArea = null;
+                string repartirTamanos = null;
+                string repartirAncla = null;
+                string repartirArea = null;
+                string reglasEntrada = null;
                 string rutaSalida = null;
                 int? escribirPid = null;
                 string revisarConsola = null;
+                string ventanasPids = null;
 
                 for (int i = 0; i < args.Length; i++)
                 {
@@ -3318,6 +4248,22 @@ namespace LinkVentanita
                         ajustarVentana = args[++i];
                         ajustarArea = args[++i];
                     }
+                    else if (a == "--repartir" && i + 1 < args.Length)
+                    {
+                        repartirTamanos = args[++i];
+                    }
+                    else if (a == "--ancla" && i + 1 < args.Length)
+                    {
+                        repartirAncla = args[++i];
+                    }
+                    else if (a == "--area" && i + 1 < args.Length)
+                    {
+                        repartirArea = args[++i];
+                    }
+                    else if (a == "--reglas" && i + 1 < args.Length)
+                    {
+                        reglasEntrada = args[++i];
+                    }
                     else if (a == "--escribir" && i + 1 < args.Length)
                     {
                         int pidVal;
@@ -3334,6 +4280,10 @@ namespace LinkVentanita
                     {
                         revisarConsola = args[++i];
                     }
+                    else if (a == "--ventanas" && i + 1 < args.Length)
+                    {
+                        ventanasPids = args[++i];
+                    }
                     else if (a == "--salida" && i + 1 < args.Length)
                     {
                         rutaSalida = args[++i];
@@ -3345,6 +4295,11 @@ namespace LinkVentanita
                     return EjecutarRevisarConsola(revisarConsola, rutaSalida);
                 }
 
+                if (ventanasPids != null && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarVentanas(ventanasPids, rutaSalida);
+                }
+
                 if (escribirPid.HasValue && !string.IsNullOrEmpty(rutaSalida))
                 {
                     return EjecutarEscribir(escribirPid.Value, rutaSalida);
@@ -3353,6 +4308,16 @@ namespace LinkVentanita
                 if (ajustarVentana != null && ajustarArea != null && !string.IsNullOrEmpty(rutaSalida))
                 {
                     return EjecutarAjustar(ajustarVentana, ajustarArea, rutaSalida);
+                }
+
+                if (repartirTamanos != null && repartirAncla != null && repartirArea != null && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarRepartir(repartirTamanos, repartirAncla, repartirArea, rutaSalida);
+                }
+
+                if (reglasEntrada != null && !string.IsNullOrEmpty(rutaSalida))
+                {
+                    return EjecutarReglas(reglasEntrada, rutaSalida);
                 }
 
                 if (capturaSalida != null && capturaDatos != null)
@@ -3425,6 +4390,122 @@ namespace LinkVentanita
             return 0;
         }
 
+        private static bool IntentarLeerDosNumeros(string texto, out double a, out double b)
+        {
+            a = 0;
+            b = 0;
+            if (string.IsNullOrEmpty(texto)) return false;
+            string[] partes = texto.Split(',');
+            if (partes.Length != 2) return false;
+            if (!double.TryParse(partes[0], NumberStyles.Float, CultureInfo.InvariantCulture, out a)) return false;
+            if (!double.TryParse(partes[1], NumberStyles.Float, CultureInfo.InvariantCulture, out b)) return false;
+            if (double.IsNaN(a) || double.IsInfinity(a)) return false;
+            if (double.IsNaN(b) || double.IsInfinity(b)) return false;
+            return true;
+        }
+
+        private static int EjecutarRepartir(string strTamanos, string strAncla, string strArea, string rutaSalida)
+        {
+            double derecha, abajo;
+            double areaX, areaY, areaAncho, areaAlto;
+            if (!IntentarLeerDosNumeros(strAncla, out derecha, out abajo)) return 1;
+            if (!IntentarLeerCuatroNumeros(strArea, out areaX, out areaY, out areaAncho, out areaAlto)) return 1;
+            if (areaAncho < 0 || areaAlto < 0) return 1;
+
+            List<Size> tamanos = new List<Size>();
+            if (!string.IsNullOrEmpty(strTamanos))
+            {
+                string[] items = strTamanos.Split(',');
+                for (int i = 0; i < items.Length; i++)
+                {
+                    string item = items[i] != null ? items[i].Trim() : "";
+                    if (item.Length == 0) continue;
+                    int idx = item.IndexOf('x');
+                    if (idx <= 0) idx = item.IndexOf('X');
+                    if (idx <= 0 || idx >= item.Length - 1) return 1;
+                    double w, h;
+                    if (!double.TryParse(item.Substring(0, idx), NumberStyles.Float, CultureInfo.InvariantCulture, out w)) return 1;
+                    if (!double.TryParse(item.Substring(idx + 1), NumberStyles.Float, CultureInfo.InvariantCulture, out h)) return 1;
+                    if (w < 0 || h < 0 || double.IsNaN(w) || double.IsNaN(h)) return 1;
+                    tamanos.Add(new Size(w, h));
+                }
+            }
+
+            Point[] puntos = ReglasPosicion.Repartir(tamanos, derecha, abajo, new Rect(areaX, areaY, areaAncho, areaAlto));
+            List<Dictionary<string, object>> salida = new List<Dictionary<string, object>>();
+            for (int i = 0; i < puntos.Length; i++)
+            {
+                Dictionary<string, object> p = new Dictionary<string, object>();
+                p["x"] = puntos[i].X;
+                p["y"] = puntos[i].Y;
+                salida.Add(p);
+            }
+
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string json = ser.Serialize(salida);
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalida));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(rutaSalida, json, new UTF8Encoding(false));
+            return 0;
+        }
+
+        private static int EjecutarReglas(string rutaEntrada, string rutaSalida)
+        {
+            string jsonEntrada = File.ReadAllText(rutaEntrada, Encoding.UTF8);
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(jsonEntrada);
+            if (obj == null) return 1;
+
+            string modo = DatosEstado.LeerTexto(obj, "modo", "");
+            Dictionary<string, object> salida = new Dictionary<string, object>();
+
+            if (string.Equals(modo, "visibilidad", StringComparison.OrdinalIgnoreCase))
+            {
+                bool minimizada = DatosEstado.LeerBool(obj, "minimizada", false);
+                bool tieneClaude = DatosEstado.LeerBool(obj, "tieneClaude", false);
+                bool ocultada = DatosEstado.LeerBool(obj, "ocultada", false);
+                bool limpiar;
+                bool mostrar = ReglasVisibilidad.DebeMostrarseVentana(minimizada, tieneClaude, ocultada, out limpiar);
+                salida["mostrar"] = mostrar;
+                salida["limpiarOcultamiento"] = limpiar;
+            }
+            else if (string.Equals(modo, "sesion", StringComparison.OrdinalIgnoreCase))
+            {
+                List<DatosSesion> lista = new List<DatosSesion>();
+                object crudoSes;
+                if (obj.TryGetValue("sesiones", out crudoSes) && crudoSes != null)
+                {
+                    IEnumerable en = crudoSes as IEnumerable;
+                    if (en != null && !(crudoSes is string))
+                    {
+                        foreach (object item in en)
+                        {
+                            Dictionary<string, object> sObj = item as Dictionary<string, object>;
+                            DatosSesion s = DatosSesion.DesdeDiccionario(sObj);
+                            if (s != null) lista.Add(s);
+                        }
+                    }
+                }
+                string actual = DatosEstado.LeerTexto(obj, "actual", "");
+                bool bloqueada = DatosEstado.LeerBool(obj, "bloqueada", false);
+                DatosSesion elegida = ReglasSesiones.ElegirSesion(lista, actual, bloqueada);
+                salida["id"] = elegida != null ? elegida.Id : null;
+                salida["meta"] = elegida != null
+                    ? ReglasSesiones.AgregarConteoSesiones(elegida.Datos != null ? elegida.Datos.Meta : "", lista.Count)
+                    : "";
+                salida["total"] = lista.Count;
+            }
+            else
+            {
+                return 1;
+            }
+
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalida));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(rutaSalida, ser.Serialize(salida), new UTF8Encoding(false));
+            return 0;
+        }
+
         private static void GuardarResultadoConsola(string rutaSalida, string motivo)
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
@@ -3462,6 +4543,84 @@ namespace LinkVentanita
 
             string motivo = EscritorConsola.EscribirEnProceso(pid, texto);
             GuardarResultadoConsola(rutaSalida, motivo);
+            return 0;
+        }
+
+        private static string BuscarVentanaConsola(int pid)
+        {
+            if (pid <= 0) return null;
+            try
+            {
+                Win32.FreeConsole();
+                if (!Win32.AttachConsole((uint)pid))
+                {
+                    return null;
+                }
+                try
+                {
+                    IntPtr hConsola = Win32.GetConsoleWindow();
+                    if (hConsola == IntPtr.Zero) return null;
+                    IntPtr hRaiz = Win32.GetAncestor(hConsola, Win32.GA_ROOTOWNER);
+                    if (hRaiz == IntPtr.Zero) return null;
+                    StringBuilder sb = new StringBuilder(256);
+                    int len = Win32.GetClassName(hRaiz, sb, sb.Capacity);
+                    if (len <= 0) return null;
+                    string clase = sb.ToString(0, len);
+                    if (string.Equals(clase, "CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.Ordinal) ||
+                        string.Equals(clase, "ConsoleWindowClass", StringComparison.Ordinal))
+                    {
+                        return hRaiz.ToInt64().ToString(CultureInfo.InvariantCulture);
+                    }
+                    return null;
+                }
+                finally
+                {
+                    Win32.FreeConsole();
+                }
+            }
+            catch
+            {
+                try { Win32.FreeConsole(); } catch { }
+                return null;
+            }
+        }
+
+        private static int EjecutarVentanas(string listaPids, string rutaSalida)
+        {
+            try { Win32.SetConsoleCtrlHandler(null, true); } catch { }
+
+            Dictionary<string, object> resultado = new Dictionary<string, object>();
+            if (!string.IsNullOrEmpty(listaPids))
+            {
+                string[] partes = listaPids.Split(',');
+                for (int i = 0; i < partes.Length; i++)
+                {
+                    string textoPid = partes[i] != null ? partes[i].Trim() : "";
+                    if (textoPid.Length == 0) continue;
+                    int pid;
+                    if (int.TryParse(textoPid, NumberStyles.Integer, CultureInfo.InvariantCulture, out pid) && pid > 0)
+                    {
+                        string clave = pid.ToString(CultureInfo.InvariantCulture);
+                        if (!resultado.ContainsKey(clave))
+                        {
+                            resultado[clave] = BuscarVentanaConsola(pid);
+                        }
+                    }
+                    else
+                    {
+                        if (!resultado.ContainsKey(textoPid))
+                        {
+                            resultado[textoPid] = null;
+                        }
+                    }
+                }
+            }
+
+            JavaScriptSerializer ser = new JavaScriptSerializer();
+            string json = ser.Serialize(resultado);
+            string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(rutaSalida));
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(rutaSalida, json, new UTF8Encoding(false));
             return 0;
         }
 
@@ -3648,7 +4807,7 @@ namespace LinkVentanita
 
                 EventWaitHandle eventoCerrar = null;
                 RegisteredWaitHandle espera = null;
-                VentanaLink ventana = null;
+                Coordinador coordinador = null;
                 try
                 {
                     eventoCerrar = new EventWaitHandle(false, EventResetMode.ManualReset, NombreEventoCerrar(puerto));
@@ -3661,7 +4820,7 @@ namespace LinkVentanita
                         e.Handled = true;
                     };
 
-                    ventana = new VentanaLink(puerto, recursos);
+                    coordinador = new Coordinador(puerto, recursos, app.Dispatcher);
 
                     espera = ThreadPool.RegisterWaitForSingleObject(
                         eventoCerrar,
@@ -3673,7 +4832,7 @@ namespace LinkVentanita
                                 {
                                     try
                                     {
-                                        if (ventana != null) ventana.DetenerTodo();
+                                        if (coordinador != null) coordinador.DetenerTodo();
                                         app.Shutdown();
                                     }
                                     catch { }
@@ -3685,12 +4844,12 @@ namespace LinkVentanita
                         -1,
                         true);
 
-                    ventana.IniciarVigilancia();
+                    coordinador.IniciarVigilancia();
                     app.Run();
                 }
                 finally
                 {
-                    try { if (ventana != null) ventana.DetenerTodo(); } catch { }
+                    try { if (coordinador != null) coordinador.DetenerTodo(); } catch { }
                     try { if (espera != null) espera.Unregister(null); } catch { }
                     try { if (eventoCerrar != null) eventoCerrar.Close(); } catch { }
                     try { mutex.ReleaseMutex(); } catch { }

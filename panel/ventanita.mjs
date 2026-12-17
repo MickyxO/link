@@ -72,8 +72,55 @@ function normalizarPeticion(p) {
   };
 }
 
-export function datosVentanita(estado, extra = {}) {
-  const pet = extra?.peticion && typeof extra.peticion === 'object' ? extra.peticion : null;
+function quitarNombreDeMeta(meta, nombre) {
+  const m = texto(meta).trim();
+  const n = texto(nombre).trim();
+  if (!m || !n) return m;
+  if (m.toLowerCase() === n.toLowerCase()) return '';
+  return m.split(' · ').filter((p) => p.trim().toLowerCase() !== n.toLowerCase()).join(' · ');
+}
+
+function rutaContiene(padre, hija) {
+  const p = texto(padre).trim();
+  const h = texto(hija).trim();
+  if (!p || !h) return false;
+  const rp = path.resolve(p);
+  const rh = path.resolve(h);
+  const rel = path.relative(
+    process.platform === 'win32' ? rp.toLowerCase() : rp,
+    process.platform === 'win32' ? rh.toLowerCase() : rh,
+  );
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function proyectoDeCwd(cwd, proyectos) {
+  if (!texto(cwd).trim() || !Array.isArray(proyectos) || proyectos.length === 0) return '';
+  let mejor = null;
+  let mejorLargo = -1;
+  for (const p of proyectos) {
+    if (!p || typeof p !== 'object' || !texto(p.ruta).trim()) continue;
+    if (!rutaContiene(p.ruta, cwd)) continue;
+    const largo = path.resolve(p.ruta).length;
+    if (largo > mejorLargo) {
+      mejor = p;
+      mejorLargo = largo;
+    }
+  }
+  return mejor ? (texto(mejor.nombre).trim() || texto(mejor.id).trim()) : '';
+}
+
+function construirDatos({
+  pet,
+  m,
+  encargos,
+  proyectos,
+  destinos,
+  hayWaiting,
+  metaWaiting,
+  hayBusy,
+  detalleBusy,
+  metaBusy,
+}) {
   if (pet) {
     return {
       animacion: 'esperando',
@@ -86,25 +133,10 @@ export function datosVentanita(estado, extra = {}) {
     };
   }
 
-  const sesiones = (Array.isArray(extra?.sesiones) ? extra.sesiones : [])
-    .filter((s) => s && typeof s === 'object')
-    .sort((a, b) => msDeSesion(b) - msDeSesion(a) || texto(a.sessionId || a.id).localeCompare(texto(b.sessionId || b.id)));
-
-  const sesionesIdle = sesiones.filter((s) => s.status === 'idle');
-  const sesionesWaiting = sesiones.filter((s) => s.status === 'waiting');
-  const sesionesBusy = sesiones.filter((s) => s.status === 'busy');
-
-  const destinos = sesionesIdle
-    .map((s) => ({ id: texto(s.sessionId || s.id).trim(), nombre: nombreDeSesion(s) }))
-    .filter((d) => d.id);
-
-  const m = estado?.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
   const animacion = m ? (texto(m.animacion).trim() || 'reposo') : 'reposo';
   const atencion = animacion === 'esperando';
   const titulo = m ? texto(m.etiqueta) : '';
 
-  const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
-  const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
   const job = typeof m?.encargo === 'string' && m.encargo
     ? encargos.find((e) => e?.id === m.encargo) || null
     : null;
@@ -127,17 +159,12 @@ export function datosVentanita(estado, extra = {}) {
   const mensajeSinSugerida = destinos.length > 0 ? { destinos, sugerida: null } : null;
   const mensajeConSugerida = destinos.length > 0 ? { destinos, sugerida } : null;
 
-  if (sesionesWaiting.length > 0) {
-    const ses = sesionesWaiting[0];
-    const nombre = nombreDeSesion(ses);
-    const meta = sesionesWaiting.length > 1
-      ? [nombre, `${sesionesWaiting.length - 1} más esperando`].filter(Boolean).join(' · ')
-      : nombre;
+  if (hayWaiting) {
     return {
       animacion: 'esperando',
       titulo: 'Claude te necesita',
       detalle: 'Abre la terminal para contestarle.',
-      meta,
+      meta: metaWaiting,
       atencion: true,
       peticion: null,
       mensaje: mensajeSinSugerida,
@@ -171,14 +198,13 @@ export function datosVentanita(estado, extra = {}) {
     };
   }
 
-  if (sesionesBusy.length > 0) {
-    const ses = sesionesBusy[0];
+  if (hayBusy) {
     const animOcupado = Object.hasOwn(ESTADOS, 'pensando') ? 'pensando' : 'trabajando';
     return {
       animacion: animOcupado,
       titulo: 'Claude está analizando',
-      detalle: nombreDeSesion(ses),
-      meta: sesionesBusy.length > 1 ? `${sesionesBusy.length - 1} más trabajando` : '',
+      detalle: detalleBusy,
+      meta: metaBusy,
       atencion: false,
       peticion: null,
       mensaje: mensajeSinSugerida,
@@ -206,6 +232,91 @@ export function datosVentanita(estado, extra = {}) {
     peticion: null,
     mensaje: mensajeSinSugerida,
   };
+}
+
+export function datosVentanita(estado, extra = {}) {
+  const pet = extra?.peticion && typeof extra.peticion === 'object' ? extra.peticion : null;
+  const sesiones = (Array.isArray(extra?.sesiones) ? extra.sesiones : [])
+    .filter((s) => s && typeof s === 'object')
+    .sort((a, b) => msDeSesion(b) - msDeSesion(a) || texto(a.sessionId || a.id).localeCompare(texto(b.sessionId || b.id)));
+
+  const sesionesIdle = sesiones.filter((s) => s.status === 'idle');
+  const sesionesWaiting = sesiones.filter((s) => s.status === 'waiting');
+  const sesionesBusy = sesiones.filter((s) => s.status === 'busy');
+
+  const destinos = sesionesIdle
+    .map((s) => ({ id: texto(s.sessionId || s.id).trim(), nombre: nombreDeSesion(s) }))
+    .filter((d) => d.id);
+
+  const m = estado?.mensaje && typeof estado.mensaje === 'object' ? estado.mensaje : null;
+  const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
+  const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
+
+  const metaWaiting = sesionesWaiting.length > 0
+    ? (sesionesWaiting.length > 1
+      ? [nombreDeSesion(sesionesWaiting[0]), `${sesionesWaiting.length - 1} más esperando`].filter(Boolean).join(' · ')
+      : nombreDeSesion(sesionesWaiting[0]))
+    : '';
+
+  return construirDatos({
+    pet,
+    m,
+    encargos,
+    proyectos,
+    destinos,
+    hayWaiting: sesionesWaiting.length > 0,
+    metaWaiting,
+    hayBusy: sesionesBusy.length > 0,
+    detalleBusy: sesionesBusy.length > 0 ? nombreDeSesion(sesionesBusy[0]) : '',
+    metaBusy: sesionesBusy.length > 1 ? `${sesionesBusy.length - 1} más trabajando` : '',
+  });
+}
+
+export function datosDeSesion(estado, sesion, { peticion = null, mensaje = undefined } = {}) {
+  const sesionId = texto(sesion?.sessionId || sesion?.id).trim();
+  const nombre = nombreDeSesion(sesion);
+  const mismaSesion = (id) => Boolean(sesionId && texto(id).trim().toLowerCase() === sesionId.toLowerCase());
+
+  const todosEncargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
+  const encargos = todosEncargos.filter((e) => mismaSesion(e?.sesion?.id));
+  const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
+
+  const destinos = sesion?.status === 'idle' && sesionId ? [{ id: sesionId, nombre }] : [];
+
+  let m = null;
+  if (mensaje !== undefined) {
+    if (mensaje && typeof mensaje === 'object') {
+      const encAjeno = typeof mensaje.encargo === 'string' && mensaje.encargo
+        && todosEncargos.some((e) => e?.id === mensaje.encargo && !mismaSesion(e?.sesion?.id));
+      if (!encAjeno) m = mensaje;
+    }
+  } else if (estado?.mensaje && typeof estado.mensaje === 'object') {
+    const em = estado.mensaje;
+    if (typeof em.encargo === 'string' && em.encargo) {
+      if (encargos.some((e) => e?.id === em.encargo)) m = em;
+    } else if (em.automatico === false && mismaSesion(estado?.bitacora?.sesion)) {
+      m = em;
+    }
+  }
+
+  const pet = peticion && typeof peticion === 'object'
+    ? { ...peticion, meta: quitarNombreDeMeta(peticion.meta, nombre) }
+    : null;
+
+  const base = construirDatos({
+    pet,
+    m,
+    encargos,
+    proyectos,
+    destinos,
+    hayWaiting: sesion?.status === 'waiting',
+    metaWaiting: '',
+    hayBusy: sesion?.status === 'busy',
+    detalleBusy: sesion?.status === 'busy' ? proyectoDeCwd(sesion?.cwd, proyectos) : '',
+    metaBusy: '',
+  });
+
+  return { ...base, nombre };
 }
 
 export function entornoVentanita(env = process.env) {
@@ -361,7 +472,7 @@ export function guardarAjustesVentanita(casa, cambios) {
   return nuevo;
 }
 
-function encontrarExeExistente(casa) {
+export function encontrarExeExistente(casa = rutaCasa()) {
   const dir = path.join(casa, 'ventanita');
   if (!fs.existsSync(dir)) return null;
   const exes = fs.readdirSync(dir)

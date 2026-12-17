@@ -187,7 +187,8 @@ export function crearGestorAvisos({
   leerSesiones = () => leerSesionesVivas(),
 } = {}) {
   const pendientes = new Map();
-  let ultimoVisibleMs = null;
+  let ultimoVisibleTodasMs = null;
+  const visiblesPorSesion = new Map();
   let timerRevision = null;
   let cerrado = false;
 
@@ -250,12 +251,37 @@ export function crearGestorAvisos({
     timerRevision.unref?.();
   }
 
-  function marcarVisible() {
-    ultimoVisibleMs = ahora();
+  function marcarVisible(ids) {
+    const t = ahora();
+    if (ids === undefined) {
+      ultimoVisibleTodasMs = t;
+      return;
+    }
+    if (!Array.isArray(ids)) return;
+    ultimoVisibleTodasMs = null;
+    for (const [clave, ts] of [...visiblesPorSesion.entries()]) {
+      if ((t - ts) > ventanaVisibleMs) visiblesPorSesion.delete(clave);
+    }
+    for (const id of ids) {
+      if (typeof id === 'string' && id.trim()) {
+        visiblesPorSesion.set(id.trim().toLowerCase(), t);
+      }
+    }
   }
 
-  function ventanaVisible() {
-    return ultimoVisibleMs !== null && (ahora() - ultimoVisibleMs) <= ventanaVisibleMs;
+  function ventanaVisible(sessionId) {
+    const t = ahora();
+    const todas = ultimoVisibleTodasMs !== null && (t - ultimoVisibleTodasMs) <= ventanaVisibleMs;
+    if (sessionId === undefined || sessionId === null || sessionId === '') {
+      if (todas) return true;
+      for (const ts of visiblesPorSesion.values()) {
+        if ((t - ts) <= ventanaVisibleMs) return true;
+      }
+      return false;
+    }
+    if (todas) return true;
+    const ts = visiblesPorSesion.get(String(sessionId).trim().toLowerCase());
+    return ts !== undefined && (t - ts) <= ventanaVisibleMs;
   }
 
   function recibirAviso(datos) {
@@ -276,7 +302,10 @@ export function crearGestorAvisos({
       }
       tipo = 'permiso';
     } else if (evento === 'PreToolUse' && herramienta === 'AskUserQuestion') {
-      if (!ventanaVisible()) return ignorar();
+      const visible = sessionId
+        ? ventanaVisible(sessionId)
+        : (ultimoVisibleTodasMs !== null && (ahora() - ultimoVisibleTodasMs) <= ventanaVisibleMs);
+      if (!visible) return ignorar();
       tipo = 'pregunta';
     } else {
       return ignorar();
@@ -430,18 +459,47 @@ export function crearGestorAvisos({
       : [409, { error: 'Eso ya se contestó o ya no está esperando.' }];
   }
 
-  function soltarPreguntas() {
-    ultimoVisibleMs = null;
+  function soltarPreguntas(ids) {
+    if (ids === undefined) {
+      ultimoVisibleTodasMs = null;
+      visiblesPorSesion.clear();
+      for (const [id, pet] of [...pendientes.entries()]) {
+        if (pet.tipo === 'pregunta') {
+          resolverPeticion(id, null);
+        }
+      }
+      return;
+    }
+    if (!Array.isArray(ids)) return;
+    const objetivo = new Set(
+      ids.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().toLowerCase()),
+    );
+    for (const clave of objetivo) {
+      visiblesPorSesion.delete(clave);
+    }
     for (const [id, pet] of [...pendientes.entries()]) {
-      if (pet.tipo === 'pregunta') {
+      if (pet.tipo === 'pregunta' && pet.sessionId && objetivo.has(pet.sessionId.toLowerCase())) {
         resolverPeticion(id, null);
       }
     }
   }
 
-  function peticionActual(sesionesOpt = null) {
+  function peticionActual(sesionesOpt = null, sessionId = null) {
     if (pendientes.size === 0) return null;
-    const pet = pendientes.values().next().value;
+    let pet;
+    let mas;
+    if (typeof sessionId === 'string' && sessionId.trim()) {
+      const objetivo = sessionId.trim().toLowerCase();
+      const propias = [...pendientes.values()].filter(
+        (p) => p.sessionId && p.sessionId.toLowerCase() === objetivo,
+      );
+      if (propias.length === 0) return null;
+      pet = propias[0];
+      mas = propias.length - 1;
+    } else {
+      pet = pendientes.values().next().value;
+      mas = pendientes.size - 1;
+    }
     let nombre = pet.nombreSesion || '';
     if (sesionesOpt && pet.sessionId) {
       const ses = buscarEnLista(sesionesOpt, pet.sessionId);
@@ -450,7 +508,6 @@ export function crearGestorAvisos({
         pet.nombreSesion = nombre;
       }
     }
-    const mas = pendientes.size - 1;
     const meta = [nombre, mas > 0 ? `${mas} más esperando` : ''].filter(Boolean).join(' · ');
     return {
       id: pet.id,
