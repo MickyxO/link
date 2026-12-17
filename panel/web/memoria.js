@@ -383,7 +383,7 @@ export function crearVistaMemoria({ alRecargar, abrirEncargo }) {
 
     if (filtro === 'todo' && origen === 'todos') {
       const sueltos = [
-        { id: ':modelos', titulo: 'Qué modelo rinde mejor', ayuda: 'Qué modelo conviene usar en cada tipo de job, según los resultados medidos.', texto: m.modelos },
+        { id: ':modelos', titulo: 'Observaciones sobre los modelos', ayuda: 'Notas escritas a mano sobre cómo se comportan los modelos.', texto: m.modelos },
         { id: ':archivadas', titulo: 'Lecciones archivadas', ayuda: 'Ya no se leen en los jobs: se unieron con otra o dejaron de servir.', texto: m.archivadas },
         { id: ':extra', titulo: 'Otras notas generales', ayuda: 'Texto suelto que no está en forma de lista.', texto: m.extra },
       ].filter((s) => s.texto && normalizarTexto(`${s.titulo} ${s.texto}`).includes(aguja));

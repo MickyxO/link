@@ -16,9 +16,9 @@ import {
   idsProyectos,
   proyecto,
   encargosDe,
-  estadisticas,
   consumoPorDia,
 } from '../scripts/datos.mjs';
+import { rendimientoModelos } from '../scripts/aprendizaje.mjs';
 import {
   planContinuar,
   planRetomar,
@@ -552,7 +552,7 @@ function construirEstado(estadoFondo) {
     cuota: estadoFondo.cuota,
     proyectos,
     encargos,
-    modelos: estadisticas(),
+    rendimiento: rendimientoModelos(encargosCrudos.map((x) => x.crudo)),
     consumo: consumoPorDia(),
   };
 }
@@ -568,6 +568,7 @@ const ETIQUETAS_BITACORA = Object.freeze({
   revisando: 'Le estoy echando un ojo',
   preparando: 'Preparando todo',
   trabajando: 'Estoy en eso',
+  afinando: 'Afinando detalles',
   festejando: '¡Listo, ya quedó!',
   mareado: 'Algo se atoró',
   cansado: 'Ya nos queda poco límite',
@@ -668,7 +669,7 @@ function animacionDeEncargo(e, vivo, hechoMs, ahoraMs) {
   const correcciones = Number(e.correcciones) || 0;
   if (vivo) {
     return correcciones > 0
-      ? { animacion: 'trabajando', etiqueta: 'Gemini está afinando detalles' }
+      ? { animacion: 'afinando', etiqueta: 'Gemini está afinando detalles' }
       : { animacion: 'trabajando', etiqueta: 'Gemini está chambeando' };
   }
   switch (e.estado) {

@@ -121,6 +121,21 @@ describe('elegirAnimacion', () => {
       },
     };
     assert.equal(elegirAnimacion(festejando, { limites: limitesAltos }).id, 'festejando');
+
+    const afinando = {
+      mensaje: {
+        mensaje: 'Le encontré detalles y Gemini los está arreglando.',
+        animacion: 'afinando',
+      },
+    };
+    assert.deepEqual(
+      elegirAnimacion(afinando, { limites: limitesAltos }),
+      {
+        id: 'afinando',
+        texto: 'Afinando detalles',
+        mensaje: 'Le encontré detalles y Gemini los está arreglando.',
+      },
+    );
   });
 
   it('caso 4: usa la animación, etiqueta y mensaje que envía el servidor sin recorrer encargos', () => {

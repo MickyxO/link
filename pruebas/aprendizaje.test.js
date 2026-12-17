@@ -346,3 +346,146 @@ describe('aprendizaje por área y nivel y filtro combinado de lecciones', async 
     assert.match(rGeneral.texto, /específico de Web/);
   });
 });
+
+describe('rendimientoModelos', async () => {
+  const { rendimientoModelos } = await import('../scripts/aprendizaje.mjs');
+
+  const job = (extra = {}) => ({
+    tipo: 'interfaz',
+    estado: 'integrado',
+    modeloInicial: 'gemini-4-neon-low',
+    correcciones: 0,
+    cerrado: '2026-12-16T10:00:00.000Z',
+    ejecuciones: [],
+    ...extra,
+  });
+
+  it('promedia con correcciones, distingue medido y estimado, maneja sin dato, Claude y correcciones del usuario', () => {
+    const lista = [
+      // Job abierto: se ignora
+      job({ estado: 'por-revisar', modeloInicial: 'gemini-4-neon-low', ejecuciones: [{ modelo: 'gemini-4-neon-low', segundos: 999, uso: { output_tokens: 9999 } }] }),
+      // Job 1 (neon-low): 1 intento + 1 corrección de Gemini, ambos medidos
+      job({
+        tipo: 'interfaz',
+        modeloInicial: 'gemini-4-neon-low',
+        correcciones: 1,
+        ejecuciones: [
+          { clase: 'encargo', modelo: 'gemini-4-neon-low', segundos: 100, uso: { output_tokens: 1000, input_tokens: 50000 }, cuota: { cincoHoras: 2 } },
+          { clase: 'correccion-1', modelo: 'gemini-4-neon-low', segundos: 50, uso: { output_tokens: 500, input_tokens: 20000 }, cuota: { cincoHoras: 1 } },
+        ],
+      }),
+      // Job 2 (neon-low): corrección pedida por el usuario -> cuenta a la primera y 0 fallos de Gemini; estimado por tokens
+      job({
+        tipo: 'codigo',
+        modeloInicial: 'gemini-4-neon-low',
+        correcciones: 1,
+        correccionesUsuario: [1],
+        ejecuciones: [
+          { clase: 'encargo', modelo: 'gemini-4-neon-low', segundos: 150, uso: { input_tokens: 1_000_000, output_tokens: 2000 } },
+        ],
+      }),
+      // Job 3 (neon-low): terminado por Claude -> NO cuenta a la primera; sin ejecuciones calculables (no entra al promedio de puntos)
+      job({
+        tipo: 'interfaz',
+        modeloInicial: 'gemini-4-neon-low',
+        correcciones: 2,
+        resueltoPor: 'claude',
+        ejecuciones: [{ clase: 'encargo', modelo: 'gemini-pro-orchestrator-argon', segundos: 300, uso: { output_tokens: 2500 } }],
+      }),
+      // Job 4 (modelo sin precio): puntos null, estimado false
+      job({
+        tipo: 'codigo',
+        modeloInicial: 'gemini-pro-orchestrator-argon',
+        correcciones: 0,
+        ejecuciones: [{ clase: 'encargo', modelo: 'gemini-pro-orchestrator-argon', segundos: 40, uso: { input_tokens: 500, output_tokens: 100 } }],
+      }),
+    ];
+
+    const r = rendimientoModelos(lista);
+    assert.equal(r.jobs, 4);
+    assert.deepEqual(r.modelos.map((m) => m.modelo), ['gemini-4-neon-low', 'gemini-pro-orchestrator-argon']);
+
+    const low = r.modelos[0];
+    assert.equal(low.jobs, 3);
+    assert.equal(low.primera, 1); // solo Job 2 (corrección del usuario); Job 1 falló Gemini, Job 3 terminó Claude
+    assert.equal(low.correcciones, 3); // 1 del Job 1 + 0 del Job 2 + 2 del Job 3
+    assert.equal(low.claude, 1);
+    assert.equal(low.segundos, (150 + 150 + 300) / 3);
+    assert.equal(low.salida, (1500 + 2000 + 2500) / 3);
+    assert.equal(low.estimado, true);
+    // Puntos promedia Job 1 (3) y Job 2 ((1_000_000 + 2000*5) * 9.3/1e6 = 9.393)
+    const esperadoPuntos = (3 + 1_010_000 * (9.3 / 1e6)) / 2;
+    assert.ok(Math.abs(low.puntos - esperadoPuntos) < 1e-9);
+    assert.deepEqual(low.tipos, { interfaz: 2, codigo: 1 });
+
+    const sinDato = r.modelos[1];
+    assert.equal(sinDato.puntos, null);
+    assert.equal(sinDato.estimado, false);
+
+    // Solo 1 modelo tiene >= 3 jobs -> destacados los tres son null
+    assert.deepEqual(r.destacados, { acierta: null, gasta: null, rapido: null });
+  });
+
+  it('calcula destacados con desempate por más jobs y devuelve null si faltan datos suficientes', () => {
+    // 2 modelos empatados en tasa a la primera (100 %), puntos (2) y segundos (60): gana el de más jobs (4 vs 3)
+    const mk = (modelo, n, { bien = true, puntos = 2, seg = 60 } = {}) => Array.from({ length: n }, () => job({
+      modeloInicial: modelo,
+      correcciones: bien ? 0 : 1,
+      ejecuciones: [{ modelo, segundos: seg, uso: { output_tokens: 100 }, cuota: { cincoHoras: puntos } }],
+    }));
+
+    const empate = rendimientoModelos([
+      ...mk('gemini-4-neon-low', 3, { bien: true, puntos: 2, seg: 60 }),
+      ...mk('gemini-4-neon-medium', 4, { bien: true, puntos: 2, seg: 60 }),
+      // Modelo con solo 2 jobs y mejor en todo: NO entra a destacados
+      ...mk('gemini-4-hydrogen-low', 2, { bien: true, puntos: 0.5, seg: 10 }),
+    ]);
+
+    assert.equal(empate.destacados.acierta.modelo, 'gemini-4-neon-medium');
+    assert.equal(empate.destacados.gasta.modelo, 'gemini-4-neon-medium');
+    assert.equal(empate.destacados.rapido.modelo, 'gemini-4-neon-medium');
+    assert.equal(empate.destacados.acierta.jobs, 4);
+    assert.equal(empate.destacados.acierta.primera, 4);
+    assert.equal(empate.destacados.gasta.estimado, false);
+    assert.equal(empate.destacados.rapido.segundos, 60);
+  });
+
+  it('agrupa por tipo, calcula variantes nivel+área y estadísticas de Claude', () => {
+    const lista = [
+      job({
+        tipo: 'interfaz', area: 'web', nivel: 'sencillo', modeloInicial: 'gemini-4-neon-low',
+        claude: { planeo: 'claude-opus-5-5' },
+        ejecuciones: [{ modelo: 'gemini-4-neon-low', segundos: 60, cuota: { cincoHoras: 1 } }],
+      }),
+      job({
+        tipo: 'interfaz', area: 'web', nivel: 'sencillo', modeloInicial: 'gemini-4-neon-low',
+        claude: { planeo: 'claude-opus-5-5' },
+        ejecuciones: [{ modelo: 'gemini-4-neon-low', segundos: 80, cuota: { cincoHoras: 1 } }],
+      }),
+      job({
+        tipo: 'interfaz', area: 'node', nivel: 'normal', modeloInicial: 'gemini-4-neon-medium',
+        correcciones: 1,
+        claude: { planeo: 'claude-opus-5-5' },
+        ejecuciones: [{ modelo: 'gemini-4-neon-medium', segundos: 120, cuota: { cincoHoras: 3 } }],
+      }),
+      job({
+        tipo: 'codigo', area: 'node', nivel: 'normal', modeloInicial: 'gemini-4-neon-medium',
+        ejecuciones: [{ modelo: 'gemini-4-neon-medium', segundos: 90, cuota: { cincoHoras: 2 } }],
+      }),
+    ];
+
+    const r = rendimientoModelos(lista);
+    assert.deepEqual(r.tipos.map((t) => [t.tipo, t.jobs]), [['interfaz', 3], ['codigo', 1]]);
+
+    const interfaz = r.tipos[0];
+    assert.equal('recomendado' in interfaz, false);
+    assert.equal(interfaz.modelos.every((m) => !('tipos' in m)), true);
+    assert.equal(interfaz.variantes.length, 2);
+    assert.deepEqual(
+      interfaz.variantes.map((v) => [v.area, v.nivel, v.jobs]),
+      [['web', 'sencillo', 2], ['node', 'normal', 1]],
+    );
+    assert.deepEqual(interfaz.claude, [{ modelo: 'claude-opus-5-5', jobs: 3, primera: 2 }]);
+    assert.equal(recomendarModelo('codigo', []).motivo, 'es con el que se empieza; todavía no tiene jobs así para medirlo');
+  });
+});

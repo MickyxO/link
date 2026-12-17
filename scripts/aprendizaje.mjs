@@ -257,7 +257,7 @@ export function recomendarModelo(tipo, encargos, { area = null, nivel = 'normal'
     : noAlcanza(vigentes[modelo]) ? `${explicarFallo(modelo, vigentes[modelo])}, pero es el tope: Carbon está bloqueado`
       : malos ? `${l.length === 1 ? 'su único job' : `1 de sus últimos ${l.length} jobs`} necesitó corrección; por un solo fallo no se cambia`
         : `acertó a la primera en ${l.length === 1 ? 'su último job' : `sus últimos ${l.length} jobs`}`;
-  const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'punto de partida, todavía sin resultados';
+  const inicio = nivel === 'sencillo' ? 'es sencillo, así que empieza con un modelo ligero' : 'es con el que se empieza; todavía no tiene jobs así para medirlo';
   let motivo = [cambio, prueba, desempeno].filter(Boolean).join('; ') || inicio;
   if (sinPropios && delNivel.length) motivo += `; todavía sin resultados propios en ${areaPedida}`;
   return { tipo, area: areaPedida, nivel, modelo, probar, motivo };
@@ -277,6 +277,128 @@ export function estadisticasClaude(encargos) {
     if (Number.isFinite(e.claude.salida)) { s.salida += e.claude.salida; s.medidos++; }
   }
   return Object.values(t).sort((a, b) => a.tipo.localeCompare(b.tipo) || pesoClaude(a.modelo) - pesoClaude(b.modelo));
+}
+
+const MIN_JOBS_DESTACADO = 3;
+
+function resumirModelos(lista, precios, conTipos) {
+  const mapa = new Map();
+  for (const e of lista) {
+    const modelo = e.modeloInicial || '(sin modelo)';
+    let s = mapa.get(modelo);
+    if (!s) {
+      s = { modelo, jobs: 0, primera: 0, correcciones: 0, claude: 0, puntosTotal: 0, conPuntos: 0, estimado: false, segundosTotal: 0, salidaTotal: 0, tipos: {} };
+      mapa.set(modelo, s);
+    }
+    s.jobs++;
+    if (e.resueltoPor === 'claude') s.claude++;
+    else if (aLaPrimera(e)) s.primera++;
+    s.correcciones += fallosDeGemini(e);
+    if (conTipos && e.tipo) s.tipos[e.tipo] = (s.tipos[e.tipo] || 0) + 1;
+
+    const ejecs = Array.isArray(e.ejecuciones) ? e.ejecuciones : [];
+    for (const r of ejecs) {
+      s.segundosTotal += Number(r?.segundos) || 0;
+      s.salidaTotal += Number(r?.uso?.output_tokens) || 0;
+    }
+    if (ejecs.length > 0) {
+      const lims = ejecs.map((r) => limiteDeEjecucion(r, precios));
+      if (lims.every(Boolean)) {
+        s.puntosTotal += suma(lims.map((l) => l.puntos));
+        s.conPuntos++;
+        if (lims.some((l) => !l.medido)) s.estimado = true;
+      }
+    }
+  }
+  return [...mapa.values()]
+    .map((s) => ({
+      modelo: s.modelo,
+      jobs: s.jobs,
+      primera: s.primera,
+      correcciones: s.correcciones,
+      claude: s.claude,
+      puntos: s.conPuntos > 0 ? s.puntosTotal / s.conPuntos : null,
+      estimado: s.conPuntos > 0 ? s.estimado : false,
+      segundos: s.segundosTotal / s.jobs,
+      salida: s.salidaTotal / s.jobs,
+      ...(conTipos ? { tipos: s.tipos } : {}),
+    }))
+    .sort((a, b) => b.jobs - a.jobs || a.modelo.localeCompare(b.modelo));
+}
+
+// Rendimiento consolidado por modelo y por tipo de job a partir de los encargos cerrados.
+export function rendimientoModelos(encargos) {
+  const todos = Array.isArray(encargos) ? encargos.filter(Boolean) : [];
+  const cerrados = todos.filter(cerrado);
+  const precios = preciosDeCuota(todos);
+  const modelos = resumirModelos(cerrados, precios, true);
+
+  const elegibles = modelos.filter((m) => m.jobs >= MIN_JOBS_DESTACADO);
+  let destacados = { acierta: null, gasta: null, rapido: null };
+  if (elegibles.length >= 2) {
+    const mejorAcierta = [...elegibles].sort(
+      (a, b) => (b.primera / b.jobs) - (a.primera / a.jobs) || b.jobs - a.jobs || a.modelo.localeCompare(b.modelo),
+    )[0];
+    const conPuntos = elegibles.filter((m) => m.puntos !== null);
+    const mejorGasta = conPuntos.length >= 2
+      ? [...conPuntos].sort((a, b) => a.puntos - b.puntos || b.jobs - a.jobs || a.modelo.localeCompare(b.modelo))[0]
+      : null;
+    const mejorRapido = [...elegibles].sort(
+      (a, b) => a.segundos - b.segundos || b.jobs - a.jobs || a.modelo.localeCompare(b.modelo),
+    )[0];
+    destacados = {
+      acierta: { modelo: mejorAcierta.modelo, jobs: mejorAcierta.jobs, primera: mejorAcierta.primera },
+      gasta: mejorGasta ? { modelo: mejorGasta.modelo, jobs: mejorGasta.jobs, puntos: mejorGasta.puntos, estimado: mejorGasta.estimado } : null,
+      rapido: { modelo: mejorRapido.modelo, jobs: mejorRapido.jobs, segundos: mejorRapido.segundos },
+    };
+  }
+
+  const claudeStats = estadisticasClaude(todos);
+  const porTipo = new Map();
+  for (const e of cerrados) {
+    if (!e.tipo) continue;
+    let lista = porTipo.get(e.tipo);
+    if (!lista) {
+      lista = [];
+      porTipo.set(e.tipo, lista);
+    }
+    lista.push(e);
+  }
+
+  const tipos = [...porTipo.entries()]
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .map(([tipo, lista]) => {
+      const comb = new Map();
+      for (const e of lista) {
+        const nivel = e.nivel || 'normal';
+        const area = e.area || null;
+        const clave = `${nivel}|${area || ''}`;
+        const prev = comb.get(clave);
+        if (prev) prev.jobs++;
+        else comb.set(clave, { nivel, area, jobs: 1 });
+      }
+      const variantes = [...comb.values()]
+        .sort((a, b) => b.jobs - a.jobs || String(a.area || '').localeCompare(String(b.area || '')) || a.nivel.localeCompare(b.nivel))
+        .map((v) => {
+          const rv = recomendarModelo(tipo, todos, { nivel: v.nivel, area: v.area });
+          return rv ? { nivel: v.nivel, area: v.area, modelo: rv.modelo, probar: rv.probar, motivo: rv.motivo, jobs: v.jobs } : null;
+        })
+        .filter(Boolean);
+
+      const claude = claudeStats
+        .filter((s) => s.tipo === tipo)
+        .map((s) => ({ modelo: s.modelo, jobs: s.n, primera: s.primera }));
+
+      return {
+        tipo,
+        jobs: lista.length,
+        variantes,
+        modelos: resumirModelos(lista, precios, false),
+        claude,
+      };
+    });
+
+  return { jobs: cerrados.length, modelos, destacados, tipos };
 }
 
 // Link no puede cambiar el modelo de la sesión: solo le da al usuario una recomendación con datos.

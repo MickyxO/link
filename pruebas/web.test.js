@@ -948,7 +948,11 @@ describe('memoria: apuntes con origen y temas por proyecto', async () => {
 
   it('junta lo aprendido en todos lados y dice dónde se encontró', () => {
     const m = construirMemoria({
-      globales: { lecciones: '- [error] Uno (2026-12-14, web-001)', decisiones: '- Regla (usuario, 2026-12-14)', modelos: 'Tabla\n\n## Vacía\n' },
+      globales: {
+        lecciones: '- [error] Uno (2026-12-14, web-001)',
+        decisiones: '- Regla (usuario, 2026-12-14)',
+        modelos: '# Modelos\n\n<!-- medido:inicio -->\n## Qué modelo conviene\nTabla\n<!-- medido:fin -->\n\n## Observaciones\n- Prefiero neon-low en CSS.\n',
+      },
       proyectos: {
         web: {
           contexto: '# Web\n\nRegistrado.\n\n## Qué es y para quién\nUna tienda. Vende.\n\n```\n## no es tema\n```\n',
@@ -961,7 +965,8 @@ describe('memoria: apuntes con origen y temas por proyecto', async () => {
       [['Dos', 'Mi Web', 'web', null], ['Uno', 'Mi Web', null, 'Portada']]);
     assert.equal(m.reglas[0].autor, 'usuario');
     assert.equal(m.notas.length, 1);
-    assert.equal(m.modelos, 'Tabla');
+    assert.equal(m.modelos, '- Prefiero neon-low en CSS.');
+    assert.equal(construirMemoria({ globales: { modelos: '<!-- medido:inicio -->Tabla<!-- medido:fin -->\n\n## Observaciones\n<!-- vacío -->\n' } }).modelos, '');
     const web = m.proyectos.find((p) => p.id === 'web');
     assert.equal(web.resumen, 'Una tienda.');
     assert.deepEqual(web.temas.map((t) => t.titulo), ['Qué es y para quién', 'Ficha del registro']);
@@ -1023,6 +1028,218 @@ describe('paleta: sin verdes de marca heredados', () => {
       for (const re of prohibidos) {
         assert.equal(re.test(contenido), false, `${nombre} no debe contener el verde de marca ${re}`);
       }
+    }
+  });
+});
+
+describe('panel: Consumo y Memoria con rendimiento de modelos', async () => {
+  const { crearVistaConsumo, resumirTipoModelos, nombreCortoModelo } = await import('../panel/web/consumo.js');
+  const { crearVistaMemoria } = await import('../panel/web/memoria.js');
+
+  it('resumirTipoModelos y nombreCortoModelo resuelven uno o varios modelos y quitan prefijos', () => {
+    assert.equal(nombreCortoModelo('gemini-4-neon-low'), 'neon-low');
+    assert.equal(nombreCortoModelo('gemini-pro-orchestrator-neon'), 'orchestrator-neon');
+    assert.equal(nombreCortoModelo('claude-opus-5-5'), 'opus-5-5');
+
+    // Mismo modelo en todas las variantes: usa motivo y probar de la variante con más jobs, terminado en punto.
+    assert.deepEqual(resumirTipoModelos([
+      { nivel: 'sencillo', area: 'web', modelo: 'gemini-4-neon-low', probar: null, motivo: 'motivo menor', jobs: 1 },
+      { nivel: 'normal', area: 'node', modelo: 'gemini-4-neon-low', probar: 'gemini-4-hydrogen-high', motivo: 'acertó a la primera en sus últimos 3 jobs', jobs: 4 },
+    ]), {
+      modelos: ['gemini-4-neon-low'],
+      textoModelos: 'neon-low',
+      motivo: 'Acertó a la primera en sus últimos 3 jobs.',
+      probar: 'gemini-4-hydrogen-high',
+    });
+
+    // Modelos distintos: ordenados por suma de jobs descendente, unidos con «o», sin probar arriba.
+    assert.deepEqual(resumirTipoModelos([
+      { nivel: 'sencillo', area: 'web', modelo: 'gemini-4-neon-low', probar: 'gemini-4-hydrogen-high', motivo: 'a', jobs: 2 },
+      { nivel: 'normal', area: 'node', modelo: 'gemini-4-neon-medium', probar: null, motivo: 'b', jobs: 5 },
+      { nivel: 'normal', area: 'web', modelo: 'gemini-4-neon-low', probar: null, motivo: 'c', jobs: 1 },
+    ]), {
+      modelos: ['gemini-4-neon-medium', 'gemini-4-neon-low'],
+      textoModelos: 'neon-medium o neon-low',
+      motivo: 'Depende del área y la dificultad. Ábrelo para ver cada caso.',
+      probar: null,
+    });
+
+    assert.deepEqual(resumirTipoModelos([]), { modelos: [], textoModelos: '', motivo: '', probar: null });
+  });
+
+  function crearDomSimulado() {
+    const crearNodo = (tag) => {
+      const listeners = new Map();
+      return {
+        tag,
+        className: '',
+        textContent: '',
+        value: '',
+        hidden: false,
+        open: false,
+        isConnected: true,
+        style: {},
+        dataset: {},
+        attrs: {},
+        children: [],
+        get firstChild() { return this.children[0] || null; },
+        get childElementCount() { return this.children.filter((c) => c && typeof c === 'object' && c.tag).length; },
+        setAttribute(k, v) { if (k === 'class') this.className = v; this.attrs[k] = v; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+        append(...items) { this.children.push(...items); },
+        addEventListener(ev, fn) { (listeners.get(ev) || listeners.set(ev, []).get(ev)).push(fn); },
+        removeEventListener() {},
+        contains() { return false; },
+        dispatch(ev) { for (const fn of listeners.get(ev) || []) fn({ target: this }); },
+        querySelector(sel) {
+          if (sel === '.franja-etiqueta span:last-child') {
+            const etiq = this.children.find((c) => String(c.className || '').includes('franja-etiqueta'));
+            return etiq?.children?.at(-1) || null;
+          }
+          return null;
+        },
+      };
+    };
+    return {
+      hidden: false,
+      createElement: crearNodo,
+      createElementNS: (_ns, tag) => crearNodo(tag),
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+      createDocumentFragment: () => crearNodo('#fragment'),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+  }
+
+  function recolectarTextos(nodo) {
+    if (!nodo || typeof nodo !== 'object') return [];
+    if (nodo.tipo === 'texto') return [nodo.textContent];
+    const propios = nodo.textContent ? [nodo.textContent] : [];
+    return [...propios, ...(nodo.children || []).flatMap(recolectarTextos)];
+  }
+
+  function buscarPorTag(nodo, tag, res = []) {
+    if (!nodo || typeof nodo !== 'object') return res;
+    if (nodo.tag === tag) res.push(nodo);
+    for (const h of nodo.children || []) buscarPorTag(h, tag, res);
+    return res;
+  }
+
+  it('muestra «Qué modelo rinde mejor» en Consumo, elimina «Detalle de medidas» y conserva tipos abiertos', () => {
+    const docPrevio = globalThis.document;
+    globalThis.document = crearDomSimulado();
+    try {
+      const vista = crearVistaConsumo();
+      const baseRendimiento = {
+        jobs: 7,
+        modelos: [
+          { modelo: 'gemini-4-neon-low', jobs: 4, primera: 4, correcciones: 0, claude: 0, puntos: 2.5, estimado: true, segundos: 180, salida: 1200, tipos: { interfaz: 4 } },
+          { modelo: 'gemini-4-neon-medium', jobs: 3, primera: 2, correcciones: 1, claude: 0, puntos: 6, estimado: false, segundos: 240, salida: 2400, tipos: { codigo: 3 } },
+        ],
+        destacados: {
+          acierta: { modelo: 'gemini-4-neon-low', jobs: 4, primera: 4 },
+          gasta: { modelo: 'gemini-4-neon-low', jobs: 4, puntos: 2.5, estimado: true },
+          rapido: { modelo: 'gemini-4-neon-low', jobs: 4, segundos: 180 },
+        },
+        tipos: [
+          {
+            tipo: 'interfaz',
+            jobs: 4,
+            variantes: [
+              { nivel: 'sencillo', area: 'web', modelo: 'gemini-4-neon-low', probar: 'gemini-4-hydrogen-high', motivo: 'acertó a la primera en su último job', jobs: 2 },
+              { nivel: 'normal', area: 'web', modelo: 'gemini-4-neon-medium', probar: null, motivo: 'es con el que se empieza; todavía no tiene jobs así para medirlo', jobs: 2 },
+            ],
+            modelos: [{ modelo: 'gemini-4-neon-low', jobs: 4, primera: 4, correcciones: 0, claude: 0, puntos: 2.5, estimado: true, segundos: 180, salida: 1200 }],
+            claude: [{ modelo: 'claude-opus-5-5', jobs: 4, primera: 3 }],
+          },
+          {
+            tipo: 'codigo',
+            jobs: 3,
+            variantes: [{ nivel: 'normal', area: 'node', modelo: 'gemini-4-neon-medium', probar: null, motivo: 'acertó a la primera en sus últimos 2 jobs', jobs: 3 }],
+            modelos: [{ modelo: 'gemini-4-neon-medium', jobs: 3, primera: 2, correcciones: 1, claude: 0, puntos: 6, estimado: false, segundos: 240, salida: 2400 }],
+            claude: [{ modelo: 'claude-sonnet-5-5', jobs: 1, primera: 1 }],
+          },
+        ],
+      };
+
+      vista.actualizar({ ahora: '2026-12-16T18:00:00Z', proyectos: [], consumo: [], rendimiento: baseRendimiento });
+      const todo = recolectarTextos(vista.elemento).join(' ');
+      assert.match(todo, /Qué modelo rinde mejor/);
+      assert.match(todo, /Los modelos más fuertes suelen recibir los jobs más difíciles: para comparar parejo, abre cada tipo de job\./);
+      assert.match(todo, /7 jobs terminados/);
+      assert.match(todo, /Comparación de modelos/);
+      assert.match(todo, /Cuál uso para cada tipo de job/);
+      assert.match(todo, /neon-low o neon-medium/);
+      assert.match(todo, /Depende del área y la dificultad\. Ábrelo para ver cada caso\./);
+      assert.match(todo, /Próxima prueba:\s*hydrogen-high\s*\./);
+      assert.match(todo, /Según el área y la dificultad/);
+      assert.match(todo, /De los 4 jobs que planeó\s+opus-5-5\s+, 3 salieron a la primera\./);
+      assert.match(todo, /El único job que planeó\s+sonnet-5-5\s+salió a la primera\./);
+      assert.doesNotMatch(todo, /Detalle de medidas/);
+      assert.doesNotMatch(todo, /Modelos en jobs cerrados/);
+
+      // Todos los <details> de tipos empiezan cerrados; al abrir uno, sigue abierto tras actualizar datos.
+      const detallesAntes = buscarPorTag(vista.elemento, 'details');
+      assert.equal(detallesAntes.length, 2);
+      assert.equal(detallesAntes[0].open, false);
+      assert.equal(detallesAntes[1].open, false);
+
+      detallesAntes[0].open = true;
+      detallesAntes[0].dispatch('toggle');
+
+      // Llegan datos nuevos -> se redibuja y el tipo abierto sigue abierto.
+      vista.actualizar({
+        ahora: '2026-12-16T18:05:00Z',
+        proyectos: [],
+        consumo: [],
+        rendimiento: { ...baseRendimiento, jobs: 8 },
+      });
+      const detallesDespues = buscarPorTag(vista.elemento, 'details');
+      assert.equal(detallesDespues.length, 2);
+      assert.equal(detallesDespues[0].open, true);
+      assert.equal(detallesDespues[1].open, false);
+    } finally {
+      globalThis.document = docPrevio;
+    }
+  });
+
+  it('quita «Qué modelo rinde mejor» de Memoria y solo muestra «Observaciones sobre los modelos» si hay texto a mano', () => {
+    const docPrevio = globalThis.document;
+    globalThis.document = crearDomSimulado();
+    try {
+      const vista = crearVistaMemoria({ alRecargar() {}, abrirEncargo() {} });
+
+      // Solo sección medida y Observaciones vacío -> no aparece ni «Qué modelo rinde mejor» ni «Observaciones sobre los modelos».
+      vista.actualizarNotas({
+        globales: {
+          lecciones: '',
+          decisiones: '',
+          archivadas: '',
+          modelos: '<!-- medido:inicio -->\n## Tabla\nDatos\n<!-- medido:fin -->\n\n## Observaciones\n',
+        },
+        proyectos: {},
+      });
+      const sinObs = recolectarTextos(vista.elemento).join(' ');
+      assert.doesNotMatch(sinObs, /Qué modelo rinde mejor/);
+      assert.doesNotMatch(sinObs, /Observaciones sobre los modelos/);
+
+      // Con texto escrito a mano bajo ## Observaciones -> muestra «Observaciones sobre los modelos».
+      vista.actualizarNotas({
+        globales: {
+          lecciones: '',
+          decisiones: '',
+          archivadas: '',
+          modelos: '<!-- medido:inicio -->\n## Tabla\nDatos\n<!-- medido:fin -->\n\n## Observaciones\nUsar neon-low para ajustes visuales.\n',
+        },
+        proyectos: {},
+      });
+      const conObs = recolectarTextos(vista.elemento).join(' ');
+      assert.doesNotMatch(conObs, /Qué modelo rinde mejor/);
+      assert.match(conObs, /Observaciones sobre los modelos/);
+      assert.match(conObs, /Usar neon-low para ajustes visuales/);
+    } finally {
+      globalThis.document = docPrevio;
     }
   });
 });

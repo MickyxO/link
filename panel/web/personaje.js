@@ -151,6 +151,12 @@ const caer = (t) => t < 0 ? null : t < 7 ? -Math.round(125 * (1 - (t / 7) ** 2))
 const polvo = (L, x, w, t) => { if (t >= 7 && t < 12) for (const [s, b] of [[-1, x], [1, x + w]]) for (let i = 0; i < 3; i++) rect(L, b + s * (2 + i * 3 + t - 7), SUELO - 1 - i * 2 - (t - 7), 2, 2, i ? G : C); };
 
 const golpe = (L, v) => { for (const [a, b, c, d] of v) L.linea([a, b], [c, d], O, 1); };
+// Martillo: la mano lo agarra del extremo del mango; "a" es su giro.
+const martillo = (L, x, y, a) => {
+  const c = Math.cos(a), s = Math.sin(a), T = (u, v) => [x + u * c - v * s, y + u * s + v * c];
+  const caja4 = (u0, v0, u1, v1, col) => L.poli([T(u0, v0), T(u1, v0), T(u1, v1), T(u0, v1)], col);
+  caja4(-5, -2.6, 16, 2.6, N); caja4(-4, -1.2, 16, 1.2, O); caja4(13, -8, 23, 8, N); caja4(14, -7, 22, 7, C); caja4(14, 3, 22, 4.4, G);
+};
 const letrero = (L, g) => { const luz = g > 6 && ![8, 9, 12].includes(g); rect(L, 112, 52, 3, 43, G); marco(L, 94, 32, 40, 21, luz ? O : G); palabra(L, 100, 39, 'LINK', luz ? C : G); if (luz && g < 20) for (const [a, b, c, d] of [[90, 30, 87, 27], [137, 30, 134, 27], [114, 28, 114, 24]]) L.linea([a, b], [c, d], O, 1); };
 export const ESTADOS = {
   entrada: { nombre: 'Entra y saluda', cuando: 'Abres el panel', n: 72, pose(f) {
@@ -194,6 +200,17 @@ export const ESTADOS = {
     return { f, pieA: { x: 34, y: 72 }, pieB: punta(66, sube ? -0.36 : 0), y: golpe ? 1 : 0, onda: 0.5, mira: [0, 0.5], parpado: f === 31 ? 1 : 0.22, ojo: f === 31 ? 'cerrado' : undefined, mano: { x: 24, y: 60 }, mano2: { x: 77, y: 56, ang: 0.2 },
       atras: [(L) => { piso(L, -46, 138); reloj(L, -26, 14, f); caja(L, -42, 95, 24, 20); }, (L) => globo(L, 92, f % 18 < 9 ? 8 : 9, '¿SÍ?')],
       frente: [(L) => { if (golpe) for (const [a, b, c, d] of [[85, 91, 89, 89], [86, 95, 91, 95], [84, 87, 86, 84]]) L.linea([a, b], [c, d], O, 1); }] };
+  } },
+  afinando: { nombre: 'Empareja las piezas', cuando: 'Gemini corrige un job', n: 96, pose(f) {
+    // Una pieza del muro quedó salida: la empareja con tres golpecitos y revisa con un ojo entrecerrado. Luego sale otra.
+    const col = f < 48 ? 0 : 1, t = f % 48, golpes = [15, 23, 31], dados = golpes.filter((g) => t >= g).length, hit = golpes.some((g) => t >= g && t < g + 2);
+    const sale = t < 4 ? Math.round(9 * suave(t / 4)) : [9, 6, 3, 0][dados], cx = 99 + col * 15, techo = 50 - sale;
+    const prox = golpes.find((g) => t < g), alza = prox === undefined ? 0 : t < 10 ? suave((t - 4) / 5) : t >= prox - 2 ? (prox - t) / 3 : hit ? 0 : 1;
+    const mira = t >= 34, gusto = t >= 40, baja = mira ? suave((t - 34) / 5) : t < 4 ? 1 - suave(t / 4) : 0;
+    const hx = mezcla(cx - 18 - 2 * alza, 83, baja), hy = mezcla(techo - 8 - 8 * alza, 56, baja), a = mezcla(-1.1 * alza, -1.35, baja);
+    return { f, ...parado(), x: mira && !gusto ? 3 : 0, y: hit ? 1 : 0, giro: mira && !gusto ? 0.09 : 0.04, onda: hit ? 1.4 : 0.5, mira: [4.5, mira ? 2 : 0.5], parpado: mira && !gusto ? 0.45 : 0, ojo: gusto && t < 47 ? 'feliz' : undefined, mano: { ...mano0 }, mano2: { x: hx, y: hy, ang: a * 0.5 },
+      atras: [(L) => { piso(L, -46, 138); herramientas(L, -38, 95); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { const x = 92 + c * 15, va = r === 0 && c === col, y = 50 + r * 15 - (va ? sale : 0); const lista = r === 0 && c === col && dados === 3; marco(L, x, y, 15, 15, va ? O : C); if (va && !lista) rect(L, x + 4, y + 4, 7, 7, O); else rect(L, x + 6, y + 6, 3, 3, O); } }],
+      frente: [(L) => { martillo(L, hx, hy, a); L.sprite(PUNO, hx, hy, 6, 5, a * 0.5, true); if (hit) golpe(L, [[cx - 9, techo - 3, cx - 13, techo - 6], [cx + 9, techo - 3, cx + 13, techo - 6]]); }] };
   } },
   festejando: { nombre: 'Pone la última pieza', cuando: 'Se integró un job', n: 96, pose(f) {
     // Acomoda la pieza que faltaba, el muro se enciende y se sacude las manos.

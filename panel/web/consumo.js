@@ -1,5 +1,5 @@
-// Vista 2 y 3: Consumo de tokens (gráficas + tabla) y comparativa de Modelos.
-import { el, limpiar, crearIcono, crearInsigniaEstado } from './dom.js';
+// Vista 2: Consumo de tokens (gráficas + barras) y rendimiento de modelos.
+import { el, limpiar, crearIcono } from './dom.js';
 import { crearGraficaColumnasApiladas } from './graficas.js';
 import {
   MEDIDAS_CONSUMO,
@@ -14,27 +14,101 @@ import {
   formatearEntero,
   formatearCompacto,
   formatearSegundos,
-  formatearDiaLargo,
   resumirPeriodo,
   textosFranja,
-  esFechaValida,
   fechaLocalIso,
 } from './util.js';
+
+const NOMBRES_TIPO = Object.freeze({
+  interfaz: 'Interfaz',
+  codigo: 'Código',
+  error: 'Errores',
+  funcionalidad: 'Funcionalidades',
+  mecanico: 'Ajustes pequeños',
+  pruebas: 'Pruebas',
+});
+
+const NOMBRES_AREA = Object.freeze({
+  node: 'Servidor',
+  web: 'Web',
+  movil: 'Móvil',
+  datos: 'Datos',
+  general: 'Varias áreas',
+});
+
+export function nombreCortoModelo(modelo) {
+  return String(modelo || '').replace(/^(?:gemini-(?:4|pro)-|claude-)/, '');
+}
+
+function capitalizar(texto) {
+  const s = String(texto || '').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+}
+
+function terminarEnPunto(texto) {
+  const s = String(texto || '').trim();
+  if (!s) return '';
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+// Resume qué modelo(s), motivo y próxima prueba mostrar en el encabezado de un tipo a partir de sus variantes.
+export function resumirTipoModelos(variantes) {
+  const lista = Array.isArray(variantes) ? variantes.filter((v) => v && v.modelo) : [];
+  if (lista.length === 0) {
+    return { modelos: [], textoModelos: '', motivo: '', probar: null };
+  }
+  const porModelo = new Map();
+  for (const v of lista) {
+    porModelo.set(v.modelo, (porModelo.get(v.modelo) || 0) + (Number(v.jobs) || 0));
+  }
+  const modelos = [...porModelo.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([m]) => m);
+
+  if (modelos.length === 1) {
+    const principal = [...lista].sort((a, b) => (Number(b.jobs) || 0) - (Number(a.jobs) || 0))[0];
+    return {
+      modelos,
+      textoModelos: nombreCortoModelo(principal.modelo),
+      motivo: terminarEnPunto(capitalizar(principal.motivo)),
+      probar: principal.probar || null,
+    };
+  }
+
+  return {
+    modelos,
+    textoModelos: modelos.map(nombreCortoModelo).join(' o '),
+    motivo: 'Depende del área y la dificultad. Ábrelo para ver cada caso.',
+    probar: null,
+  };
+}
+
+function textoJobs(n) {
+  return `${n} ${n === 1 ? 'job' : 'jobs'}`;
+}
+
+function formatearTiempoDestacado(segundos) {
+  const s = Math.max(0, Math.round(Number(segundos) || 0));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  return formatearSegundos(s);
+}
 
 export function crearVistaConsumo() {
   const raiz = el('section', { className: 'vista-consumo', 'aria-label': 'Consumo y modelos' });
 
-  // Estado persistente de filtros (sobrevive a cada actualización de datos).
+  // Estado persistente de filtros y tipos abiertos (sobrevive a cada actualización de datos).
   const filtros = {
     periodo: '7d',
     proyecto: 'todos',
     medida: 'salida', // La salida es siempre la medida inicial.
   };
+  const tiposAbiertos = new Set();
 
   let ultimoEstado = null;
   let firmaProyectosSelect = '';
   let firmaRenderConsumo = '';
-  let firmaRenderModelos = '';
+  let firmaRenderRendimiento = '';
 
   // Barra de filtros en una sola fila
   const selectPeriodo = el('select', { id: 'filtro-periodo', className: 'control-select' },
@@ -110,18 +184,6 @@ export function crearVistaConsumo() {
   // Nota condicional para filas sin-fecha
   const notaSinFecha = el('p', { className: 'nota-sin-fecha', hidden: true });
 
-  // Panel gráfica principal diaria
-  const contDiaria = el('div', { className: 'grafica-host' });
-  const graficaDiaria = crearGraficaColumnasApiladas(contDiaria);
-  const subDiaria = el('span', { className: 'panel-meta' });
-  const panelDiaria = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-diario' },
-    el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-diario', className: 'panel-titulo', text: 'Consumo diario por modelo' }),
-      subDiaria,
-    ),
-    contDiaria,
-  );
-
   // Paneles de dos columnas: límite de Gemini gastado y por modelo
   const contLimite = el('div');
   const subLimite = el('span', { className: 'panel-meta cifras' });
@@ -145,6 +207,33 @@ export function crearVistaConsumo() {
 
   const filaModelos = el('div', { className: 'consumo-dos-col' }, panelLimite, panelBarrasModelo);
 
+  // Panel de rendimiento de modelos (a todo el ancho, justo después de Límite / Por modelo)
+  const subRendimiento = el('span', { className: 'panel-meta cifras' });
+  const contRendimiento = el('div', { className: 'rend-cuerpo' });
+  const panelRendimiento = el('section', { className: 'panel panel-rendimiento', 'aria-labelledby': 'tit-rendimiento-modelos' },
+    el('header', { className: 'panel-cabecera' },
+      el('h2', { id: 'tit-rendimiento-modelos', className: 'panel-titulo', text: 'Qué modelo rinde mejor' }),
+      subRendimiento,
+    ),
+    el('p', {
+      className: 'rend-intro',
+      text: 'Cuenta los jobs terminados de todos tus proyectos, sin importar los filtros de arriba. Lo que gastó cada job incluye sus correcciones. Los modelos más fuertes suelen recibir los jobs más difíciles: para comparar parejo, abre cada tipo de job.',
+    }),
+    contRendimiento,
+  );
+
+  // Panel gráfica principal diaria
+  const contDiaria = el('div', { className: 'grafica-host' });
+  const graficaDiaria = crearGraficaColumnasApiladas(contDiaria);
+  const subDiaria = el('span', { className: 'panel-meta' });
+  const panelDiaria = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-diario' },
+    el('header', { className: 'panel-cabecera' },
+      el('h2', { id: 'tit-consumo-diario', className: 'panel-titulo', text: 'Consumo diario por modelo' }),
+      subDiaria,
+    ),
+    contDiaria,
+  );
+
   // Panel de uso por proyecto a todo el ancho
   const contUsoProyecto = el('div', { className: 'uso-proyectos' });
   const subProyecto = el('span', { className: 'panel-meta' });
@@ -156,27 +245,7 @@ export function crearVistaConsumo() {
     contUsoProyecto,
   );
 
-  // Tabla con todas las medidas (sin sumar medidas distintas entre sí)
-  const contTablaConsumo = el('div', { className: 'tabla-scroll' });
-  const panelTablaConsumo = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-tabla' },
-    el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-tabla', className: 'panel-titulo', text: 'Detalle de medidas' }),
-      el('span', { className: 'panel-meta', text: 'Cada medida se muestra por separado' }),
-    ),
-    contTablaConsumo,
-  );
-
-  // Sección 3 dentro de Consumo: tabla de Modelos
-  const contTablaModelos = el('div', { className: 'tabla-scroll' });
-  const panelModelos = el('section', { className: 'panel', 'aria-labelledby': 'tit-consumo-modelos' },
-    el('header', { className: 'panel-cabecera' },
-      el('h2', { id: 'tit-consumo-modelos', className: 'panel-titulo', text: 'Modelos en jobs cerrados' }),
-      el('span', { className: 'panel-meta', text: 'Promedios por job' }),
-    ),
-    contTablaModelos,
-  );
-
-  raiz.append(barraFiltros, franja, notaSinFecha, filaModelos, panelDiaria, panelBarrasProyecto, panelTablaConsumo, panelModelos, notaFija);
+  raiz.append(barraFiltros, franja, notaSinFecha, filaModelos, panelRendimiento, panelDiaria, panelBarrasProyecto, notaFija);
 
   function pintarFilasModelo(contenedor, filas) {
     const maximo = Math.max(...filas.map((f) => (Number.isFinite(f.valor) && f.valor > 0 ? f.valor : 0)), 0);
@@ -239,6 +308,217 @@ export function crearVistaConsumo() {
     }));
   }
 
+  function construirComparacionModelos(listaModelos, colores) {
+    const tabla = el('div', { className: 'rend-tabla' },
+      el('div', { className: 'rend-encabezado', 'aria-hidden': 'true' },
+        el('span', { text: 'Modelo' }),
+        el('span', { text: 'A la primera' }),
+        el('span', { className: 'rend-num', text: 'Límite por job' }),
+        el('span', { className: 'rend-num', text: 'Tiempo por job' }),
+        el('span', { className: 'rend-num', text: 'Correcciones' }),
+        el('span', { className: 'rend-num', text: 'Terminó Claude' }),
+      ),
+    );
+    const lista = el('ul', { className: 'rend-filas' });
+    for (const m of listaModelos) {
+      const { color } = colores.resolver(m.modelo);
+      const muestra = el('span', { className: 'rend-muestra', 'aria-hidden': 'true' });
+      muestra.style.backgroundColor = color;
+      const pct = m.jobs > 0 ? Math.max(0, Math.min(100, (m.primera / m.jobs) * 100)) : 0;
+      let relleno = false;
+      if (m.primera > 0) {
+        relleno = el('span');
+        relleno.style.width = `${pct}%`;
+        relleno.style.backgroundColor = color;
+      }
+
+      const celdaNum = (etiqueta, valor) => el('div', { className: 'rend-celda-num' },
+        el('span', { className: 'rend-etiq-movil', text: etiqueta }),
+        el('span', { className: 'rend-val cifras', text: valor }),
+      );
+
+      lista.append(el('li', { className: 'rend-fila' },
+        el('div', { className: 'rend-celda-modelo' },
+          muestra,
+          el('div', { className: 'rend-modelo-info' },
+            el('span', { className: 'rend-modelo-nombre', text: nombreCortoModelo(m.modelo), title: m.modelo }),
+            el('span', { className: 'rend-modelo-jobs cifras' },
+              el('span', { text: textoJobs(m.jobs) }),
+              m.jobs < 3 ? el('span', { className: 'rend-pocos', text: 'pocos datos' }) : false,
+            ),
+          ),
+        ),
+        el('div', { className: 'rend-celda-primera' },
+          el('span', { className: 'rend-etiq-movil', text: 'A la primera' }),
+          el('div', { className: 'rend-primera-fila' },
+            el('span', { className: 'rend-barra', 'aria-hidden': 'true' }, relleno),
+            el('span', { className: 'rend-primera-txt cifras', text: `${m.primera} de ${m.jobs}` }),
+          ),
+        ),
+        celdaNum('Límite por job', textoLimite(m.puntos, m.estimado)),
+        celdaNum('Tiempo por job', formatearSegundos(m.segundos)),
+        celdaNum('Correcciones', String(m.correcciones || 0)),
+        celdaNum('Terminó Claude', String(m.claude || 0)),
+      ));
+    }
+    tabla.append(lista);
+    return tabla;
+  }
+
+  function renderizarRendimiento(estado) {
+    const rend = estado?.rendimiento && typeof estado.rendimiento === 'object' ? estado.rendimiento : null;
+    const firma = JSON.stringify(rend);
+    if (firma === firmaRenderRendimiento) return;
+    firmaRenderRendimiento = firma;
+
+    limpiar(contRendimiento);
+    const totalJobs = Number(rend?.jobs) || 0;
+    subRendimiento.textContent = totalJobs > 0
+      ? `${totalJobs} ${totalJobs === 1 ? 'job terminado' : 'jobs terminados'}`
+      : '';
+
+    if (!rend || totalJobs === 0) {
+      contRendimiento.append(el('p', { className: 'estado-vacio', text: 'Aún no hay jobs terminados para comparar.' }));
+      return;
+    }
+
+    const colores = asignarColoresModelos(Array.isArray(estado?.consumo) ? estado.consumo : []);
+
+    // a) Destacados
+    const d = rend.destacados || {};
+    if (!d.acierta && !d.gasta && !d.rapido) {
+      contRendimiento.append(el('p', {
+        className: 'rend-destacados-vacio',
+        text: 'Faltan jobs para comparar: se necesitan al menos 3 de dos modelos distintos.',
+      }));
+    } else {
+      const bloqueDestacado = (etiqueta, dato, detalleFn) => el('div', { className: 'rend-destacado' },
+        el('span', { className: 'rend-destacado-etiq', text: etiqueta }),
+        dato
+          ? el('strong', { className: 'rend-destacado-modelo', text: nombreCortoModelo(dato.modelo), title: dato.modelo })
+          : el('strong', { className: 'rend-destacado-modelo rend-sin-dato', text: '—' }),
+        el('span', { className: 'rend-destacado-detalle cifras', text: dato ? detalleFn(dato) : 'Sin dato suficiente' }),
+      );
+      contRendimiento.append(el('div', { className: 'rend-destacados' },
+        bloqueDestacado('El que más acierta', d.acierta, (x) => `${x.primera} de ${textoJobs(x.jobs)} a la primera`),
+        bloqueDestacado('El que menos gasta', d.gasta, (x) => `${textoLimite(x.puntos, x.estimado)} del límite por job`),
+        bloqueDestacado('El más rápido', d.rapido, (x) => `${formatearTiempoDestacado(x.segundos)} por job`),
+      ));
+    }
+
+    // b) Comparación de modelos
+    const modelos = Array.isArray(rend.modelos) ? rend.modelos : [];
+    if (modelos.length > 0) {
+      contRendimiento.append(
+        el('h3', { className: 'rend-seccion-titulo', text: 'Comparación de modelos' }),
+        construirComparacionModelos(modelos, colores),
+      );
+    }
+
+    // c) Cuál uso para cada tipo de job
+    const tipos = Array.isArray(rend.tipos) ? rend.tipos : [];
+    if (tipos.length > 0) {
+      contRendimiento.append(el('h3', { className: 'rend-seccion-titulo', text: 'Cuál uso para cada tipo de job' }));
+      const contTipos = el('div', { className: 'rend-tipos' });
+      for (const t of tipos) {
+        const nombreTipo = NOMBRES_TIPO[t.tipo] || capitalizar(t.tipo);
+        const variantes = Array.isArray(t.variantes) ? t.variantes : [];
+        const resumen = resumirTipoModelos(variantes);
+        const detalle = el('details', { className: 'rend-tipo' },
+          el('summary', { className: 'rend-tipo-resumen' },
+            el('span', { className: 'plegable-flecha', 'aria-hidden': 'true' }, crearIcono('plegar')),
+            el('div', { className: 'rend-tipo-info' },
+              el('div', { className: 'rend-tipo-arriba' },
+                el('span', { className: 'rend-tipo-nombre', text: nombreTipo }),
+                el('span', { className: 'rend-tipo-jobs cifras', text: textoJobs(t.jobs) }),
+                resumen.textoModelos
+                  ? el('span', { className: 'rend-tipo-modelo', text: resumen.textoModelos, title: resumen.modelos.join(', ') })
+                  : false,
+              ),
+              resumen.motivo ? el('p', { className: 'rend-tipo-motivo', text: resumen.motivo }) : false,
+              resumen.probar
+                ? el('p', { className: 'rend-tipo-probar' },
+                  'Próxima prueba: ',
+                  el('strong', { text: nombreCortoModelo(resumen.probar), title: resumen.probar }),
+                  ', que es más ligero.',
+                )
+                : false,
+            ),
+          ),
+        );
+
+        const cuerpo = el('div', { className: 'rend-tipo-cuerpo' });
+        if (Array.isArray(t.modelos) && t.modelos.length > 0) {
+          cuerpo.append(construirComparacionModelos(t.modelos, colores));
+        }
+
+        if (variantes.length > 0) {
+          cuerpo.append(
+            el('h4', { className: 'rend-subtitulo', text: 'Según el área y la dificultad' }),
+            el('ul', { className: 'rend-variantes' },
+              variantes.map((v) => {
+                const areaTxt = v.area ? (NOMBRES_AREA[v.area] || v.area) : '';
+                const etiq = areaTxt ? `${areaTxt}, ${v.nivel}` : capitalizar(v.nivel);
+                const mot = terminarEnPunto(capitalizar(v.motivo));
+                return el('li', { className: 'rend-variante' },
+                  el('span', { className: 'rend-variante-etiq', text: `${etiq}: ` }),
+                  el('strong', { className: 'rend-variante-modelo', text: nombreCortoModelo(v.modelo), title: v.modelo }),
+                  mot ? `. ${mot}` : '.',
+                  v.probar
+                    ? el('span', { className: 'rend-variante-probar' },
+                      ' Próxima prueba: ',
+                      el('strong', { text: nombreCortoModelo(v.probar), title: v.probar }),
+                      '.',
+                    )
+                    : false,
+                );
+              }),
+            ),
+          );
+        }
+
+        const claudeLista = Array.isArray(t.claude) ? t.claude : [];
+        if (claudeLista.length > 0) {
+          const bloqueClaude = el('div', { className: 'rend-claude-lista' });
+          for (const c of claudeLista) {
+            const modeloEl = el('strong', { text: nombreCortoModelo(c.modelo), title: c.modelo });
+            if (c.jobs === 1) {
+              bloqueClaude.append(el('p', { className: 'rend-claude' },
+                'El único job que planeó ',
+                modeloEl,
+                c.primera === 1 ? ' salió a la primera.' : ' necesitó correcciones.',
+              ));
+            } else {
+              bloqueClaude.append(el('p', { className: 'rend-claude' },
+                `De los ${c.jobs} jobs que planeó `,
+                modeloEl,
+                `, ${c.primera} ${c.primera === 1 ? 'salió' : 'salieron'} a la primera.`,
+              ));
+            }
+          }
+          cuerpo.append(bloqueClaude);
+        }
+
+        detalle.append(cuerpo);
+        detalle.open = tiposAbiertos.has(t.tipo);
+        detalle.addEventListener('toggle', () => {
+          if (detalle.open) tiposAbiertos.add(t.tipo);
+          else tiposAbiertos.delete(t.tipo);
+        });
+        contTipos.append(detalle);
+      }
+      contRendimiento.append(contTipos);
+    }
+
+    // d) Nota final
+    const hayEstimado = modelos.some((m) => m.estimado) || Boolean(d.gasta?.estimado);
+    contRendimiento.append(el('p', {
+      className: 'modelo-nota',
+      text: 'El límite es el de 5 horas de Gemini.'
+        + (hayEstimado ? ' El signo ≈ indica un cálculo hecho con los tokens, porque no se midió directamente.' : ''),
+    }));
+  }
+
   function renderizarConsumo(estado, forzar = false) {
     const consumo = Array.isArray(estado?.consumo) ? estado.consumo : [];
     const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
@@ -280,8 +560,6 @@ export function crearVistaConsumo() {
     });
 
     const r = resumirPeriodo(filtrado.filasFiltradas, filtros.medida);
-    const periodoTxt = (PERIODOS_CONSUMO.find((p) => p.id === filtros.periodo)?.etiqueta || '').toLowerCase();
-    const parte = (v) => (r.total > 0 ? `${Math.round((v / r.total) * 100)} % del total` : 'Sin datos');
     const tx = textosFranja(filtros.medida, filtros.periodo, r.diasActivos);
     fTotal.nodo.querySelector('.franja-etiqueta span:last-child').textContent = tx.titulo;
     fTotal.valor.textContent = formatearCompacto(r.total);
@@ -310,7 +588,7 @@ export function crearVistaConsumo() {
       notaSinFecha.append(
         crearIcono('info'),
         el('span', {
-          text: `Incluye ${filtrado.filasSinFecha.length} fila(s) sin fecha en las barras horizontales y en la tabla (no aparecen en la gráfica diaria).`,
+          text: `Incluye ${filtrado.filasSinFecha.length} fila(s) sin fecha en las barras horizontales (no aparecen en la gráfica diaria).`,
         }),
       );
     } else if (filtros.periodo !== 'todo' && filtrado.tieneSinFechaEnProyecto) {
@@ -319,7 +597,7 @@ export function crearVistaConsumo() {
       notaSinFecha.append(
         crearIcono('info'),
         el('span', {
-          text: 'Hay consumo histórico sin fecha; cambia el periodo a «Todo» para verlo en las barras y la tabla.',
+          text: 'Hay consumo histórico sin fecha; cambia el periodo a «Todo» para verlo en las barras.',
         }),
       );
     } else {
@@ -375,133 +653,6 @@ export function crearVistaConsumo() {
     // 3. Claude y Gemini por proyecto (en "todo" incluye sin-fecha)
     subProyecto.textContent = etiquetaMedida;
     pintarUsoProyectos(agruparConsumoPorProyecto(filtrado.filasFiltradas, filtros.medida), nombresProyectos);
-
-    // 3. Tabla con todas las medidas por separado
-    limpiar(contTablaConsumo);
-    if (filtrado.filasFiltradas.length === 0) {
-      contTablaConsumo.append(el('p', { className: 'estado-vacio', text: 'Sin consumo registrado para estos filtros.' }));
-      return;
-    }
-
-    const filasOrdenadas = [...filtrado.filasFiltradas].sort((a, b) => {
-      const fa = esFechaValida(a.fecha) ? a.fecha : '0000-00-00';
-      const fb = esFechaValida(b.fecha) ? b.fecha : '0000-00-00';
-      if (fa !== fb) return fb.localeCompare(fa);
-      return (b[filtros.medida] || 0) - (a[filtros.medida] || 0);
-    });
-
-    const totales = { entrada: 0, salida: 0, cacheLeida: 0, cacheEscrita: 0 };
-    for (const f of filasOrdenadas) {
-      totales.entrada += f.entrada || 0;
-      totales.salida += f.salida || 0;
-      totales.cacheLeida += f.cacheLeida || 0;
-      totales.cacheEscrita += f.cacheEscrita || 0;
-    }
-
-    const tabla = el('table', { className: 'tabla tabla-consumo' },
-      el('thead', null, el('tr', null,
-        el('th', { text: 'Fecha' }),
-        el('th', { text: 'Proyecto' }),
-        el('th', { text: 'Modelo' }),
-        el('th', { text: 'Proveedor' }),
-        el('th', { className: 'num', text: 'Salida' }),
-        el('th', { className: 'num', text: 'Entrada' }),
-        el('th', { className: 'num', text: 'Caché leída' }),
-        el('th', { className: 'num', text: 'Caché escrita' }),
-      )),
-      el('tbody', null,
-        filasOrdenadas.map((f) => {
-          const { color } = colores.resolver(f.modelo);
-          const muestra = el('span', { className: 'leyenda-muestra' });
-          muestra.style.backgroundColor = color;
-          return el('tr', null,
-            el('td', {
-              className: 'cifras',
-              text: esFechaValida(f.fecha) ? formatearDiaLargo(f.fecha) : 'Sin fecha',
-            }),
-            el('td', { text: nombresProyectos.get(f.proyecto) || f.proyecto }),
-            el('td', { className: 'celda-modelo' }, muestra, el('span', { text: f.modelo })),
-            el('td', { className: 'texto-sec', text: f.proveedor || '—' }),
-            el('td', { className: 'num cifras', text: formatearEntero(f.salida) }),
-            el('td', { className: 'num cifras', text: formatearEntero(f.entrada) }),
-            el('td', { className: 'num cifras', text: formatearEntero(f.cacheLeida) }),
-            el('td', { className: 'num cifras', text: formatearEntero(f.cacheEscrita) }),
-          );
-        }),
-      ),
-      el('tfoot', null, el('tr', { className: 'fila-total' },
-        el('th', { colspan: '4', scope: 'row', text: 'Total por medida (sin mezclar columnas)' }),
-        el('td', { className: 'num cifras', text: formatearEntero(totales.salida) }),
-        el('td', { className: 'num cifras', text: formatearEntero(totales.entrada) }),
-        el('td', { className: 'num cifras', text: formatearEntero(totales.cacheLeida) }),
-        el('td', { className: 'num cifras', text: formatearEntero(totales.cacheEscrita) }),
-      )),
-    );
-    contTablaConsumo.append(tabla);
-  }
-
-  function renderizarModelos(estado) {
-    const modelos = Array.isArray(estado?.modelos) ? estado.modelos : [];
-    const firma = JSON.stringify(modelos);
-    if (firma === firmaRenderModelos) return;
-    firmaRenderModelos = firma;
-
-    limpiar(contTablaModelos);
-    if (modelos.length === 0) {
-      contTablaModelos.append(el('p', { className: 'estado-vacio', text: 'Aún no hay jobs aprobados o integrados para comparar modelos.' }));
-      return;
-    }
-
-    const tabla = el('table', { className: 'tabla tabla-modelos' },
-      el('thead', null, el('tr', null,
-        el('th', { text: 'Tipo' }),
-        el('th', { text: 'Modelo' }),
-        el('th', { className: 'num', text: 'Jobs' }),
-        el('th', { className: 'num', text: 'A la primera' }),
-        el('th', { className: 'num', text: 'Correcciones' }),
-        el('th', { className: 'num', text: 'Terminó Claude' }),
-        el('th', { className: 'num', text: 'Salida / job' }),
-        el('th', { className: 'num', text: 'Seg / job' }),
-      )),
-      el('tbody', null,
-        modelos.map((m) => {
-          const n = Math.max(1, Number(m.n) || 0);
-          const salidaPorEncargo = Math.round((Number(m.salida) || 0) / n);
-          const segPorEncargo = Math.round((Number(m.segundos) || 0) / n);
-          const pocosDatos = (Number(m.n) || 0) < 5;
-
-          const celdaEncargos = el('td', { className: 'num cifras' },
-            el('span', { text: String(m.n || 0) }),
-          );
-          if (pocosDatos) {
-            celdaEncargos.append(
-              document.createTextNode(' '),
-              crearInsigniaEstado('info', 'pocos datos', 'neutro'),
-            );
-          }
-
-          return el('tr', null,
-            el('td', { text: m.tipo || '—' }),
-            el('td', { className: 'mono', text: m.modelo || '—' }),
-            celdaEncargos,
-            el('td', { className: 'num cifras', text: String(m.primera || 0) }),
-            el('td', { className: 'num cifras', text: String(m.correcciones || 0) }),
-            el('td', { className: 'num cifras', text: String(m.claude || 0) }),
-            el('td', {
-              className: 'num cifras',
-              title: `Promedio: ${formatearEntero(salidaPorEncargo)} · Total: ${formatearEntero(m.salida)}`,
-              text: formatearCompacto(salidaPorEncargo),
-            }),
-            el('td', {
-              className: 'num cifras',
-              title: `${segPorEncargo} s por job (${formatearSegundos(m.segundos)} en total)`,
-              text: `${segPorEncargo} s`,
-            }),
-          );
-        }),
-      ),
-    );
-    contTablaModelos.append(tabla);
   }
 
   selectPeriodo.addEventListener('change', () => {
@@ -520,7 +671,7 @@ export function crearVistaConsumo() {
   function actualizar(estado) {
     ultimoEstado = estado;
     renderizarConsumo(estado, false);
-    renderizarModelos(estado);
+    renderizarRendimiento(estado);
   }
 
   return {

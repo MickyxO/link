@@ -683,7 +683,7 @@ function archivar(o) {
 // Bitácora de Link: el saludo, lo pendiente y las sugerencias que Claude deja para el panel,
 // junto con los límites del plan de Claude que solo Claude puede leer.
 const ANIMACIONES_SALUDO = new Set([
-  'reposo', 'trabajando', 'preparando', 'revisando', 'esperando', 'festejando', 'mareado', 'cansado',
+  'reposo', 'trabajando', 'afinando', 'preparando', 'revisando', 'esperando', 'festejando', 'mareado', 'cansado',
 ]);
 
 function saludo(o) {

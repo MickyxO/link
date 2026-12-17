@@ -1222,21 +1222,6 @@ body {
   background: rgba(218, 87, 42, 0.12);
 }
 
-.fila-total th,
-.fila-total td {
-  border-top: 1px solid var(--linea-activa);
-  border-bottom: none;
-  font-weight: 700;
-  color: var(--texto);
-}
-
-.celda-modelo {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-
 /* ==================== VISTA 4: ENCARGOS Y DETALLE ==================== */
 .tabla-titulo-btn {
   display: flex;

@@ -248,7 +248,7 @@ test('GET /api/ventanita responde los siete campos y rechaza Host ajeno con 403'
 
 const hayCsc = process.platform === 'win32' && fs.existsSync(rutaCsc());
 
-test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda vez; --captura genera PNG válido', { skip: !hayCsc }, (t) => {
+test('prepararVentanita compila, genera los 11 cuadros y no recompila la segunda vez; --captura genera PNG válido', { skip: !hayCsc }, (t) => {
   const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-build-'));
   t.after(() => {
     fs.rmSync(tmpCasa, { recursive: true, force: true });
@@ -261,12 +261,12 @@ test('prepararVentanita compila, genera los 10 cuadros y no recompila la segunda
 
   const mtime1 = fs.statSync(r1.exe).mtimeMs;
 
-  // Verifica los 10 archivos de cuadros con tamaño n * 11040 (2 píxeles por byte)
+  // Verifica los 11 archivos de cuadros con tamaño n * 11040 (2 píxeles por byte)
   const bytesCuadro = (ANCHO * ALTO) / 2;
   assert.equal(bytesCuadro, 11040);
   const dirCuadros = path.join(r1.recursos, 'cuadros');
   const ids = Object.keys(ESTADOS);
-  assert.equal(ids.length, 10);
+  assert.equal(ids.length, 11);
   for (const id of ids) {
     const f = path.join(dirCuadros, `${id}.bin`);
     assert.ok(fs.existsSync(f), `Falta ${id}.bin`);

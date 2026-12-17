@@ -559,6 +559,7 @@ export function extraerCuotaGemini(cuota) {
 
 export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
   const consumo = Array.isArray(estado?.consumo) ? estado.consumo : [];
+  const rendimientoModelos = Array.isArray(estado?.rendimiento?.modelos) ? estado.rendimiento.modelos : [];
   const modelos = Array.isArray(estado?.modelos) ? estado.modelos : [];
   const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
   const inicio7d = sumarDias(hoy, -6);
@@ -575,7 +576,13 @@ export function calcularResumenKpis(estado, hoy = fechaLocalIso()) {
   let cerrados = 0;
   let primera = 0;
   let claude = 0;
-  if (modelos.length > 0) {
+  if (rendimientoModelos.length > 0) {
+    for (const m of rendimientoModelos) {
+      cerrados += Number(m?.jobs) || 0;
+      primera += Number(m?.primera) || 0;
+      claude += Number(m?.claude) || 0;
+    }
+  } else if (modelos.length > 0) {
     for (const m of modelos) {
       cerrados += Number(m?.n) || 0;
       primera += Number(m?.primera) || 0;
@@ -1027,6 +1034,16 @@ export function repartirCorrecciones(encargos) {
   return r;
 }
 
+// Extrae solo el texto escrito a mano bajo «## Observaciones» en modelos.md, ignorando lo medido.
+export function extraerObservacionesModelos(markdown) {
+  const sinMedido = String(markdown || '')
+    .replace(/\r/g, '')
+    .replace(/<!--\s*medido:inicio\s*-->[\s\S]*?<!--\s*medido:fin\s*-->/g, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+  const tema = dividirTemas(sinMedido).find((t) => /^observaciones$/i.test(t.titulo.trim()));
+  return tema ? tema.texto.trim() : '';
+}
+
 // Reúne todas las notas en un solo modelo: aprendizajes, reglas generales y proyectos.
 export function construirMemoria(notas, proyectos = [], encargos = []) {
   const nombres = new Map((proyectos || []).map((p) => [p.id, p.nombre]));
@@ -1087,7 +1104,7 @@ export function construirMemoria(notas, proyectos = [], encargos = []) {
     notas: lecciones.filter((a) => a.tipo === 'nota').sort(recientes),
     reglas: decGlobal.apuntes.map((a) => completar(a, null)),
     extra: [lecGlobal.resto, decGlobal.resto].filter(Boolean).join('\n\n'),
-    modelos: dividirTemas(globales.modelos).map((t) => (t.titulo ? `## ${t.titulo}\n\n${t.texto}` : t.texto)).join('\n\n'),
+    modelos: extraerObservacionesModelos(globales.modelos),
     proyectos: listaProyectos,
   };
 }

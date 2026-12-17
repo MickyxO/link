@@ -101,6 +101,20 @@ export const ESTADOS_ASOMADO = {
     return { mira: [0, 0.5], parpado: f === 40 ? 1 : f < 36 ? 0.25 : 0, izq: {}, der: { sube: f < 36 ? tecleo(f, 9) : undefined },
       frente(L) { for (const a of [0, 1]) L.dib(77 + a, f % 12 < 6 ? 9 : 8, PREG, O); } };
   } },
+  afinando: { nombre: 'Empareja las piezas', cuando: 'Gemini corrige un job', n: 96, pose(f) {
+    const col = f < 48 ? 1 : 2, t = f % 48, golpes = [15, 23, 31], dados = golpes.filter((g) => t >= g).length, hit = golpes.some((g) => t >= g && t < g + 2), prox = golpes.find((g) => t < g);
+    const sale = t < 4 ? t : [4, 3, 1, 0][dados], alto = prox === undefined ? 8 * suave((t - 33) / 5) : t < 5 ? 8 : prox - t <= 2 ? 2 * (prox - t) : hit ? 0 : 6, gusto = t >= 40 && t < 47;
+    return { y: hit ? 1 : 0, x: t >= 34 && t < 40 ? 1 : 0, onda: 0.6, mira: [2.6, hit ? 1 : 0], parpado: t >= 34 && t < 40 ? 0.45 : 0, ojo: gusto ? 'feliz' : undefined, izq: {}, der: null,
+      frente(L) {
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { const va = !r && c === col, x = 73 + c * 6, y = 15 + r * 6 - (va ? sale : 0); for (let j = 0; j < 5; j++) for (let i = 0; i < 5; i++) if ((va && dados < 3) || j % 4 === 0 || i % 4 === 0) L.p(x + i, y + j, va ? O : C); L.p(x + 2, y + 2, O); }
+        const x = 73 + col * 6, y = 15 - sale - Math.round(alto);
+        for (let i = 0; i < 9; i++) L.p(x - 8 + i, y - 3, O);
+        for (let j = -7; j < 0; j++) for (let i = 0; i < 5; i++) L.p(x + i, y + j, j === -2 ? G : C);
+        for (let j = -1; j < 7; j++) for (let i = -1; i < 6; i++) if (!((i < 0 || i > 4) && (j < 0 || j > 5))) L.p(x - 13 + i, y - 6 + j, N);
+        L.dib(x - 13, y - 6, ['.###.', '#####', '##.##', '#####', '#####', '.###.'], C);
+        if (hit) for (const d of [[-2, 0], [-3, -1], [6, 0], [7, -1]]) L.p(x + d[0], y + d[1], O);
+      } };
+  } },
   festejando: { nombre: 'Pone la última pieza', cuando: 'Se integró un job', n: 72, pose(f) {
     const cae = f < 12, golpe = f === 12 || f === 13, gusto = f >= 24 && f < 62, sube = gusto && f % 12 < 4 ? [1, 1, 1] : undefined;
     return { y: golpe ? 2 : gusto && f % 12 < 4 ? -1 : 0, onda: golpe ? 1.6 : 0.7, mira: cae ? [2.6, -2.6 + 3 * suave(f / 12)] : f < 24 ? [2.6, 1] : [0, 0], ojo: gusto && f < 50 ? 'feliz' : undefined, parpado: parpadea(f, 56), izq: { sube }, der: null,

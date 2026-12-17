@@ -163,6 +163,8 @@ describe('servidor local del panel de Link', () => {
     assert.equal(estado.json.encargos[0].id, 'demo-001');
     assert.equal(estado.json.cuota.disponible, false);
     assert.deepEqual(estado.json.cuota.limites, []);
+    assert.equal(estado.json.rendimiento.jobs, 1);
+    assert.equal(estado.json.modelos, undefined);
 
     // Pedir directamente el encargo dañado da 500 JSON y el servidor sigue vivo.
     const roto = await peticion({ puerto, ruta: '/api/encargos/demo-002' });
@@ -629,7 +631,7 @@ describe('mensaje automático de Link', () => {
       enfoque: 'Link · Interfaz del panel',
       fecha: '2026-12-15T00:12:00.000Z',
       automatico: true,
-      animacion: 'trabajando',
+      animacion: 'afinando',
       etiqueta: 'Gemini está afinando detalles',
     });
   });
