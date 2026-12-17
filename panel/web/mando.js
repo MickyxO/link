@@ -128,6 +128,16 @@ export function nivelUso(usado) {
   return 'normal';
 }
 
+export function formatearMinutosCortos(seg) {
+  const s = Math.max(0, Math.round(Number(seg) || 0));
+  if (s < 60) return '< 1 min';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const rm = m % 60;
+  return rm ? `${h} h ${rm} min` : `${h} h`;
+}
+
 export function normalizarNota(nota, proyectos = []) {
   if (typeof nota === 'string') {
     const texto = nota.trim();
@@ -185,6 +195,8 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   const tituloSaludo = el('span', { className: 'inicio-saludo-hora' });
   const tituloEnfoque = el('span', { className: 'chip chip-acento' });
   const mensaje = el('p', { className: 'inicio-mensaje' });
+  const otrosEnMarchaEl = el('p', { className: 'inicio-otros-en-marcha' });
+  otrosEnMarchaEl.hidden = true;
   const firma = el('p', { className: 'inicio-firma' });
   const heroe = el('article', { className: 'tarjeta inicio-link', 'aria-label': 'Mensaje de Link' },
     el('div', { className: 'personaje-zona' },
@@ -197,6 +209,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
         tituloEnfoque,
       ),
       mensaje,
+      otrosEnMarchaEl,
       firma,
     ),
   );
@@ -229,11 +242,19 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   const tarjetaProyectos = el('article', { className: 'tarjeta tarjeta-proyectos', 'aria-labelledby': 'tit-proyectos' }, cabecera('tit-proyectos', 'enlace', 'Proyectos', 'azul'), listaProyectos);
   const tarjetaIdeas = el('article', { className: 'tarjeta tarjeta-ideas', 'aria-labelledby': 'tit-ideas' }, cabecera('tit-ideas', 'chispa', 'Sugerencias de Link', 'violeta'), listaIdeas);
 
-  // Último job con su actividad.
+  // Último job con su actividad (o Jobs en marcha cuando hay 2 o más vivos).
   const consola = crearConsolaActividad({ etiqueta: 'Actividad del job' });
+  const tituloTarjetaActividad = el('h2', { id: 'tit-actividad', className: 'tarjeta-titulo', text: 'Último job' });
+  const cabeceraActividad = el('div', { className: 'tarjeta-cabecera tono-acento' },
+    el('span', { className: 'tarjeta-icono' }, crearIcono('pulso')),
+    tituloTarjetaActividad,
+  );
+  const listaVivos = el('ul', { className: 'actividad-vivos', 'aria-label': 'Jobs en marcha' });
+  listaVivos.hidden = true;
   const tituloActividad = el('button', { type: 'button', className: 'boton-enlace actividad-encargo' });
   const insigniaActividad = el('span', { className: 'actividad-insignia' });
   let encargoConsolaId = null;
+  let jobVivoElegidoId = null;
   let abiertoAutoPorId = null;
   let detalleResumen = null;
   tituloActividad.addEventListener('click', () => { if (encargoConsolaId) abrirEncargo(encargoConsolaId); });
@@ -245,9 +266,10 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
   );
   const tarjetaActividad = el('article', { className: 'tarjeta tarjeta-actividad', 'aria-labelledby': 'tit-actividad' },
     el('div', { className: 'actividad-cabecera' },
-      cabecera('tit-actividad', 'pulso', 'Último job'),
+      cabeceraActividad,
       insigniaActividad,
     ),
+    listaVivos,
     tituloActividad,
     bloqueAvance.elemento,
     detallePasos,
@@ -325,10 +347,18 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
     const esPropio = conectado === false || (anim.id === 'cansado' && m?.animacion !== 'cansado');
     const textoBienvenida = 'Cuando trabajemos juntos, aquí te dejaré dónde nos quedamos y qué conviene hacer después.';
     const textoGlobo = anim.mensaje ?? textoBienvenida;
+    const otrosEnMarcha = !esPropio && Number.isInteger(m?.otrosEnMarcha) && m.otrosEnMarcha > 0 ? m.otrosEnMarcha : 0;
     const saludo = elegirSaludoUnaVez(estado, ahoraMs);
-    if (!cambio('heroe', [saludo, anim.id, anim.texto, textoGlobo, esPropio, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
+    if (!cambio('heroe', [saludo, anim.id, anim.texto, textoGlobo, otrosEnMarcha, esPropio, m?.enfoque, m?.fecha, Boolean(m?.automatico), Math.floor(ahoraMs / 60000)])) return;
     tituloSaludo.textContent = saludo;
     mensaje.textContent = textoGlobo;
+    if (otrosEnMarcha > 0) {
+      otrosEnMarchaEl.textContent = otrosEnMarcha === 1 ? 'y 1 job más en marcha' : `y ${otrosEnMarcha} jobs más en marcha`;
+      otrosEnMarchaEl.hidden = false;
+    } else {
+      otrosEnMarchaEl.textContent = '';
+      otrosEnMarchaEl.hidden = true;
+    }
     if (esPropio) {
       tituloEnfoque.textContent = '';
       tituloEnfoque.hidden = true;
@@ -506,13 +536,95 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
 
   function pintarActividad(estado) {
     const encargos = Array.isArray(estado?.encargos) ? estado.encargos : [];
-    const objetivo = encargos.find((e) => e.vivo) || encargos[0] || null;
+    const proyectos = Array.isArray(estado?.proyectos) ? estado.proyectos : [];
+    const nombreProyecto = (id) => proyectos.find((p) => p?.id === id)?.nombre || id || '';
+    const vivos = encargos
+      .filter((e) => e?.vivo)
+      .sort((a, b) => (b.creado || '').localeCompare(a.creado || '') || String(b.id || '').localeCompare(String(a.id || '')));
+    const hayVariosVivos = vivos.length >= 2;
+
+    let objetivo = null;
+    if (hayVariosVivos) {
+      objetivo = vivos.find((e) => e.id === jobVivoElegidoId) || vivos[0];
+      jobVivoElegidoId = objetivo.id;
+    } else {
+      jobVivoElegidoId = null;
+      objetivo = vivos[0] || encargos[0] || null;
+    }
+
+    const anteriorId = encargoConsolaId;
     encargoConsolaId = objetivo ? objetivo.id : null;
+
+    if (hayVariosVivos) {
+      const filasDatos = vivos.map((e) => {
+        const resumen = resumirUltimoEncargo(e, { vivo: true, avance: e.avance || null });
+        const correcciones = Number(e.correcciones) || 0;
+        const mCorr = /^correccion-(\d+)$/.exec(String(e.avance?.clase || ''));
+        const numCorreccion = mCorr ? Number(mCorr[1]) : correcciones;
+        const quien = numCorreccion > 0 ? 'Gemini está afinando detalles' : 'Gemini está chambeando';
+        const tiempoTxt = formatearMinutosCortos(e.segundos);
+        const detalleDer = numCorreccion > 0 ? `Corrección ${numCorreccion} · ${tiempoTxt}` : tiempoTxt;
+        const etapas = (resumen?.etapas || []).map((et) => et.estado);
+        return {
+          id: e.id,
+          titulo: e.titulo || e.id,
+          meta: `${nombreProyecto(e.proyecto)} · ${e.id}`,
+          quien,
+          detalleDer,
+          etapas,
+          activo: e.id === objetivo.id,
+        };
+      });
+      if (cambio('actividad-vivos', filasDatos)) {
+        const focoId = typeof document !== 'undefined' ? document.activeElement?.dataset?.vivoJobId : null;
+        listaVivos.hidden = false;
+        limpiar(listaVivos);
+        for (const f of filasDatos) {
+          const btn = el('button', {
+            type: 'button',
+            className: `vivo-fila${f.activo ? ' vivo-fila-activa' : ''}`,
+            'aria-pressed': f.activo ? 'true' : 'false',
+            dataset: { vivoJobId: f.id },
+            onClick: () => {
+              if (jobVivoElegidoId === f.id) return;
+              jobVivoElegidoId = f.id;
+              pintarActividad(ultimoEstadoLocal);
+            },
+          },
+          el('span', { className: 'vivo-fila-arriba' },
+            el('span', { className: 'vivo-fila-izq' },
+              el('span', { className: 'vivo-punto', 'aria-hidden': 'true' }),
+              el('span', { className: 'vivo-fila-info' },
+                el('span', { className: 'vivo-titulo', text: f.titulo }),
+                el('span', { className: 'vivo-meta', text: f.meta }),
+              ),
+            ),
+            el('span', { className: 'vivo-fila-der' },
+              el('span', { className: 'vivo-estado', text: f.quien }),
+              el('span', { className: 'vivo-tiempo cifras', text: f.detalleDer }),
+            ),
+          ),
+          el('span', { className: 'vivo-barra', 'aria-hidden': 'true' },
+            ...f.etapas.map((st) => el('span', { className: `vivo-tramo vivo-tramo-${st}` })),
+          ));
+          listaVivos.append(el('li', {}, btn));
+        }
+        if (focoId) {
+          const btnFoco = listaVivos.querySelector?.(`button[data-vivo-job-id="${focoId}"]`);
+          if (btnFoco) btnFoco.focus?.({ preventScroll: true });
+        }
+      }
+    } else if (cambio('actividad-vivos', null)) {
+      listaVivos.hidden = true;
+      limpiar(listaVivos);
+    }
+
     const cambioCabecera = cambio('actividad', objetivo
-      ? [objetivo.id, objetivo.titulo, objetivo.vivo, objetivo.estado, objetivo.correcciones]
-      : null);
+      ? [objetivo.id, objetivo.titulo, objetivo.vivo, objetivo.estado, objetivo.correcciones, hayVariosVivos, vivos.length]
+      : [null, hayVariosVivos, vivos.length]);
 
     if (cambioCabecera) {
+      tituloTarjetaActividad.textContent = hayVariosVivos ? 'Jobs en marcha' : 'Último job';
       limpiar(insigniaActividad);
       if (!objetivo) {
         tituloActividad.hidden = true;
@@ -521,12 +633,19 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
         consola.reiniciar(null, 'Sin jobs recientes.');
         return;
       }
+      if (anteriorId && anteriorId !== objetivo.id) {
+        consola.reiniciar(null, 'Cargando actividad…');
+      }
       if (detalleResumen?.id !== objetivo.id) detalleResumen = null;
       tituloActividad.hidden = false;
       tituloActividad.textContent = `${objetivo.titulo} · ${objetivo.id}`;
       tituloActividad.title = 'Abrir el job completo';
-      const meta = infoEstado(objetivo.estado, objetivo.vivo);
-      insigniaActividad.append(crearInsigniaEstado(meta.icono, objetivo.vivo ? 'En vivo' : meta.etiqueta, objetivo.vivo ? 'activo' : meta.tono));
+      if (hayVariosVivos) {
+        insigniaActividad.append(crearInsigniaEstado('pulso', `${vivos.length} en vivo`, 'activo'));
+      } else {
+        const meta = infoEstado(objetivo.estado, objetivo.vivo);
+        insigniaActividad.append(crearInsigniaEstado(meta.icono, objetivo.vivo ? 'En vivo' : meta.etiqueta, objetivo.vivo ? 'activo' : meta.tono));
+      }
       if (objetivo.vivo && abiertoAutoPorId !== objetivo.id) {
         abiertoAutoPorId = objetivo.id;
         detallePasos.open = true;
@@ -539,7 +658,7 @@ export function crearVistaMando({ abrirEncargo, abrirProyecto, abrirProyectoEnEn
       return;
     }
 
-    if (objetivo?.vivo && cambio('actividad-vivo', objetivo.avance || null)) {
+    if (objetivo?.vivo && cambio('actividad-vivo', [objetivo.id, objetivo.avance || null])) {
       const base = detalleResumen?.id === objetivo.id ? detalleResumen : objetivo;
       bloqueAvance.actualizar(resumirUltimoEncargo(base, { vivo: true, avance: objetivo.avance || null }));
     }

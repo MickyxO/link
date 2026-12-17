@@ -4,7 +4,10 @@ import { ANCHO, ALTO, FPS, COLORES, ESTADOS, cuadro } from './personaje.js';
 import { ANCHO_ASOMADO, ALTO_ASOMADO, ESTADOS_ASOMADO, cuadroAsomado } from './asomado.js';
 
 const ESPERA_CURSOR_MS = 4000;
-const CUADRO_FIJO_ASOMADO = 12;
+const CUADRO_FIJO_ASOMADO_DEFECTO = 12;
+const CUADRO_FIJO_ASOMADO = Object.freeze({
+  pensando: 66,
+});
 
 const ETIQUETAS_DEFECTO = Object.freeze({
   reposo: 'Todo bien por aquí',
@@ -12,6 +15,7 @@ const ETIQUETAS_DEFECTO = Object.freeze({
   revisando: 'Le estoy echando un ojo',
   preparando: 'Preparando todo',
   trabajando: 'Estoy en eso',
+  pensando: 'Claude está analizando',
   afinando: 'Afinando detalles',
   festejando: '¡Listo, ya quedó!',
   mareado: 'Algo se atoró',
@@ -26,6 +30,7 @@ const CUADRO_FIJO = Object.freeze({
   dormido: 12,
   preparando: 60,
   trabajando: 3,
+  pensando: 66,
   afinando: 36,
   revisando: 30,
   esperando: 4,
@@ -407,8 +412,9 @@ export function crearAsomado() {
   function dibujarFijo() {
     const id = normalizarAsomadoId(estadoObjetivo);
     estadoActivo = id;
-    if (ultimoEstadoDibujado !== id || ultimoCuadroDibujado !== CUADRO_FIJO_ASOMADO) {
-      pintarCuadro(id, CUADRO_FIJO_ASOMADO, undefined);
+    const f = CUADRO_FIJO_ASOMADO[id] ?? CUADRO_FIJO_ASOMADO_DEFECTO;
+    if (ultimoEstadoDibujado !== id || ultimoCuadroDibujado !== f) {
+      pintarCuadro(id, f, undefined);
     }
   }
 

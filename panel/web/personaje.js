@@ -158,6 +158,7 @@ const martillo = (L, x, y, a) => {
   caja4(-5, -2.6, 16, 2.6, N); caja4(-4, -1.2, 16, 1.2, O); caja4(13, -8, 23, 8, N); caja4(14, -7, 22, 7, C); caja4(14, 3, 22, 4.4, G);
 };
 const letrero = (L, g) => { const luz = g > 6 && ![8, 9, 12].includes(g); rect(L, 112, 52, 3, 43, G); marco(L, 94, 32, 40, 21, luz ? O : G); palabra(L, 100, 39, 'LINK', luz ? C : G); if (luz && g < 20) for (const [a, b, c, d] of [[90, 30, 87, 27], [137, 30, 134, 27], [114, 28, 114, 24]]) L.linea([a, b], [c, d], O, 1); };
+const engrane = (L, x, y, r, ang, c) => { L.elipse(x, y, r, r, 0, c); for (let i = 0; i < 6; i++) { const a = ang + i * Math.PI / 3; rect(L, Math.round(x + (r + 1) * Math.cos(a)) - 1, Math.round(y + (r + 1) * Math.sin(a)) - 1, 3, 3, c); } L.elipse(x, y, r * 0.4, r * 0.4, 0, N); };
 export const ESTADOS = {
   entrada: { nombre: 'Entra y saluda', cuando: 'Abres el panel', n: 72, pose(f) {
     if (f < 30) { const q = caminar(f, 10); const dx = Math.round(-110 + 110 * f / 30); q.x = dx; for (const p of [q.pieA, q.pieB, q.mano]) p.x += dx; q.atras = [(L) => { piso(L, -46, 138); planta(L, -38, 95, f); letrero(L, 0); }]; return q; }
@@ -189,6 +190,22 @@ export const ESTADOS = {
   } },
   trabajando: { nombre: 'Camina sin parar', cuando: 'Gemini está trabajando', n: 72, pose: (f) => ({ ...caminar(f, 12), atras: [suelo(f, 4), (L) => { servidor(L, pasar(f, 4, 10), 95, f, true, G); planta(L, pasar(f, 4, 70), 95, 0, G, G); const m = pasar(f, 4, 120); mesa(L, m, 95, 42, G); monitor(L, m + 5, 73, 'codigo', f, G); caja(L, pasar(f, 4, 205), 95, 24, 20); caja(L, pasar(f, 4, 222), 95, 18, 14); }],
     frente: [(L) => { const a = 100 + Math.round(4 * seno(f, 36)), b = 8 + Math.round(5 * seno(f, 24)); dib(L, a, b, CHISPA, O); [[-7, 5], [-13, 8], [-19, 6]].forEach(([x, y], i) => { if ((f + i * 2) % 6 < 4) L.p(a + x, b + y, i ? G : C); }); }] }) },
+  pensando: { nombre: 'Se le prende el foco', cuando: 'Claude está analizando', n: 84, pose(f) {
+    // Se rasca la barbilla mirando hacia arriba; en su nube giran dos engranes hasta que se prende el foco.
+    const idea = f >= 56, salto = idea && f < 64 ? -Math.round(3 * Math.sin((f - 56) / 8 * Math.PI)) : 0, rasca = !idea && (f % 12) < 6;
+    return { f, ...parado(), y: salto, giro: idea ? 0.06 : -0.04 + 0.02 * seno(f, 24), onda: idea ? 1 : 0.4, mira: idea ? [3, -2] : [3.5, -5.5], ojo: idea && f > 62 ? 'feliz' : undefined,
+      mano: idea ? { x: 18, y: 50, abierta: true, ang: -0.3 } : { ...mano0 }, mano2: idea ? { x: 84, y: 38, ang: -0.9 } : { x: 70, y: rasca ? 52 : 54, ang: -0.7 },
+      atras: [(L) => { piso(L, -46, 138); for (let i = 0; i < 3; i++) rect(L, -40, 91 - i * 6, 22 - i * 3, 5, i === 1 ? O : i ? G : C); }],
+      frente: [(L) => {
+        [[80, 16, 2], [87, 10, 3]].forEach(([x, y, r], i) => { if (f >= i * 3) { L.elipse(x, y, r + 1, r + 1, 0, N); L.elipse(x, y, r, r, 0, C); L.elipse(x, y, r - 1.2, r - 1.2, 0, N); } });
+        if (f < 6) return;
+        const cx = 114, cy = 6;
+        for (const [x, y, r] of [[100, 6, 8], [110, -1, 9], [123, 0, 9], [129, 8, 8], [116, 12, 9], [104, 12, 7]]) L.elipse(x, y, r + 2, r + 2, 0, C);
+        for (const [x, y, r] of [[100, 6, 8], [110, -1, 9], [123, 0, 9], [129, 8, 8], [116, 12, 9], [104, 12, 7]]) L.elipse(x, y, r, r, 0, N);
+        if (!idea) { engrane(L, cx - 6, cy + 2, 6, f * 0.3, C); engrane(L, cx + 8, cy - 2, 4.5, -f * 0.4 + 0.3, O); }
+        else { const luz = f < 58 ? f % 2 : 1, col = luz ? O : G; L.elipse(cx, cy - 2, 7, 7, 0, col); rect(L, cx - 3, cy + 4, 7, 3, col); rect(L, cx - 3, cy + 8, 7, 2, G); rect(L, cx - 2, cy + 11, 5, 1, G); if (luz) { rect(L, cx - 4, cy - 6, 2, 3, C); for (const [a, b, c, d] of [[cx - 11, cy - 7, cx - 14, cy - 10], [cx + 11, cy - 7, cx + 14, cy - 10], [cx - 12, cy, cx - 16, cy], [cx + 12, cy, cx + 16, cy]]) L.linea([a, b], [c, d], O, 1); } }
+      }] };
+  } },
   revisando: { nombre: 'Mira con la lupa', cuando: 'Falta que Claude revise', n: 48, pose(f) {
     const a = seno(f, 48), lx = 60 + Math.round(13 * a), ly = 32 + Math.round(3 * seno(f, 24));
     return { f, ...parado(), x: Math.round(2 * a), giro: 0.05 * a, onda: 0.5, mira: [5 * a, 1], atras: [(L) => { piso(L, -46, 138); for (let i = 0; i < 6; i++) { const d = i % 2 * 2; rect(L, -38 + d, 92 - i * 4, 26, 3, i === 5 ? O : i % 2 ? G : C); } marco(L, 96, 26, 36, 46); rect(L, 102, 72, 2, 23, C); rect(L, 124, 72, 2, 23, C); for (let i = 0; i < 4; i++) { const y = 32 + i * 10; rect(L, 112, y + 1, [14, 10, 15, 8][i], 2, G); if (f >= 6 + i * 9) dib(L, 102, y - 1, VISTO, O); else marco(L, 102, y - 1, 5, 5, G, 1); } }], mano: { ...mano0 }, mano2: { x: lx + 17, y: ly + 20, ang: -0.3 },

@@ -496,7 +496,7 @@ function leerUsuario() {
   }
 }
 
-function construirEstadoInterno(estadoFondo) {
+function construirEstadoInterno(estadoFondo, { sesiones = null } = {}) {
   const ahoraMs = Date.now();
   const proyectos = [];
   const encargos = [];
@@ -549,7 +549,7 @@ function construirEstadoInterno(estadoFondo) {
       ahora: new Date(ahoraMs).toISOString(),
       usuario,
       bitacora,
-      mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs),
+      mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs, { sesiones }),
       avisos: avisosAutomaticos(encargos, proyectos),
       midiendo: estadoFondo.midiendo,
       medidoEn: estadoFondo.medidoEn,
@@ -565,7 +565,7 @@ function construirEstadoInterno(estadoFondo) {
 }
 
 function construirEstado(estadoFondo) {
-  return construirEstadoInterno(estadoFondo).estado;
+  return construirEstadoInterno(estadoFondo, { sesiones: leerSesionesVivas() }).estado;
 }
 
 const TREINTA_MIN_MS = 30 * 60 * 1000;
@@ -579,6 +579,7 @@ const ETIQUETAS_BITACORA = Object.freeze({
   revisando: 'Le estoy echando un ojo',
   preparando: 'Preparando todo',
   trabajando: 'Estoy en eso',
+  pensando: 'Claude está analizando',
   afinando: 'Afinando detalles',
   festejando: '¡Listo, ya quedó!',
   mareado: 'Algo se atoró',
@@ -722,12 +723,16 @@ function aplicarDescanso(res, fechaMs, ahoraMs) {
 }
 
 // Mensaje principal del inicio: se calcula al vuelo desde los encargos o la bitácora, sin escribir archivos.
-export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now()) {
+export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(), { sesiones = null, sesionOcupada = false } = {}) {
   const listaEncargos = Array.isArray(encargos) ? encargos : [];
   const listaProyectos = Array.isArray(proyectos) ? proyectos : [];
   const nombreProyecto = (id) => listaProyectos.find((p) => p?.id === id)?.nombre || id;
+  const haySesionOcupada = Boolean(
+    sesionOcupada || (Array.isArray(sesiones) && sesiones.some((s) => s?.status === 'busy')),
+  );
 
   let mejorEnMarcha = null;
+  let totalEnMarcha = 0;
   let mejorFestejo = null;
   let mejorReciente = null;
 
@@ -743,8 +748,11 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
 
     if (enMarcha) {
       const hecho = fechaEnMarcha(crudo);
-      if (hecho && (!mejorEnMarcha || hecho.ms > mejorEnMarcha.ms)) {
-        mejorEnMarcha = { crudo, vivo, texto, fecha: hecho.fecha, ms: hecho.ms };
+      if (hecho) {
+        totalEnMarcha += 1;
+        if (!mejorEnMarcha || hecho.ms > mejorEnMarcha.ms) {
+          mejorEnMarcha = { crudo, vivo, texto, fecha: hecho.fecha, ms: hecho.ms };
+        }
       }
     } else {
       const hecho = fechaUltimoHecho(crudo);
@@ -760,9 +768,21 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
     }
   }
 
-  const armarAutomatico = (cand) => {
+  const otrosEnMarcha = mejorEnMarcha ? Math.max(0, totalEnMarcha - 1) : 0;
+
+  const aplicarOcupado = (res) => {
+    if (!haySesionOcupada) return res;
+    const reemplazable = res.animacion === 'reposo'
+      || res.animacion === 'dormido'
+      || (res.automatico === false && res.animacion === 'trabajando');
+    return reemplazable
+      ? { ...res, animacion: 'pensando', etiqueta: 'Claude está analizando' }
+      : res;
+  };
+
+  const armarAutomatico = (cand, esEnMarcha = false) => {
     const { animacion, etiqueta } = animacionDeEncargo(cand.crudo, cand.vivo, cand.ms, ahoraMs);
-    return aplicarDescanso({
+    const base = {
       ...(cand.crudo.id ? { encargo: cand.crudo.id } : {}),
       mensaje: cand.texto,
       enfoque: `${nombreProyecto(cand.crudo.proyecto)} · ${cand.crudo.titulo}`,
@@ -770,10 +790,12 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
       automatico: true,
       animacion,
       etiqueta,
-    }, cand.ms, ahoraMs);
+      otrosEnMarcha,
+    };
+    return aplicarDescanso(esEnMarcha ? base : aplicarOcupado(base), cand.ms, ahoraMs);
   };
 
-  if (mejorEnMarcha) return armarAutomatico(mejorEnMarcha);
+  if (mejorEnMarcha) return armarAutomatico(mejorEnMarcha, true);
 
   const hayBitacora = Boolean(bitacora?.mensaje);
   const bitacoraMs = hayBitacora ? msDeFecha(bitacora.fecha) : null;
@@ -788,14 +810,28 @@ export function mensajeDeLink(encargos, proyectos, bitacora, ahoraMs = Date.now(
     if (animacion === 'festejando' && (bitacoraMs === null || (ahoraMs - bitacoraMs) >= TRES_MIN_MS)) {
       animacion = 'reposo';
     }
-    return aplicarDescanso({
+    const base = {
       mensaje: bitacora.mensaje,
       enfoque: bitacora.enfoque || null,
       fecha: bitacora.fecha || null,
       automatico: false,
       animacion,
       etiqueta: ETIQUETAS_BITACORA[animacion],
-    }, bitacoraMs, ahoraMs);
+      otrosEnMarcha: 0,
+    };
+    return aplicarDescanso(aplicarOcupado(base), bitacoraMs, ahoraMs);
+  }
+
+  if (haySesionOcupada) {
+    return {
+      mensaje: null,
+      enfoque: null,
+      fecha: null,
+      automatico: true,
+      animacion: 'pensando',
+      etiqueta: 'Claude está analizando',
+      otrosEnMarcha: 0,
+    };
   }
 
   return null;

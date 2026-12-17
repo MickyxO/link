@@ -47,18 +47,22 @@ describe('servidor local del panel de Link', () => {
     LINK_HOME: process.env.LINK_HOME,
     LINK_CLAUDE_DIR: process.env.LINK_CLAUDE_DIR,
     LINK_AGY: process.env.LINK_AGY,
+    LINK_SESIONES_DIR: process.env.LINK_SESIONES_DIR,
   };
 
   beforeEach(async () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'link-panel-'));
     home = path.join(base, 'home');
     claude = path.join(base, 'claude');
+    const sesionesDir = path.join(base, 'sesiones');
     fs.mkdirSync(home, { recursive: true });
     fs.mkdirSync(claude, { recursive: true });
+    fs.mkdirSync(sesionesDir, { recursive: true });
 
     process.env.LINK_HOME = home;
     process.env.LINK_CLAUDE_DIR = claude;
     process.env.LINK_AGY = path.join(base, 'agy-inexistente.exe');
+    process.env.LINK_SESIONES_DIR = sesionesDir;
 
     guardarJson(path.join(home, 'proyectos', 'demo', 'proyecto.json'), {
       id: 'demo',
@@ -485,8 +489,26 @@ describe('servidor local del panel de Link', () => {
       automatico: false,
       animacion: 'dormido',
       etiqueta: 'Aquí ando si me necesitas',
+      otrosEnMarcha: 0,
     });
     assert.deepEqual(conBitacora.json.bitacora, saludo);
+
+    // Sesión viva ocupada sin job en marcha -> /api/estado usa pensando sin cambiar el texto.
+    guardarJson(path.join(process.env.LINK_SESIONES_DIR, `${process.pid}.json`), {
+      pid: process.pid,
+      sessionId: 'ses-ocupada-1',
+      cwd: home,
+      kind: 'interactive',
+      entrypoint: 'cli',
+      status: 'busy',
+      startedAt: Date.now() - 10_000,
+      statusUpdatedAt: Date.now(),
+    });
+    const conSesionBusy = await peticion({ puerto, ruta: '/api/estado' });
+    assert.equal(conSesionBusy.status, 200);
+    assert.equal(conSesionBusy.json.mensaje.animacion, 'pensando');
+    assert.equal(conSesionBusy.json.mensaje.etiqueta, 'Claude está analizando');
+    assert.equal(conSesionBusy.json.mensaje.mensaje, 'Seguimos con el panel.');
 
     guardarJson(path.join(home, 'proyectos', 'demo', 'encargos', 'demo-020', 'encargo.json'), {
       id: 'demo-020',
@@ -512,6 +534,7 @@ describe('servidor local del panel de Link', () => {
       automatico: true,
       animacion: 'trabajando',
       etiqueta: 'Gemini está chambeando',
+      otrosEnMarcha: 0,
     });
     assert.deepEqual(conVivo.json.bitacora, saludo);
   });
@@ -590,6 +613,7 @@ describe('mensaje automático de Link', () => {
       automatico: true,
       animacion: 'preparando',
       etiqueta: 'Preparando todo',
+      otrosEnMarcha: 1,
     });
 
     // Solo el vivo sin correcciones también gana a la bitácora más nueva.
@@ -601,6 +625,7 @@ describe('mensaje automático de Link', () => {
       automatico: true,
       animacion: 'trabajando',
       etiqueta: 'Gemini está chambeando',
+      otrosEnMarcha: 0,
     });
   });
 
@@ -633,6 +658,7 @@ describe('mensaje automático de Link', () => {
       automatico: true,
       animacion: 'afinando',
       etiqueta: 'Gemini está afinando detalles',
+      otrosEnMarcha: 0,
     });
   });
 
@@ -782,7 +808,7 @@ describe('mensaje automático de Link', () => {
     ];
 
     for (const { crudo, esperado } of casos) {
-      assert.deepEqual(mensajeDeLink([{ crudo, vivo: false }], proyectos, bitacora, ahoraMs), esperado);
+      assert.deepEqual(mensajeDeLink([{ crudo, vivo: false }], proyectos, bitacora, ahoraMs), { ...esperado, otrosEnMarcha: 0 });
     }
   });
 
@@ -814,6 +840,7 @@ describe('mensaje automático de Link', () => {
       automatico: false,
       animacion: 'reposo',
       etiqueta: 'Todo bien por aquí',
+      otrosEnMarcha: 0,
     });
 
     // Con animacion válida en la bitácora usa esa animación; con entrada o inválida cae a reposo.
@@ -826,6 +853,7 @@ describe('mensaje automático de Link', () => {
         automatico: false,
         animacion: 'esperando',
         etiqueta: '¿Qué dices?',
+        otrosEnMarcha: 0,
       },
     );
     assert.equal(mensajeDeLink([], proyectos, { ...bitacora, animacion: 'entrada' }, ahoraMs).animacion, 'reposo');
@@ -842,6 +870,7 @@ describe('mensaje automático de Link', () => {
         automatico: false,
         animacion: 'festejando',
         etiqueta: '¡Listo, ya quedó!',
+        otrosEnMarcha: 0,
       },
     );
     const bitFestejoExpirado = { ...bitacora, fecha: '2026-12-15T01:57:00.000Z', animacion: 'festejando' };
@@ -943,6 +972,7 @@ describe('mensaje automático de Link', () => {
       automatico: true,
       animacion: 'revisando',
       etiqueta: 'Le estoy echando un ojo',
+      otrosEnMarcha: 0,
     });
 
     // Tampoco cambia a esperando si el más reciente es un integrado que ya pasó a reposo.
@@ -988,6 +1018,7 @@ describe('mensaje automático de Link', () => {
       automatico: true,
       animacion: 'dormido',
       etiqueta: 'Aquí ando si me necesitas',
+      otrosEnMarcha: 0,
     });
 
     const aprobadoHace3Dias = [{
@@ -1041,6 +1072,7 @@ describe('mensaje automático de Link', () => {
       automatico: false,
       animacion: 'reposo',
       etiqueta: 'Todo bien por aquí',
+      otrosEnMarcha: 0,
     });
   });
 
@@ -1078,6 +1110,132 @@ describe('mensaje automático de Link', () => {
       mensajeDeLink([{ vivo: false, crudo: { ...base, correcciones: 2, resueltoPor: 'claude' } }], proyectos, null, ahoraMs).mensaje,
       'Listo, «Panel» ya está en Link. Lo terminé yo.',
     );
+  });
+
+  it('devuelve otrosEnMarcha correcto con 0, 1 y 3 jobs en marcha', () => {
+    const bitacora = { fecha: '2026-12-15T01:50:00.000Z', mensaje: 'En calma.', enfoque: 'Link' };
+    const hacerVivo = (id, minuto) => ({
+      vivo: true,
+      crudo: {
+        id,
+        proyecto: 'link',
+        titulo: `Job ${id}`,
+        modeloInicial: 'gemini-4-neon-medium',
+        creado: `2026-12-15T01:${String(minuto).padStart(2, '0')}:00.000Z`,
+        estado: 'trabajando',
+        correcciones: 0,
+        ejecuciones: [],
+      },
+    });
+
+    // 0 jobs en marcha
+    assert.equal(mensajeDeLink([], proyectos, bitacora, ahoraMs).otrosEnMarcha, 0);
+    // 1 job en marcha
+    assert.equal(mensajeDeLink([hacerVivo('link-001', 40)], proyectos, bitacora, ahoraMs).otrosEnMarcha, 0);
+    // 3 jobs en marcha -> elige el más reciente y otrosEnMarcha = 2
+    const conTres = mensajeDeLink(
+      [hacerVivo('link-001', 40), hacerVivo('link-002', 55), hacerVivo('link-003', 48)],
+      proyectos,
+      bitacora,
+      ahoraMs,
+    );
+    assert.equal(conTres.encargo, 'link-002');
+    assert.equal(conTres.otrosEnMarcha, 2);
+  });
+
+  it('usa pensando cuando hay sesión ocupada sin job en marcha, y gana el job cuando sí hay uno en marcha', () => {
+    const bitacora = { fecha: '2026-12-15T01:50:00.000Z', mensaje: 'Revisando cambios.', enfoque: 'Link' };
+    const sesionesBusy = [{ sessionId: 's-1', status: 'busy' }];
+    const sesionesIdle = [{ sessionId: 's-1', status: 'idle' }];
+
+    // Sin job en marcha + sesión ocupada -> pensando, etiqueta Claude está analizando, mismo texto
+    const conBusy = mensajeDeLink([], proyectos, bitacora, ahoraMs, { sesiones: sesionesBusy });
+    assert.equal(conBusy.animacion, 'pensando');
+    assert.equal(conBusy.etiqueta, 'Claude está analizando');
+    assert.equal(conBusy.mensaje, 'Revisando cambios.');
+    assert.equal(conBusy.otrosEnMarcha, 0);
+
+    // Sin job en marcha + sesión idle -> se queda en reposo
+    const conIdle = mensajeDeLink([], proyectos, bitacora, ahoraMs, { sesiones: sesionesIdle });
+    assert.equal(conIdle.animacion, 'reposo');
+
+    // Con job en marcha + sesión ocupada -> gana la animación del job
+    const jobVivo = {
+      vivo: true,
+      crudo: {
+        id: 'link-010',
+        proyecto: 'link',
+        titulo: 'Animación',
+        modeloInicial: 'gemini-4-neon-medium',
+        creado: '2026-12-15T01:55:00.000Z',
+        estado: 'trabajando',
+        correcciones: 0,
+        ejecuciones: [],
+      },
+    };
+    const conJobYBusy = mensajeDeLink([jobVivo], proyectos, bitacora, ahoraMs, { sesiones: sesionesBusy });
+    assert.equal(conJobYBusy.animacion, 'trabajando');
+    assert.equal(conJobYBusy.etiqueta, 'Gemini está chambeando');
+
+    // Bitácora puede pedir pensando explícitamente
+    const bitPensando = mensajeDeLink([], proyectos, { ...bitacora, animacion: 'pensando' }, ahoraMs);
+    assert.equal(bitPensando.animacion, 'pensando');
+    assert.equal(bitPensando.etiqueta, 'Claude está analizando');
+
+    // Con sesión ocupada, avisos importantes no se tapan con pensando
+    const aprobado = {
+      vivo: false,
+      crudo: {
+        id: 'link-011',
+        proyecto: 'link',
+        titulo: 'Listo para integrar',
+        estado: 'aprobado',
+        creado: '2026-12-15T01:00:00.000Z',
+        cerrado: '2026-12-15T01:55:00.000Z',
+      },
+    };
+    assert.equal(mensajeDeLink([aprobado], proyectos, null, ahoraMs, { sesiones: sesionesBusy }).animacion, 'esperando');
+
+    const interrumpido = {
+      vivo: false,
+      crudo: {
+        id: 'link-012',
+        proyecto: 'link',
+        titulo: 'Cortado',
+        estado: 'interrumpido',
+        creado: '2026-12-15T01:00:00.000Z',
+        ejecuciones: [{ n: 1, fecha: '2026-12-15T01:55:00.000Z' }],
+      },
+    };
+    assert.equal(mensajeDeLink([interrumpido], proyectos, null, ahoraMs, { sesiones: sesionesBusy }).animacion, 'mareado');
+
+    const integradoReciente = {
+      vivo: false,
+      crudo: {
+        id: 'link-013',
+        proyecto: 'link',
+        titulo: 'Recién integrado',
+        estado: 'integrado',
+        correcciones: 0,
+        creado: '2026-12-15T01:40:00.000Z',
+        cerrado: '2026-12-15T01:58:00.000Z',
+        integrado: '2026-12-15T01:59:00.000Z',
+      },
+    };
+    assert.equal(mensajeDeLink([integradoReciente], proyectos, null, ahoraMs, { sesiones: sesionesBusy }).animacion, 'festejando');
+
+    // Mensaje de hace 3 horas con sesión ocupada pasa a pensando (no dormido) sin prefijo de descanso
+    const bitVieja = { fecha: '2026-12-14T23:00:00.000Z', mensaje: 'Cierre anterior.', enfoque: 'Link' };
+    const conViejaYBusy = mensajeDeLink([], proyectos, bitVieja, ahoraMs, { sesiones: sesionesBusy });
+    assert.equal(conViejaYBusy.animacion, 'pensando');
+    assert.equal(conViejaYBusy.etiqueta, 'Claude está analizando');
+    assert.equal(conViejaYBusy.mensaje, 'Cierre anterior.');
+
+    // Bitácora con trabajando y sesión ocupada pasa a pensando
+    const bitTrabajando = { ...bitacora, animacion: 'trabajando' };
+    const conBitTrabajando = mensajeDeLink([], proyectos, bitTrabajando, ahoraMs, { sesiones: sesionesBusy });
+    assert.equal(conBitTrabajando.animacion, 'pensando');
+    assert.equal(conBitTrabajando.etiqueta, 'Claude está analizando');
   });
 });
 

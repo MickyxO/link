@@ -249,7 +249,7 @@ test('GET /api/ventanita responde los campos esperados y rechaza Host ajeno con 
 
 const hayCsc = process.platform === 'win32' && fs.existsSync(rutaCsc());
 
-test('prepararVentanita compila, genera los 11 cuadros y no recompila la segunda vez; --captura genera PNG válido', { skip: !hayCsc }, (t) => {
+test('prepararVentanita compila, genera los 12 cuadros y no recompila la segunda vez; --captura genera PNG válido', { skip: !hayCsc }, (t) => {
   const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-build-'));
   t.after(() => {
     fs.rmSync(tmpCasa, { recursive: true, force: true });
@@ -262,12 +262,13 @@ test('prepararVentanita compila, genera los 11 cuadros y no recompila la segunda
 
   const mtime1 = fs.statSync(r1.exe).mtimeMs;
 
-  // Verifica los 11 archivos de cuadros con tamaño n * 11040 (2 píxeles por byte)
+  // Verifica los 12 archivos de cuadros (incluido pensando.bin) con tamaño n * 11040 (2 píxeles por byte)
   const bytesCuadro = (ANCHO * ALTO) / 2;
   assert.equal(bytesCuadro, 11040);
   const dirCuadros = path.join(r1.recursos, 'cuadros');
   const ids = Object.keys(ESTADOS);
-  assert.equal(ids.length, 11);
+  assert.equal(ids.length, 12);
+  assert.ok(ids.includes('pensando'), 'pensando debe estar en ESTADOS');
   for (const id of ids) {
     const f = path.join(dirCuadros, `${id}.bin`);
     assert.ok(fs.existsSync(f), `Falta ${id}.bin`);
@@ -579,6 +580,17 @@ test('ventanita --reglas verifica visibilidad por ventana y elección de sesión
   const rTrab = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesTrabajando], actual: 's-1', bloqueada: false });
   assert.equal(rTrab.id, 's-2');
   assert.equal(rTrab.meta, 'Link · 2 sesiones en esta ventana');
+
+  // EsAnimacionActiva("pensando") es verdadero: pensando gana a reposo
+  const sesPensando = {
+    id: 's-5',
+    nombre: 'Cinco',
+    ventana: '526534',
+    datos: { animacion: 'pensando', titulo: 'Claude está analizando', detalle: '', meta: 'Link', atencion: false, peticion: null },
+  };
+  const rPens = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesPensando], actual: 's-1', bloqueada: false });
+  assert.equal(rPens.id, 's-5');
+  assert.equal(rPens.meta, 'Link · 2 sesiones en esta ventana');
 
   // Con borrador / escribiendo (bloqueada: true): NO cambia de sesión aunque otra tenga petición
   const rBloq = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesPeticion], actual: 's-1', bloqueada: true });

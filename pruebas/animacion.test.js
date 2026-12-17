@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { elegirAnimacion, miradaHacia, crearAsomado } from '../panel/web/animacion.js';
-import { ESTADOS } from '../panel/web/personaje.js';
+import { ANCHO, ALTO, ESTADOS, cuadro } from '../panel/web/personaje.js';
 import { ANCHO_ASOMADO, ALTO_ASOMADO, ESTADOS_ASOMADO, cuadroAsomado } from '../panel/web/asomado.js';
 
 describe('elegirAnimacion', () => {
@@ -134,6 +134,21 @@ describe('elegirAnimacion', () => {
         id: 'afinando',
         texto: 'Afinando detalles',
         mensaje: 'Le encontré detalles y Gemini los está arreglando.',
+      },
+    );
+
+    const pensando = {
+      mensaje: {
+        mensaje: 'Seguimos revisando la arquitectura.',
+        animacion: 'pensando',
+      },
+    };
+    assert.deepEqual(
+      elegirAnimacion(pensando, { limites: limitesAltos }),
+      {
+        id: 'pensando',
+        texto: 'Claude está analizando',
+        mensaje: 'Seguimos revisando la arquitectura.',
       },
     );
   });
@@ -302,8 +317,163 @@ describe('crearVistaMando: sincronización de héroe, etiqueta y globo', async (
       assert.equal(globoMensaje.textContent, 'Seguimos con Link.');
       assert.equal(enfoque.hidden, false);
       assert.equal(firma.hidden, false);
+
+      // 5. otrosEnMarcha: oculto con 0, singular con 1, plural con 2.
+      const otrosEl = buscarPorClase(vista.elemento, 'inicio-otros-en-marcha');
+      assert.ok(otrosEl);
+      assert.equal(otrosEl.hidden, true);
+
+      vista.actualizar({
+        ...baseEstado,
+        mensaje: { ...baseEstado.mensaje, animacion: 'trabajando', otrosEnMarcha: 1 },
+      }, { conectado: true });
+      assert.equal(otrosEl.hidden, false);
+      assert.equal(otrosEl.textContent, 'y 1 job más en marcha');
+
+      vista.actualizar({
+        ...baseEstado,
+        mensaje: { ...baseEstado.mensaje, animacion: 'trabajando', otrosEnMarcha: 2 },
+      }, { conectado: true });
+      assert.equal(otrosEl.hidden, false);
+      assert.equal(otrosEl.textContent, 'y 2 jobs más en marcha');
+
+      vista.actualizar(baseEstado, { conectado: true });
+      assert.equal(otrosEl.hidden, true);
     } finally {
       globalThis.document = docPrevio;
+    }
+  });
+
+  it('muestra tarjeta Jobs en marcha con 2 o más jobs vivos, permite elegir y vuelve a Último job con 1', () => {
+    const docPrevio = globalThis.document;
+    const fetchPrevio = globalThis.fetch;
+    const crearNodo = (tag) => ({
+      tag,
+      className: '',
+      textContent: '',
+      hidden: false,
+      open: false,
+      style: {},
+      dataset: {},
+      attrs: {},
+      children: [],
+      listeners: {},
+      get firstChild() { return this.children[0] || null; },
+      get childElementCount() { return this.children.length; },
+      setAttribute(k, v) { if (k === 'class') this.className = v; this.attrs[k] = v; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); },
+      append(...items) { this.children.push(...items); },
+      addEventListener(ev, fn) { this.listeners[ev] = fn; },
+      removeEventListener() {},
+      contains() { return false; },
+      querySelector() { return null; },
+    });
+    globalThis.document = {
+      hidden: false,
+      activeElement: null,
+      createElement: crearNodo,
+      createElementNS: (_ns, tag) => crearNodo(tag),
+      createTextNode: (t) => ({ tipo: 'texto', textContent: t }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.fetch = () => Promise.resolve({ ok: false });
+
+    const buscarTodosPorClase = (nodo, clase, out = []) => {
+      if (!nodo || typeof nodo !== 'object') return out;
+      if (String(nodo.className || '').split(/\s+/).includes(clase)) out.push(nodo);
+      for (const h of nodo.children || []) buscarTodosPorClase(h, clase, out);
+      return out;
+    };
+
+    try {
+      const vista = crearVistaMando({
+        abrirEncargo() {},
+        abrirProyecto() {},
+        abrirProyectoEnEncargos() {},
+      });
+      const tarjetaAct = buscarPorClase(vista.elemento, 'tarjeta-actividad');
+      const tituloTarjeta = buscarPorClase(tarjetaAct, 'tarjeta-titulo');
+      const insignia = buscarPorClase(tarjetaAct, 'actividad-insignia');
+      const listaVivos = buscarPorClase(tarjetaAct, 'actividad-vivos');
+      const tituloEnc = buscarPorClase(tarjetaAct, 'actividad-encargo');
+
+      const jobA = {
+        id: 'link-021',
+        proyecto: 'link',
+        titulo: 'Animación pensando',
+        estado: 'trabajando',
+        vivo: true,
+        correcciones: 0,
+        segundos: 360,
+        creado: '2026-12-17T17:10:00.000Z',
+        avance: { n: 1, segundos: 360, clase: 'encargo', acciones: 4, archivos: [], uso: { output_tokens: 500 } },
+      };
+      const jobB = {
+        id: 'web-004',
+        proyecto: 'web',
+        titulo: 'Ajuste de portada',
+        estado: 'trabajando',
+        vivo: true,
+        correcciones: 1,
+        segundos: 840,
+        creado: '2026-12-17T17:00:00.000Z',
+        avance: { n: 2, segundos: 200, clase: 'correccion-1', acciones: 2, archivos: [], uso: { output_tokens: 300 } },
+      };
+      const proyectos = [
+        { id: 'link', nombre: 'Link' },
+        { id: 'web', nombre: 'Mi Web' },
+      ];
+
+      // Con 1 vivo: igual que hoy (Último job, lista oculta).
+      vista.actualizar({ ahora: '2026-12-17T17:20:00.000Z', proyectos, encargos: [jobA] }, { conectado: true });
+      assert.equal(tituloTarjeta.textContent, 'Último job');
+      assert.equal(listaVivos.hidden, true);
+      assert.equal(vista.obtenerEncargoConsola(), 'link-021');
+
+      // Con 2 vivos: Jobs en marcha, insignia "2 en vivo", dos filas, elige el más reciente primero.
+      vista.actualizar({ ahora: '2026-12-17T17:20:00.000Z', proyectos, encargos: [jobB, jobA] }, { conectado: true });
+      assert.equal(tituloTarjeta.textContent, 'Jobs en marcha');
+      assert.equal(listaVivos.hidden, false);
+      const filas = buscarTodosPorClase(listaVivos, 'vivo-fila');
+      assert.equal(filas.length, 2);
+      assert.equal(filas[0].dataset.vivoJobId, 'link-021');
+      assert.equal(filas[0].attrs['aria-pressed'], 'true');
+      assert.equal(filas[1].dataset.vivoJobId, 'web-004');
+      assert.equal(filas[1].attrs['aria-pressed'], 'false');
+      assert.equal(vista.obtenerEncargoConsola(), 'link-021');
+      assert.equal(tituloEnc.textContent, 'Animación pensando · link-021');
+      assert.match(JSON.stringify(insignia), /2 en vivo/);
+
+      // Al tocar la segunda fila se selecciona web-004.
+      filas[1].listeners.click();
+      assert.equal(vista.obtenerEncargoConsola(), 'web-004');
+      assert.equal(tituloEnc.textContent, 'Ajuste de portada · web-004');
+      const filasTrasClick = buscarTodosPorClase(listaVivos, 'vivo-fila');
+      assert.equal(filasTrasClick[0].attrs['aria-pressed'], 'false');
+      assert.equal(filasTrasClick[1].attrs['aria-pressed'], 'true');
+
+      // Si el job elegido deja de estar vivo pero quedan 2 vivos, elige el más reciente vivo.
+      const jobC = { ...jobB, id: 'app-009', proyecto: 'web', titulo: 'Tercero', creado: '2026-12-17T17:05:00.000Z' };
+      vista.actualizar({
+        ahora: '2026-12-17T17:21:00.000Z',
+        proyectos,
+        encargos: [jobA, { ...jobB, vivo: false, estado: 'por-revisar' }, jobC],
+      }, { conectado: true });
+      assert.equal(vista.obtenerEncargoConsola(), 'link-021');
+
+      // Al quedar solo 1 vivo vuelve a Último job y oculta la lista.
+      vista.actualizar({
+        ahora: '2026-12-17T17:22:00.000Z',
+        proyectos,
+        encargos: [jobA, { ...jobB, vivo: false, estado: 'por-revisar' }],
+      }, { conectado: true });
+      assert.equal(tituloTarjeta.textContent, 'Último job');
+      assert.equal(listaVivos.hidden, true);
+    } finally {
+      globalThis.document = docPrevio;
+      globalThis.fetch = fetchPrevio;
     }
   });
 });
@@ -352,6 +522,28 @@ describe('asomado: cobertura de estados y cuadros', () => {
       assert.equal(buf.length, 92 * 40);
       for (let i = 0; i < buf.length; i++) {
         assert.ok(buf[i] >= 0 && buf[i] <= 4, `Valor fuera de rango en ${id}[${i}]: ${buf[i]}`);
+      }
+    }
+  });
+
+  it('pensando existe en ESTADOS y ESTADOS_ASOMADO y dibuja todos sus cuadros sin error', () => {
+    assert.ok(Object.hasOwn(ESTADOS, 'pensando'), 'Falta pensando en ESTADOS');
+    assert.ok(Object.hasOwn(ESTADOS_ASOMADO, 'pensando'), 'Falta pensando en ESTADOS_ASOMADO');
+    assert.equal(ESTADOS.pensando.n, 84);
+    assert.equal(ESTADOS_ASOMADO.pensando.n, 84);
+
+    for (let f = 0; f < ESTADOS.pensando.n; f++) {
+      const buf = cuadro('pensando', f);
+      assert.equal(buf.length, ANCHO * ALTO);
+      for (let i = 0; i < buf.length; i++) {
+        assert.ok(buf[i] >= 0 && buf[i] <= 4, `Valor fuera de rango en pensando cuadro ${f}[${i}]: ${buf[i]}`);
+      }
+    }
+    for (let f = 0; f < ESTADOS_ASOMADO.pensando.n; f++) {
+      const buf = cuadroAsomado('pensando', f);
+      assert.equal(buf.length, ANCHO_ASOMADO * ALTO_ASOMADO);
+      for (let i = 0; i < buf.length; i++) {
+        assert.ok(buf[i] >= 0 && buf[i] <= 4, `Valor fuera de rango en asomado pensando cuadro ${f}[${i}]: ${buf[i]}`);
       }
     }
   });

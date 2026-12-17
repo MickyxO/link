@@ -87,6 +87,21 @@ export const ESTADOS_ASOMADO = {
     return { y: 1 - Math.round(2 * b), x: Math.round(seno(f, 24)), mira: [2.5, -1 + seno(f, 24)], parpado: parpadea(f, 30), izq: { sube: t < 3 ? [1, 1, 1] : undefined }, der: { sube: t >= 6 && t < 9 ? [1, 1, 1] : undefined },
       frente(L) { const x = 78 + Math.round(1.5 * seno(f, 24)), y = 7 + Math.round(1.5 * seno(f, 16)); L.dib(x, y, f % 8 < 4 ? CHISPA : ESTRELLA, O); [[-4, 5], [-7, 8], [-11, 7]].forEach(([a, c], i) => (f + i * 3) % 6 < 3 && L.p(x + a, y + c, i ? G : C)); } };
   } },
+  pensando: { nombre: 'Se le prende el foco', cuando: 'Claude está analizando', n: 84, pose(f) {
+    // Mira hacia arriba mientras gira un engrane en su nube; al final se prende el foco y sube los dedos.
+    const idea = f >= 56, gusto = idea && f > 60, rasca = !idea && f % 12 < 6;
+    return { y: idea && f < 60 ? -1 : 0, x: idea ? 0 : Math.round(seno(f, 48) * 0.6), mira: idea ? [2, -1] : [2.4, -2.6], ojo: gusto && f < 80 ? 'feliz' : undefined, parpado: idea ? 0 : parpadea(f, 30),
+      izq: { sube: gusto && f % 8 < 4 ? [1, 1, 1] : undefined }, der: { sube: rasca ? [0, 2, 0] : gusto && f % 8 >= 4 ? [1, 1, 1] : undefined },
+      frente(L) {
+        if (f >= 2) L.p(72, 18, C); if (f >= 4) { L.p(74, 15, C); L.p(75, 15, C); L.p(74, 14, C); L.p(75, 14, C); }
+        if (f < 6) return;
+        const cx = 83, cy = 8;
+        for (const [x, y, r] of [[80, 8, 3.5], [84, 5, 4], [86, 9, 3.5], [82, 11, 3.5]]) L.elipse(x, y, r + 1, r + 1, 0, C);
+        for (const [x, y, r] of [[80, 8, 3.5], [84, 5, 4], [86, 9, 3.5], [82, 11, 3.5]]) L.elipse(x, y, r, r, 0, N);
+        if (!idea) { const a = f * 0.3; L.elipse(cx, cy, 3, 3, 0, C); for (let i = 0; i < 6; i++) { const g = a + i * Math.PI / 3; L.p(Math.round(cx + 4 * Math.cos(g)), Math.round(cy + 4 * Math.sin(g)), C); } L.p(cx, cy, N); L.p(cx + 1, cy, N); }
+        else { const luz = f < 58 ? f % 2 : 1, c = luz ? O : G; L.elipse(cx, cy - 1, 3.4, 3.4, 0, c); for (let i = -1; i <= 1; i++) { L.p(cx + i, cy + 3, c); L.p(cx + i, cy + 5, G); } if (luz) for (const [x, y] of [[cx - 6, cy - 4], [cx + 6, cy - 4], [cx, cy - 7]]) L.p(x, y, O); }
+      } };
+  } },
   revisando: { nombre: 'Con la lupa', cuando: 'Claude revisa un job', n: 72, pose(f) {
     const a = seno(f, 72), lx = 52 + Math.round(5 * a), ly = 22 + Math.round(seno(f, 36));
     return { x: Math.round(a), mira: [3 * a, 0.5], izq: {}, der: {}, lupa: [lx, ly] };
