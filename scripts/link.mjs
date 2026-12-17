@@ -739,8 +739,12 @@ function saludo(o) {
   const previo = leerJson(path.join(CASA, 'saludo.json'), {});
   const pend = fusionarNotas('pendientes', d.pendientes, previo.pendientes, 6);
   const sug = fusionarNotas('sugerencias', d.sugerencias, previo.sugerencias, 4);
+  const sesionEnv = typeof process.env.CLAUDE_CODE_SESSION_ID === 'string'
+    ? process.env.CLAUDE_CODE_SESSION_ID.trim()
+    : '';
   const nuevo = {
     fecha: ahora(),
+    ...(sesionEnv ? { sesion: sesionEnv } : {}),
     mensaje: texto(d.mensaje, 600) ?? previo.mensaje ?? null,
     enfoque: texto(d.enfoque, 120) ?? previo.enfoque ?? null,
     animacion: ANIMACIONES_SALUDO.has(anim) ? anim : null,

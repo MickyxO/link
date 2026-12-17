@@ -30,8 +30,9 @@ import {
 } from './continuar.mjs';
 import { sesionesDeProyecto } from './sesiones.mjs';
 import { consultarLimitesClaude } from './limites.mjs';
-import { datosVentanita, escribirEnConsola as escribirEnConsolaVentanita } from './ventanita.mjs';
+import { datosVentanita, datosDeSesion, escribirEnConsola as escribirEnConsolaVentanita } from './ventanita.mjs';
 import { crearGestorAvisos } from './avisos.mjs';
+import { crearMapaVentanas } from './ventanas.mjs';
 import { leerSesionesVivas, buscarSesionViva } from './sesiones-vivas.mjs';
 
 const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
@@ -47,6 +48,8 @@ const MAX_TAREA = 4000;
 const RE_ENCARGO_ID = /^([a-z0-9-]+)-(\d{3,})$/;
 const RE_PROYECTO_ID = /^[a-z0-9-]+$/;
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RE_ID_VISIBLE = /^[A-Za-z0-9-]{1,64}$/;
+const MAX_VISIBLES = 20;
 
 const CABECERAS_SEGURIDAD = {
   'X-Content-Type-Options': 'nosniff',
@@ -493,7 +496,7 @@ function leerUsuario() {
   }
 }
 
-function construirEstado(estadoFondo) {
+function construirEstadoInterno(estadoFondo) {
   const ahoraMs = Date.now();
   const proyectos = [];
   const encargos = [];
@@ -542,19 +545,27 @@ function construirEstado(estadoFondo) {
   const usuario = leerUsuario();
 
   return {
-    ahora: new Date(ahoraMs).toISOString(),
-    usuario,
-    bitacora,
-    mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs),
-    avisos: avisosAutomaticos(encargos, proyectos),
-    midiendo: estadoFondo.midiendo,
-    medidoEn: estadoFondo.medidoEn,
-    cuota: estadoFondo.cuota,
-    proyectos,
-    encargos,
-    rendimiento: rendimientoModelos(encargosCrudos.map((x) => x.crudo)),
-    consumo: consumoPorDia(),
+    estado: {
+      ahora: new Date(ahoraMs).toISOString(),
+      usuario,
+      bitacora,
+      mensaje: mensajeDeLink(encargosCrudos, proyectos, bitacora, ahoraMs),
+      avisos: avisosAutomaticos(encargos, proyectos),
+      midiendo: estadoFondo.midiendo,
+      medidoEn: estadoFondo.medidoEn,
+      cuota: estadoFondo.cuota,
+      proyectos,
+      encargos,
+      rendimiento: rendimientoModelos(encargosCrudos.map((x) => x.crudo)),
+      consumo: consumoPorDia(),
+    },
+    encargosCrudos,
+    ahoraMs,
   };
+}
+
+function construirEstado(estadoFondo) {
+  return construirEstadoInterno(estadoFondo).estado;
 }
 
 const TREINTA_MIN_MS = 30 * 60 * 1000;
@@ -1018,10 +1029,12 @@ export function crearServidor({
   consultarLimites = consultarLimitesClaude,
   escribirEnConsola = escribirEnConsolaVentanita,
   avisosOpciones = {},
+  ventanasOpciones = {},
   esperaConfirmacionMensajeMs = ESPERA_CONFIRMACION_MENSAJE_MS,
 } = {}) {
   const opcionesServidor = { sinLanzar };
   const gestorAvisos = crearGestorAvisos(avisosOpciones);
+  const mapaVentanas = crearMapaVentanas(ventanasOpciones);
   const estadoFondo = {
     midiendo: false,
     medidoEn: null,
@@ -1257,12 +1270,32 @@ export function crearServidor({
         }
         if (ruta === '/api/ventanita/soltar') {
           if (!peticionDelPanel(req, puertoReal)) return responderJson(req, res, 403, { error: 'Petición no permitida' });
+          let datos;
           try {
-            await leerCuerpoJson(req);
+            datos = await leerCuerpoJson(req);
           } catch (err) {
             return responderJson(req, res, err?.codigo || 400, { error: err?.error || 'JSON inválido.' });
           }
-          gestorAvisos.soltarPreguntas();
+          if (datos.sesiones !== undefined) {
+            if (!Array.isArray(datos.sesiones)) {
+              return responderJson(req, res, 400, { error: 'sesiones debe ser una lista.' });
+            }
+            const ids = [];
+            const vistos = new Set();
+            for (const item of datos.sesiones) {
+              if (typeof item !== 'string') continue;
+              const limpio = item.trim();
+              if (!RE_ID_VISIBLE.test(limpio)) continue;
+              const clave = limpio.toLowerCase();
+              if (vistos.has(clave)) continue;
+              vistos.add(clave);
+              ids.push(limpio);
+              if (ids.length >= MAX_VISIBLES) break;
+            }
+            gestorAvisos.soltarPreguntas(ids);
+          } else {
+            gestorAvisos.soltarPreguntas();
+          }
           return responderJson(req, res, 200, { ok: true });
         }
         if (ruta === '/api/ventanita/mensaje') {
@@ -1308,13 +1341,50 @@ export function crearServidor({
         return responderJson(req, res, 200, construirEstado(estadoFondo));
       }
       if (ruta === '/api/ventanita') {
-        if (url.searchParams.get('visible') === '1') {
+        if (url.searchParams.has('visibles')) {
+          const crudo = url.searchParams.get('visibles') || '';
+          const visibles = [];
+          const vistos = new Set();
+          for (const parte of crudo.split(',')) {
+            const limpio = parte.trim();
+            if (!RE_ID_VISIBLE.test(limpio)) continue;
+            const clave = limpio.toLowerCase();
+            if (vistos.has(clave)) continue;
+            vistos.add(clave);
+            visibles.push(limpio);
+            if (visibles.length >= MAX_VISIBLES) break;
+          }
+          gestorAvisos.marcarVisible(visibles);
+        } else if (url.searchParams.get('visible') === '1') {
           gestorAvisos.marcarVisible();
         }
-        const estado = construirEstado(estadoFondo);
+        const { estado, encargosCrudos, ahoraMs } = construirEstadoInterno(estadoFondo);
         const sesiones = leerSesionesVivas();
+        mapaVentanas.actualizar(sesiones.map((s) => s.pid));
         const peticion = gestorAvisos.peticionActual(sesiones);
-        return responderJson(req, res, 200, datosVentanita(estado, { peticion, sesiones }));
+        const base = datosVentanita(estado, { peticion, sesiones });
+        const sesionesOrdenadas = [...sesiones].sort(
+          (a, b) => (a.iniciadoMs || 0) - (b.iniciadoMs || 0) || a.sessionId.localeCompare(b.sessionId),
+        );
+        const listaSesiones = sesionesOrdenadas.map((ses) => {
+          const objetivo = ses.sessionId.toLowerCase();
+          const encargosSes = encargosCrudos.filter(
+            (item) => typeof item.crudo?.sesion?.id === 'string' && item.crudo.sesion.id.trim().toLowerCase() === objetivo,
+          );
+          const bitacoraSes = typeof estado.bitacora?.sesion === 'string' && estado.bitacora.sesion.trim().toLowerCase() === objetivo
+            ? estado.bitacora
+            : null;
+          const mensajeSes = mensajeDeLink(encargosSes, estado.proyectos, bitacoraSes, ahoraMs);
+          const peticionSes = gestorAvisos.peticionActual(sesiones, ses.sessionId);
+          const datos = datosDeSesion(estado, ses, { peticion: peticionSes, mensaje: mensajeSes });
+          return {
+            id: ses.sessionId,
+            nombre: datos.nombre,
+            ventana: mapaVentanas.ventanaDe(ses.pid),
+            datos,
+          };
+        });
+        return responderJson(req, res, 200, { ...base, sesiones: listaSesiones });
       }
       if (ruta === '/api/notas') {
         return responderJson(req, res, 200, leerNotas());

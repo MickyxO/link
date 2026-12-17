@@ -211,7 +211,7 @@ test('entornoVentanita conserva solo las variables permitidas de Windows', () =>
   assert.equal('LINK_HOME' in limpio, false);
 });
 
-test('GET /api/ventanita responde los siete campos y rechaza Host ajeno con 403', async (t) => {
+test('GET /api/ventanita responde los campos esperados y rechaza Host ajeno con 403', async (t) => {
   const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-http-'));
   const tmpSesiones = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-sesiones-'));
   const prevHome = process.env.LINK_HOME;
@@ -233,7 +233,7 @@ test('GET /api/ventanita responde los siete campos y rechaza Host ajeno con 403'
 
   const ok = await pedirHttp(puerto, '/api/ventanita');
   assert.equal(ok.status, 200);
-  assert.deepEqual(Object.keys(ok.json).sort(), ['animacion', 'atencion', 'detalle', 'mensaje', 'meta', 'peticion', 'titulo']);
+  assert.deepEqual(Object.keys(ok.json).sort(), ['animacion', 'atencion', 'detalle', 'mensaje', 'meta', 'peticion', 'sesiones', 'titulo']);
   assert.equal(ok.json.animacion, 'reposo');
   assert.equal(ok.json.titulo, 'Todo bien por aquí');
   assert.equal(ok.json.detalle, '');
@@ -241,6 +241,7 @@ test('GET /api/ventanita responde los siete campos y rechaza Host ajeno con 403'
   assert.equal(ok.json.atencion, false);
   assert.equal(ok.json.peticion, null);
   assert.equal(ok.json.mensaje, null);
+  assert.deepEqual(ok.json.sesiones, []);
 
   const ajeno = await pedirHttp(puerto, '/api/ventanita', { host: 'evil.example:4777' });
   assert.equal(ajeno.status, 403);
@@ -389,4 +390,244 @@ test('panel con LINK_HOME no lanza ni prepara la ventanita', async (t) => {
   });
   assert.equal(inicio.status, 0, inicio.stderr || inicio.stdout);
   assert.equal(fs.existsSync(path.join(tmpCasa, 'ventanita')), false, 'No debía crear ni lanzar la ventanita con LINK_HOME');
+});
+
+test('ventanita --ventanas con un pid inexistente responde null', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-ventanas-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const muerto = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { windowsHide: true });
+  const pidInexistente = muerto.pid || 99999999;
+  const salida = path.join(tmpCasa, 'ventanas.json');
+
+  const r = spawnSync(prep.exe, ['--ventanas', `${pidInexistente},99999999`, '--salida', salida], {
+    windowsHide: true,
+    encoding: 'utf8',
+    timeout: 15_000,
+    env: entornoVentanita(),
+  });
+  assert.equal(r.status, 0, r.stderr || r.stdout || 'falló --ventanas');
+  assert.ok(fs.existsSync(salida), 'No se creó el archivo de salida');
+  const json = JSON.parse(fs.readFileSync(salida, 'utf8'));
+  assert.equal(json[String(pidInexistente)], null);
+  assert.equal(json['99999999'], null);
+});
+
+test('ventanita --repartir acomoda 1, 2 y varias, fila nueva, ancla a la izquierda y sin espacio', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-repartir-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const salida = path.join(tmpCasa, 'repartir.json');
+  const repartir = (tamanos, ancla, area) => {
+    const r = spawnSync(prep.exe, [
+      '--repartir', tamanos,
+      '--ancla', ancla.join(','),
+      '--area', area.join(','),
+      '--salida', salida,
+    ], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: entornoVentanita(),
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout || 'falló --repartir');
+    return JSON.parse(fs.readFileSync(salida, 'utf8'));
+  };
+
+  const area = [0, 0, 1920, 1040];
+
+  // 1 ventana
+  assert.deepEqual(repartir('260x220', [1900, 1000], area), [
+    { x: 1640, y: 780 },
+  ]);
+
+  // 2 ventanas con ancla a la derecha: 12 px hacia la izquierda, alineadas por abajo
+  assert.deepEqual(repartir('260x220,260x300', [1900, 1000], area), [
+    { x: 1640, y: 780 },
+    { x: 1368, y: 700 },
+  ]);
+
+  // Ancla en la mitad izquierda: reparte hacia la derecha, alineadas por abajo
+  assert.deepEqual(repartir('260x220,260x300', [300, 1000], area), [
+    { x: 40, y: 780 },
+    { x: 312, y: 700 },
+  ]);
+
+  // Varias con fila nueva arriba de la más alta de la fila (300 px -> top 700 -> siguiente fila bottom 688)
+  const filaArriba = repartir('260x220,260x300,260x200', [600, 1000], [0, 0, 620, 1040]);
+  assert.deepEqual(filaArriba, [
+    { x: 340, y: 780 },
+    { x: 68, y: 700 },
+    { x: 340, y: 488 },
+  ]);
+
+  // Si no cabe arriba, abre nueva fila abajo
+  const filaAbajo = repartir('260x220,260x220', [270, 240], [0, 0, 300, 800]);
+  assert.deepEqual(filaAbajo, [
+    { x: 10, y: 20 },
+    { x: 10, y: 252 },
+  ]);
+
+  // Sin espacio: permite encimar desde el inicio con 24 px de desfase sin salir del área
+  const sinEspacio = repartir('260x220,260x220,260x220', [290, 260], [0, 0, 300, 270]);
+  assert.equal(sinEspacio.length, 3);
+  assert.deepEqual(sinEspacio[0], { x: 30, y: 40 });
+  assert.deepEqual(sinEspacio[1], { x: 6, y: 16 });
+  for (const p of sinEspacio) {
+    assert.ok(p.x >= 0 && p.x + 260 <= 300, `Fuera en X: ${JSON.stringify(p)}`);
+    assert.ok(p.y >= 0 && p.y + 220 <= 270, `Fuera en Y: ${JSON.stringify(p)}`);
+  }
+});
+
+test('ventanita --reglas verifica visibilidad por ventana y elección de sesión con y sin borrador', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-reglas-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const entrada = path.join(tmpCasa, 'reglas-in.json');
+  const salida = path.join(tmpCasa, 'reglas-out.json');
+  const evaluar = (datos) => {
+    fs.writeFileSync(entrada, JSON.stringify(datos), 'utf8');
+    const r = spawnSync(prep.exe, ['--reglas', entrada, '--salida', salida], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: entornoVentanita(),
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout || 'falló --reglas');
+    return JSON.parse(fs.readFileSync(salida, 'utf8'));
+  };
+
+  // Visibilidad por ventana:
+  // Minimizada con Claude -> se muestra (sin importar otras terminales abiertas)
+  assert.deepEqual(evaluar({ modo: 'visibilidad', minimizada: true, tieneClaude: true, ocultada: false }), {
+    mostrar: true,
+    limpiarOcultamiento: false,
+  });
+  // Terminal sin Claude -> no se muestra
+  assert.deepEqual(evaluar({ modo: 'visibilidad', minimizada: true, tieneClaude: false, ocultada: false }), {
+    mostrar: false,
+    limpiarOcultamiento: false,
+  });
+  // Oculta por el usuario mientras sigue minimizada -> sigue oculta
+  assert.deepEqual(evaluar({ modo: 'visibilidad', minimizada: true, tieneClaude: true, ocultada: true }), {
+    mostrar: false,
+    limpiarOcultamiento: false,
+  });
+  // Reabierta -> limpia el ocultamiento
+  assert.deepEqual(evaluar({ modo: 'visibilidad', minimizada: false, tieneClaude: true, ocultada: true }), {
+    mostrar: false,
+    limpiarOcultamiento: true,
+  });
+
+  // Elección de sesión en pestañas de la misma ventana:
+  const sesReposo = {
+    id: 's-1',
+    nombre: 'Uno',
+    ventana: '526534',
+    datos: { animacion: 'reposo', titulo: 'Todo bien', detalle: '', meta: 'Link', atencion: false, peticion: null },
+  };
+  const sesTrabajando = {
+    id: 's-2',
+    nombre: 'Dos',
+    ventana: '526534',
+    datos: { animacion: 'trabajando', titulo: 'Chambeando', detalle: '', meta: 'Link', atencion: false, peticion: null },
+  };
+  const sesAtencion = {
+    id: 's-3',
+    nombre: 'Tres',
+    ventana: '526534',
+    datos: { animacion: 'esperando', titulo: '¿Lo integro?', detalle: '', meta: '', atencion: true, peticion: null },
+  };
+  const sesPeticion = {
+    id: 's-4',
+    nombre: 'Cuatro',
+    ventana: '526534',
+    datos: {
+      animacion: 'esperando',
+      titulo: '¿Le doy permiso?',
+      detalle: '',
+      meta: '',
+      atencion: true,
+      peticion: { id: 'p-1', tipo: 'permiso', cuerpo: 'echo ok', puedeAprobar: true, preguntas: [] },
+    },
+  };
+
+  // Sin bloqueo: gana petición > atención > trabajando > primera, y agrega conteo a meta
+  const rPet = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesTrabajando, sesAtencion, sesPeticion], actual: 's-1', bloqueada: false });
+  assert.equal(rPet.id, 's-4');
+  assert.equal(rPet.meta, '4 sesiones en esta ventana');
+
+  const rAt = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesTrabajando, sesAtencion], actual: 's-1', bloqueada: false });
+  assert.equal(rAt.id, 's-3');
+  assert.equal(rAt.meta, '3 sesiones en esta ventana');
+
+  const rTrab = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesTrabajando], actual: 's-1', bloqueada: false });
+  assert.equal(rTrab.id, 's-2');
+  assert.equal(rTrab.meta, 'Link · 2 sesiones en esta ventana');
+
+  // Con borrador / escribiendo (bloqueada: true): NO cambia de sesión aunque otra tenga petición
+  const rBloq = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesPeticion], actual: 's-1', bloqueada: true });
+  assert.equal(rBloq.id, 's-1');
+  assert.equal(rBloq.meta, 'Link · 2 sesiones en esta ventana');
+});
+
+test('ventanita --captura muestra nombre arriba del título y sin nombre no ocupa espacio', { skip: !hayCsc }, (t) => {
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-nombre-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const capturar = (nombreArchivo, datos) => {
+    const fDatos = path.join(tmpCasa, `${nombreArchivo}.json`);
+    const fPng = path.join(tmpCasa, `${nombreArchivo}.png`);
+    fs.writeFileSync(fDatos, JSON.stringify(datos), 'utf8');
+    const r = spawnSync(prep.exe, ['--captura', fPng, fDatos, '--recursos', prep.recursos], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: entornoVentanita(),
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout || `falló --captura (${nombreArchivo})`);
+    const png = fs.readFileSync(fPng);
+    return { ancho: png.readUInt32BE(16), alto: png.readUInt32BE(20) };
+  };
+
+  const sinNombre = capturar('sin-nombre', {
+    animacion: 'reposo',
+    nombre: '',
+    titulo: 'Todo bien por aquí',
+    detalle: 'Sin tareas.',
+    meta: '',
+    atencion: false,
+  });
+  const conNombre = capturar('con-nombre', {
+    animacion: 'reposo',
+    nombre: 'Sesión principal de trabajo',
+    titulo: 'Todo bien por aquí',
+    detalle: 'Sin tareas.',
+    meta: '',
+    atencion: false,
+  });
+
+  assert.equal(sinNombre.ancho, 260);
+  assert.equal(conNombre.ancho, 260);
+  assert.ok(conNombre.alto > sinNombre.alto, `Con nombre debería ser más alta (${conNombre.alto} <= ${sinNombre.alto})`);
 });
