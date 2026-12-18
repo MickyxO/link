@@ -289,6 +289,12 @@ test('prepararVentanita compila, genera los 12 cuadros y no recompila la segunda
   }
   assert.deepEqual(desempacado, cuadro('trabajando', fPrueba));
 
+  // Verifica que prepararVentanita copia el icono de Link
+  const iconoOrigen = path.resolve(DIR_PRUEBAS, '..', 'panel', 'web', 'icono-192.png');
+  const iconoCopiado = path.join(r1.recursos, 'icono-192.png');
+  assert.ok(fs.existsSync(iconoCopiado), 'prepararVentanita debe copiar icono-192.png');
+  assert.deepEqual(fs.readFileSync(iconoCopiado), fs.readFileSync(iconoOrigen));
+
   // La segunda vez no recompila
   const r2 = prepararVentanita({ casa: tmpCasa });
   assert.equal(r2.ok, true);
@@ -322,7 +328,7 @@ test('prepararVentanita compila, genera los 12 cuadros y no recompila la segunda
   const ancho = png.readUInt32BE(16);
   const alto = png.readUInt32BE(20);
   assert.equal(ancho, 260, `Ancho esperado 260, obtenido ${ancho}`);
-  assert.ok(alto > 200, `Alto esperado > 200, obtenido ${alto}`);
+  assert.ok(alto > 232, `Alto esperado > 232 (incluye barra de 32 px), obtenido ${alto}`);
 });
 
 test('ventanita --ajustar mantiene la ventana dentro del área de trabajo', { skip: !hayCsc }, (t) => {
@@ -596,6 +602,54 @@ test('ventanita --reglas verifica visibilidad por ventana y elección de sesión
   const rBloq = evaluar({ modo: 'sesion', sesiones: [sesReposo, sesPeticion], actual: 's-1', bloqueada: true });
   assert.equal(rBloq.id, 's-1');
   assert.equal(rBloq.meta, 'Link · 2 sesiones en esta ventana');
+
+  // Reglas de ventanita encogida: solo se abre sola con petición nueva (permiso o pregunta con id no visto)
+  const rPermNuevo = evaluar({
+    modo: 'compacta',
+    compacta: true,
+    vistas: [],
+    peticion: { id: 'p-1', tipo: 'permiso', cuerpo: 'echo ok', puedeAprobar: true, preguntas: [] },
+  });
+  assert.deepEqual(rPermNuevo, { abrir: true, compacta: false, vistas: ['p-1'] });
+
+  const rPermVisto = evaluar({
+    modo: 'compacta',
+    compacta: true,
+    vistas: ['p-1'],
+    peticion: { id: 'p-1', tipo: 'permiso', cuerpo: 'echo ok', puedeAprobar: true, preguntas: [] },
+  });
+  assert.deepEqual(rPermVisto, { abrir: false, compacta: true, vistas: ['p-1'] });
+
+  const rPregNueva = evaluar({
+    modo: 'compacta',
+    compacta: true,
+    vistas: ['p-1'],
+    peticion: {
+      id: 'q-1',
+      tipo: 'pregunta',
+      cuerpo: '',
+      puedeAprobar: true,
+      preguntas: [{ pregunta: '¿Seguimos?', varias: false, opciones: [{ etiqueta: 'Sí', descripcion: '' }] }],
+    },
+  });
+  assert.deepEqual(rPregNueva, { abrir: true, compacta: false, vistas: ['p-1', 'q-1'] });
+
+  const rSoloAtencion = evaluar({
+    modo: 'compacta',
+    compacta: true,
+    vistas: ['p-1'],
+    atencion: true,
+    peticion: null,
+  });
+  assert.deepEqual(rSoloAtencion, { abrir: false, compacta: true, vistas: ['p-1'] });
+
+  const rAbiertaRegistra = evaluar({
+    modo: 'compacta',
+    compacta: false,
+    vistas: [],
+    peticion: { id: 'p-2', tipo: 'permiso', cuerpo: 'git status', puedeAprobar: true, preguntas: [] },
+  });
+  assert.deepEqual(rAbiertaRegistra, { abrir: false, compacta: false, vistas: ['p-2'] });
 });
 
 test('ventanita --captura muestra nombre arriba del título y sin nombre no ocupa espacio', { skip: !hayCsc }, (t) => {
@@ -642,4 +696,58 @@ test('ventanita --captura muestra nombre arriba del título y sin nombre no ocup
   assert.equal(sinNombre.ancho, 260);
   assert.equal(conNombre.ancho, 260);
   assert.ok(conNombre.alto > sinNombre.alto, `Con nombre debería ser más alta (${conNombre.alto} <= ${sinNombre.alto})`);
+});
+
+test('ventanita --captura con compacta:true mide solo barra + borde (260x36), tolera falta de icono y ya no existe la X vieja', { skip: !hayCsc }, (t) => {
+  const fuenteCs = fs.readFileSync(path.resolve(DIR_PRUEBAS, '..', 'ventanita', 'Ventanita.cs'), 'utf8');
+  assert.equal(/\bBotonCerrar\b/.test(fuenteCs), false, 'La X vieja (BotonCerrar) no debe existir en Ventanita.cs');
+  assert.equal(/\biconoCerrar\b/.test(fuenteCs), false, 'El icono viejo (iconoCerrar) no debe existir en Ventanita.cs');
+
+  const tmpCasa = fs.mkdtempSync(path.join(os.tmpdir(), 'link-ventanita-compacta-'));
+  t.after(() => {
+    fs.rmSync(tmpCasa, { recursive: true, force: true });
+  });
+
+  const prep = prepararVentanita({ casa: tmpCasa });
+  assert.equal(prep.ok, true, prep.motivo || 'prepararVentanita falló');
+
+  const capturar = (nombreArchivo, datos, dirRecursos) => {
+    const fDatos = path.join(tmpCasa, `${nombreArchivo}.json`);
+    const fPng = path.join(tmpCasa, `${nombreArchivo}.png`);
+    fs.writeFileSync(fDatos, JSON.stringify(datos), 'utf8');
+    const r = spawnSync(prep.exe, ['--captura', fPng, fDatos, '--recursos', dirRecursos], {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: entornoVentanita(),
+    });
+    assert.equal(r.status, 0, r.stderr || r.stdout || `falló --captura (${nombreArchivo})`);
+    const png = fs.readFileSync(fPng);
+    assert.deepEqual(png.subarray(0, 8), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    return { ancho: png.readUInt32BE(16), alto: png.readUInt32BE(20) };
+  };
+
+  const baseDatos = {
+    animacion: 'trabajando',
+    nombre: 'Sesión de prueba',
+    titulo: 'Gemini está chambeando',
+    detalle: 'Probando la barra superior.',
+    meta: 'Link · neon-medium · 1 min',
+    atencion: false,
+  };
+
+  const normal = capturar('normal', baseDatos, prep.recursos);
+  const compacta = capturar('compacta', { ...baseDatos, compacta: true }, prep.recursos);
+
+  assert.equal(normal.ancho, 260);
+  assert.equal(compacta.ancho, 260);
+  assert.equal(compacta.alto, 36, `Alto compacto esperado 36 (32 barra + 4 borde), obtenido ${compacta.alto}`);
+  assert.ok(normal.alto > compacta.alto + 160, `La captura normal (${normal.alto}) debe ser mucho más alta que la compacta (${compacta.alto})`);
+
+  // Sin icono-192.png en la carpeta de recursos, la barra se dibuja sin error
+  const dirSinIcono = path.join(tmpCasa, 'recursos-sin-icono');
+  fs.mkdirSync(dirSinIcono, { recursive: true });
+  const sinIcono = capturar('compacta-sin-icono', { ...baseDatos, compacta: true }, dirSinIcono);
+  assert.equal(sinIcono.ancho, 260);
+  assert.equal(sinIcono.alto, 36);
 });

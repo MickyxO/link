@@ -13,6 +13,7 @@ const DIR_PANEL = path.dirname(fileURLToPath(import.meta.url));
 const DIR_RAIZ = path.resolve(DIR_PANEL, '..');
 const FUENTE_CS = path.join(DIR_RAIZ, 'ventanita', 'Ventanita.cs');
 const FUENTE_PERSONAJE = path.join(DIR_PANEL, 'web', 'personaje.js');
+const FUENTE_ICONO = path.join(DIR_PANEL, 'web', 'icono-192.png');
 const FUENTE_LETRA = path.join(DIR_RAIZ, 'ventanita', 'jersey-10.ttf');
 const FUENTE_OFL = path.join(DIR_RAIZ, 'ventanita', 'OFL.txt');
 const BYTES_CUADRO = (ANCHO * ALTO) / 2; // 184 * 120 / 2 = 11040 (2 píxeles por byte)
@@ -444,6 +445,7 @@ export function prepararVentanita({ casa = rutaCasa() } = {}) {
 
     copiarSiCambio(FUENTE_LETRA, path.join(dir, 'jersey-10.ttf'));
     copiarSiCambio(FUENTE_OFL, path.join(dir, 'OFL.txt'));
+    copiarSiCambio(FUENTE_ICONO, path.join(dir, 'icono-192.png'));
 
     return { ok: true, exe, recursos: dir, motivo: null };
   } catch (err) {

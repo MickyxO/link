@@ -398,6 +398,22 @@ namespace LinkVentanita
         }
     }
 
+    internal static class ReglasCompacta
+    {
+        // Una ventanita encogida solo se abre sola cuando llega una petición nueva
+        // (permiso o pregunta con un id no visto antes mientras la ventanita está visible).
+        public static bool DebeAbrirPorPeticion(bool compacta, DatosPeticion peticion, HashSet<string> peticionesVistas)
+        {
+            if (peticion == null || string.IsNullOrEmpty(peticion.Id)) return false;
+            bool esPermiso = string.Equals(peticion.Tipo, "permiso", StringComparison.OrdinalIgnoreCase);
+            bool esPregunta = string.Equals(peticion.Tipo, "pregunta", StringComparison.OrdinalIgnoreCase) &&
+                peticion.Preguntas != null && peticion.Preguntas.Count > 0;
+            if (!esPermiso && !esPregunta) return false;
+            bool esNueva = peticionesVistas != null ? peticionesVistas.Add(peticion.Id) : true;
+            return compacta && esNueva;
+        }
+    }
+
     internal static class ReglasSesiones
     {
         public static bool EsAnimacionActiva(string animacion)
@@ -1150,12 +1166,14 @@ namespace LinkVentanita
         private readonly Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         public readonly FontFamily FuenteUi;
         public readonly FontFamily FuenteTitulo;
+        public readonly BitmapImage IconoLink;
 
         public RepositorioCuadros(string carpetaRecursos)
         {
             carpetaCuadros = System.IO.Path.Combine(carpetaRecursos ?? "", "cuadros");
             FuenteUi = new FontFamily("Segoe UI");
             FuenteTitulo = CargarFuenteTitulo(carpetaRecursos, FuenteUi);
+            IconoLink = CargarIcono(carpetaRecursos);
         }
 
         public byte[] Obtener(string animacion)
@@ -1233,6 +1251,32 @@ namespace LinkVentanita
             return respaldo;
         }
 
+        private static BitmapImage CargarIcono(string carpetaRecursos)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(carpetaRecursos)) return null;
+                string ruta = System.IO.Path.Combine(carpetaRecursos, "icono-192.png");
+                if (!File.Exists(ruta)) return null;
+
+                byte[] bytes = File.ReadAllBytes(ruta);
+                BitmapImage img = new BitmapImage();
+                using (MemoryStream ms = new MemoryStream(bytes))
+                {
+                    img.BeginInit();
+                    img.CacheOption = BitmapCacheOption.OnLoad;
+                    img.StreamSource = ms;
+                    img.EndInit();
+                }
+                img.Freeze();
+                return img;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static string LimpiarNombre(string nombre)
         {
             if (string.IsNullOrEmpty(nombre)) return "reposo";
@@ -1269,11 +1313,14 @@ namespace LinkVentanita
         private readonly SolidColorBrush pincelAlto = CrearPincel(0x1F, 0x1D, 0x1A);
         private readonly SolidColorBrush pincelBorde = CrearPincel(0x37, 0x33, 0x2D);
         private readonly SolidColorBrush pincelAtencion = CrearPincel(0xDA, 0x57, 0x2A);
+        private readonly SolidColorBrush pincelBarraHover = CrearPincel(0xB8, 0x46, 0x1F);
+        private readonly SolidColorBrush pincelCerrarHover = CrearPincel(0xF0, 0x74, 0x3F);
         private readonly SolidColorBrush pincelTexto = CrearPincel(0xEE, 0xE0, 0xCB);
         private readonly SolidColorBrush pincelTextoOscuro = CrearPincel(0x0E, 0x0E, 0x0E);
         private readonly SolidColorBrush pincelSec = CrearPincel(0xA8, 0xA1, 0x96);
 
         public const double AnchoTarjeta = 260;
+        public const double AltoBarra = 32;
 
         private readonly RepositorioCuadros cuadros;
         private readonly WriteableBitmap bitmap;
@@ -1283,15 +1330,24 @@ namespace LinkVentanita
 
         public readonly Grid Raiz;
         public readonly Border Tarjeta;
-        public readonly Border BotonCerrar;
+        public readonly Border Barra;
         public readonly Image ImagenLink;
+        private readonly StackPanel cuerpoTarjeta;
+        private readonly Border btnEncoger;
+        private readonly System.Windows.Shapes.Path iconoEncoger;
+        private readonly Border btnAbrirTerminal;
+        private readonly System.Windows.Shapes.Path iconoAbrirTerminal;
+        private readonly Border btnOcultar;
+        private readonly System.Windows.Shapes.Path iconoOcultar;
+        private readonly Geometry geomEncoger;
+        private readonly Geometry geomAbrir;
         private readonly Border lineaSeparadora;
         private readonly TextBlock txtNombre;
         private readonly TextBlock txtTitulo;
         private readonly TextBlock txtDetalle;
         private readonly TextBlock txtMeta;
         private bool escenaVisible = true;
-        private readonly System.Windows.Shapes.Path iconoCerrar;
+        private bool compacta;
 
         // Sección permiso
         private readonly StackPanel panelPermiso;
@@ -1362,15 +1418,25 @@ namespace LinkVentanita
         private DateTime enfriamientoSugeridaHasta = DateTime.MinValue;
         private bool sugeridaPresionada;
         private string claveSugeridaAlPresionar;
+        private bool enEnfriamientoBarra;
+        private DateTime enfriamientoBarraHasta = DateTime.MinValue;
+        private Border botonBarraPresionado;
         private readonly DispatcherTimer timerEstadoMensaje;
 
         // Callbacks hacia VentanaLink
         public Action<string, string> AlResponderPermiso;
         public Action<string, Dictionary<string, string>> AlResponderPreguntas;
         public Action AlAbrirTerminal;
+        public Action AlOcultar;
+        public Action<bool> AlCambiarCompacta;
         public Action<string, string, bool> AlEnviarMensaje;
         public Action<TextBox> AlPedirFocoCampo;
         public Action AlSoltarFocoCampo;
+
+        public bool EstaCompacta
+        {
+            get { return compacta; }
+        }
 
         public bool TienePeticionActiva
         {
@@ -1444,11 +1510,79 @@ namespace LinkVentanita
             Tarjeta.BorderBrush = pincelBorde;
             Tarjeta.BorderThickness = new Thickness(2);
             Tarjeta.CornerRadius = new CornerRadius(4);
-            Tarjeta.Cursor = Cursors.Hand;
-            Tarjeta.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
 
-            Grid interior = new Grid();
             StackPanel contenido = new StackPanel();
+
+            Barra = new Border();
+            Barra.Height = AltoBarra;
+            Barra.Background = pincelAtencion;
+            Barra.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Barra.CornerRadius = new CornerRadius(2, 2, 0, 0);
+            Barra.Cursor = Cursors.Arrow;
+            Barra.SnapsToDevicePixels = true;
+
+            Grid contenidoBarra = new Grid();
+            contenidoBarra.HorizontalAlignment = HorizontalAlignment.Stretch;
+            contenidoBarra.VerticalAlignment = VerticalAlignment.Stretch;
+
+            if (cuadros.IconoLink != null)
+            {
+                Image iconoLink = new Image();
+                iconoLink.Width = 18;
+                iconoLink.Height = 18;
+                iconoLink.Margin = new Thickness(8, 0, 0, 0);
+                iconoLink.HorizontalAlignment = HorizontalAlignment.Left;
+                iconoLink.VerticalAlignment = VerticalAlignment.Center;
+                iconoLink.Stretch = Stretch.Uniform;
+                iconoLink.Source = cuadros.IconoLink;
+                iconoLink.IsHitTestVisible = false;
+                RenderOptions.SetBitmapScalingMode(iconoLink, BitmapScalingMode.NearestNeighbor);
+                contenidoBarra.Children.Add(iconoLink);
+            }
+
+            geomEncoger = Geometry.Parse("M 0,5 L 10,5");
+            geomEncoger.Freeze();
+            geomAbrir = Geometry.Parse("M 1,7.5 L 5,2.5 L 9,7.5");
+            geomAbrir.Freeze();
+            Geometry geomTerminal = Geometry.Parse("M 1,1 L 9,1 L 9,9 L 1,9 Z");
+            geomTerminal.Freeze();
+            Geometry geomOcultar = Geometry.Parse("M 1,1 L 9,9 M 9,1 L 1,9");
+            geomOcultar.Freeze();
+
+            StackPanel botonesBarra = new StackPanel();
+            botonesBarra.Orientation = Orientation.Horizontal;
+            botonesBarra.HorizontalAlignment = HorizontalAlignment.Right;
+            botonesBarra.VerticalAlignment = VerticalAlignment.Stretch;
+
+            btnEncoger = CrearBotonBarra(geomEncoger, "Encoger", out iconoEncoger);
+            btnAbrirTerminal = CrearBotonBarra(geomTerminal, "Abrir la terminal", out iconoAbrirTerminal);
+            btnOcultar = CrearBotonBarra(geomOcultar, "Ocultar", out iconoOcultar);
+            btnOcultar.CornerRadius = new CornerRadius(0, 2, 0, 0);
+
+            ConectarBotonBarra(btnEncoger, delegate
+            {
+                EstablecerCompacta(!compacta);
+            });
+            ConectarBotonBarra(btnAbrirTerminal, delegate
+            {
+                if (AlAbrirTerminal != null) AlAbrirTerminal();
+            });
+            ConectarBotonBarra(btnOcultar, delegate
+            {
+                if (AlOcultar != null) AlOcultar();
+            });
+
+            botonesBarra.Children.Add(btnEncoger);
+            botonesBarra.Children.Add(btnAbrirTerminal);
+            botonesBarra.Children.Add(btnOcultar);
+
+            contenidoBarra.Children.Add(botonesBarra);
+            Barra.Child = contenidoBarra;
+
+            cuerpoTarjeta = new StackPanel();
+            cuerpoTarjeta.Background = Brushes.Transparent;
+            cuerpoTarjeta.Cursor = Cursors.Hand;
+            cuerpoTarjeta.ToolTip = "Clic para abrir la terminal. Arrastra para moverla.";
 
             ImagenLink = new Image();
             ImagenLink.Width = RepositorioCuadros.Ancho;
@@ -1693,34 +1827,13 @@ namespace LinkVentanita
             textos.Children.Add(txtMeta);
             textos.Children.Add(panelMensaje);
 
-            contenido.Children.Add(ImagenLink);
-            contenido.Children.Add(lineaSeparadora);
-            contenido.Children.Add(textos);
+            cuerpoTarjeta.Children.Add(ImagenLink);
+            cuerpoTarjeta.Children.Add(lineaSeparadora);
+            cuerpoTarjeta.Children.Add(textos);
 
-            BotonCerrar = new Border();
-            BotonCerrar.Width = 28;
-            BotonCerrar.Height = 28;
-            BotonCerrar.Background = Brushes.Transparent;
-            BotonCerrar.HorizontalAlignment = HorizontalAlignment.Right;
-            BotonCerrar.VerticalAlignment = VerticalAlignment.Top;
-            BotonCerrar.Margin = new Thickness(0, 4, 4, 0);
-            BotonCerrar.Cursor = Cursors.Hand;
-            BotonCerrar.ToolTip = "Ocultar";
-
-            iconoCerrar = new System.Windows.Shapes.Path();
-            iconoCerrar.Data = Geometry.Parse("M 9,9 L 19,19 M 19,9 L 9,19");
-            iconoCerrar.Stroke = pincelSec;
-            iconoCerrar.StrokeThickness = 1.8;
-            iconoCerrar.StrokeStartLineCap = PenLineCap.Round;
-            iconoCerrar.StrokeEndLineCap = PenLineCap.Round;
-            BotonCerrar.Child = iconoCerrar;
-
-            BotonCerrar.MouseEnter += delegate { iconoCerrar.Stroke = pincelTexto; };
-            BotonCerrar.MouseLeave += delegate { iconoCerrar.Stroke = pincelSec; };
-
-            interior.Children.Add(contenido);
-            interior.Children.Add(BotonCerrar);
-            Tarjeta.Child = interior;
+            contenido.Children.Add(Barra);
+            contenido.Children.Add(cuerpoTarjeta);
+            Tarjeta.Child = contenido;
 
             Raiz.Children.Add(Tarjeta);
 
@@ -1739,10 +1852,12 @@ namespace LinkVentanita
                     enEnfriamientoSugerida = false;
                     ActualizarEstadoBotonesMensaje();
                 }
-                if (!enEnfriamiento && !enEnfriamientoSugerida)
+                if (enEnfriamientoBarra && ahora >= enfriamientoBarraHasta)
                 {
-                    timerEnfriamiento.Stop();
+                    enEnfriamientoBarra = false;
+                    ActualizarEstadoBotonesBarra();
                 }
+                DetenerTimerEnfriamientoSiLibre();
             };
 
             timerEstadoMensaje = new DispatcherTimer();
@@ -1767,7 +1882,8 @@ namespace LinkVentanita
             DependencyObject actual = origen;
             while (actual != null)
             {
-                if (actual == panelPermiso || actual == panelPregunta || actual == panelMensaje || actual == BotonCerrar)
+                if (actual == panelPermiso || actual == panelPregunta || actual == panelMensaje ||
+                    actual == btnEncoger || actual == btnAbrirTerminal || actual == btnOcultar)
                 {
                     return true;
                 }
@@ -1778,6 +1894,42 @@ namespace LinkVentanita
                 actual = VisualTreeHelper.GetParent(actual);
             }
             return false;
+        }
+
+        public bool EstaEnBarra(DependencyObject origen)
+        {
+            DependencyObject actual = origen;
+            while (actual != null)
+            {
+                if (actual == Barra) return true;
+                actual = VisualTreeHelper.GetParent(actual);
+            }
+            return false;
+        }
+
+        public void AplicarCursorArrastre(bool moviendo)
+        {
+            Barra.Cursor = moviendo ? Cursors.SizeAll : Cursors.Arrow;
+            cuerpoTarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
+        }
+
+        public void EstablecerCompacta(bool valor)
+        {
+            if (compacta == valor) return;
+            compacta = valor;
+            if (compacta && TieneCampoEnfocado() && AlSoltarFocoCampo != null)
+            {
+                AlSoltarFocoCampo();
+            }
+            cuerpoTarjeta.Visibility = compacta ? Visibility.Collapsed : Visibility.Visible;
+            iconoEncoger.Data = compacta ? geomAbrir : geomEncoger;
+            btnEncoger.ToolTip = compacta ? "Abrir" : "Encoger";
+            Barra.CornerRadius = compacta ? new CornerRadius(2) : new CornerRadius(2, 2, 0, 0);
+            btnOcultar.CornerRadius = compacta ? new CornerRadius(0, 2, 2, 0) : new CornerRadius(0, 2, 0, 0);
+            if (AlCambiarCompacta != null)
+            {
+                AlCambiarCompacta(compacta);
+            }
         }
 
         public void AlMostrarVentana()
@@ -1793,6 +1945,9 @@ namespace LinkVentanita
             idAlPresionar = null;
             sugeridaPresionada = false;
             claveSugeridaAlPresionar = null;
+            botonBarraPresionado = null;
+
+            IniciarEnfriamientoBarra();
 
             if (peticionActual != null)
             {
@@ -1919,7 +2074,7 @@ namespace LinkVentanita
                     enviandoRespuesta = false;
                     enEnfriamiento = false;
                     esperandoMedidaCuerpo = false;
-                    if (!enEnfriamientoSugerida) timerEnfriamiento.Stop();
+                    DetenerTimerEnfriamientoSiLibre();
                     botonPresionado = null;
                     idAlPresionar = null;
                     indicePregunta = 0;
@@ -2195,12 +2350,138 @@ namespace LinkVentanita
             }
         }
 
+        private void DetenerTimerEnfriamientoSiLibre()
+        {
+            if (!enEnfriamiento && !enEnfriamientoSugerida && !enEnfriamientoBarra)
+            {
+                timerEnfriamiento.Stop();
+            }
+        }
+
+        private void IniciarEnfriamientoBarra()
+        {
+            if (modoCaptura)
+            {
+                enEnfriamientoBarra = false;
+                DetenerTimerEnfriamientoSiLibre();
+                ActualizarEstadoBotonesBarra();
+                return;
+            }
+            enEnfriamientoBarra = true;
+            enfriamientoBarraHasta = DateTime.UtcNow.AddMilliseconds(800);
+            timerEnfriamiento.Start();
+            ActualizarEstadoBotonesBarra();
+        }
+
+        private Border CrearBotonBarra(Geometry geometria, string ayuda, out System.Windows.Shapes.Path icono)
+        {
+            Border btn = new Border();
+            btn.Width = 40;
+            btn.Height = AltoBarra;
+            btn.BorderThickness = new Thickness(0);
+            btn.Background = Brushes.Transparent;
+            btn.Cursor = Cursors.Hand;
+            btn.Focusable = false;
+            btn.ToolTip = ayuda;
+            btn.SnapsToDevicePixels = true;
+
+            icono = new System.Windows.Shapes.Path();
+            icono.Width = 10;
+            icono.Height = 10;
+            icono.Data = geometria;
+            icono.Stroke = pincelTextoOscuro;
+            icono.StrokeThickness = 1.2;
+            icono.StrokeStartLineCap = PenLineCap.Round;
+            icono.StrokeEndLineCap = PenLineCap.Round;
+            icono.StrokeLineJoin = PenLineJoin.Miter;
+            icono.Fill = Brushes.Transparent;
+            icono.HorizontalAlignment = HorizontalAlignment.Center;
+            icono.VerticalAlignment = VerticalAlignment.Center;
+            icono.IsHitTestVisible = false;
+            btn.Child = icono;
+
+            return btn;
+        }
+
+        private void ActualizarVisualBotonBarra(Border btn)
+        {
+            bool esOcultar = btn == btnOcultar;
+            System.Windows.Shapes.Path icono = esOcultar
+                ? iconoOcultar
+                : (btn == btnAbrirTerminal ? iconoAbrirTerminal : iconoEncoger);
+            bool activo = !enEnfriamientoBarra;
+            bool resaltado = activo && (botonBarraPresionado == btn || btn.IsMouseOver);
+
+            btn.Opacity = activo ? 1.0 : 0.45;
+            btn.Cursor = activo ? Cursors.Hand : Cursors.Arrow;
+
+            if (esOcultar)
+            {
+                btn.Background = resaltado ? pincelFondoCampo : Brushes.Transparent;
+                icono.Stroke = resaltado ? pincelCerrarHover : pincelTextoOscuro;
+            }
+            else
+            {
+                btn.Background = resaltado ? pincelBarraHover : Brushes.Transparent;
+                icono.Stroke = pincelTextoOscuro;
+            }
+        }
+
+        private void ActualizarEstadoBotonesBarra()
+        {
+            ActualizarVisualBotonBarra(btnEncoger);
+            ActualizarVisualBotonBarra(btnAbrirTerminal);
+            ActualizarVisualBotonBarra(btnOcultar);
+        }
+
+        private void ConectarBotonBarra(Border btn, Action accion)
+        {
+            btn.MouseEnter += delegate
+            {
+                ActualizarVisualBotonBarra(btn);
+            };
+            btn.MouseLeave += delegate
+            {
+                ActualizarVisualBotonBarra(btn);
+            };
+            btn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (enEnfriamientoBarra) return;
+                botonBarraPresionado = btn;
+                ActualizarVisualBotonBarra(btn);
+                try { btn.CaptureMouse(); } catch { }
+            };
+            btn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Border pres = botonBarraPresionado;
+                botonBarraPresionado = null;
+                try { if (btn.IsMouseCaptured) btn.ReleaseMouseCapture(); } catch { }
+                ActualizarVisualBotonBarra(btn);
+
+                if (pres != btn || enEnfriamientoBarra) return;
+                Point pos = e.GetPosition(btn);
+                if (pos.X < 0 || pos.Y < 0 || pos.X > btn.ActualWidth || pos.Y > btn.ActualHeight) return;
+
+                accion();
+            };
+            btn.LostMouseCapture += delegate
+            {
+                if (botonBarraPresionado == btn)
+                {
+                    botonBarraPresionado = null;
+                    ActualizarVisualBotonBarra(btn);
+                }
+            };
+        }
+
         private void IniciarEnfriamiento()
         {
             if (modoCaptura)
             {
                 enEnfriamiento = false;
-                if (!enEnfriamientoSugerida) timerEnfriamiento.Stop();
+                DetenerTimerEnfriamientoSiLibre();
                 ActualizarEstadoBotonesPeticion();
                 return;
             }
@@ -2215,7 +2496,7 @@ namespace LinkVentanita
             if (modoCaptura)
             {
                 enEnfriamientoSugerida = false;
-                if (!enEnfriamiento) timerEnfriamiento.Stop();
+                DetenerTimerEnfriamientoSiLibre();
                 ActualizarEstadoBotonesMensaje();
                 return;
             }
@@ -2346,7 +2627,7 @@ namespace LinkVentanita
                     enEnfriamientoSugerida = false;
                     sugeridaPresionada = false;
                     claveSugeridaAlPresionar = null;
-                    if (!enEnfriamiento) timerEnfriamiento.Stop();
+                    DetenerTimerEnfriamientoSiLibre();
                 }
                 panelMensaje.Visibility = Visibility.Collapsed;
                 return;
@@ -2371,7 +2652,7 @@ namespace LinkVentanita
                 else
                 {
                     enEnfriamientoSugerida = false;
-                    if (!enEnfriamiento) timerEnfriamiento.Stop();
+                    DetenerTimerEnfriamientoSiLibre();
                 }
             }
 
@@ -2802,17 +3083,8 @@ namespace LinkVentanita
 
         private void ActualizarMargenSuperiorSinEscena()
         {
-            bool hayNombre = txtNombre.Visibility == Visibility.Visible;
-            if (escenaVisible)
-            {
-                txtNombre.Margin = new Thickness(0, 0, 0, 2);
-                txtTitulo.Margin = new Thickness(0);
-            }
-            else
-            {
-                txtNombre.Margin = new Thickness(0, 0, 24, 2);
-                txtTitulo.Margin = hayNombre ? new Thickness(0) : new Thickness(0, 0, 24, 0);
-            }
+            txtNombre.Margin = new Thickness(0, 0, 0, 2);
+            txtTitulo.Margin = new Thickness(0);
         }
 
         private void MostrarEscena(bool visible)
@@ -2877,7 +3149,9 @@ namespace LinkVentanita
         public double ManualY;
         public bool PosicionInicializada;
 
+        private readonly HashSet<string> peticionesVistas = new HashSet<string>(StringComparer.Ordinal);
         private bool presionado;
+        private bool presionadoEnBarra;
         private bool arrastrando;
         private bool permitirActivacion;
         private Point puntoInicioCursor;
@@ -2927,6 +3201,10 @@ namespace LinkVentanita
                 if (AlResponderPreguntas != null) AlResponderPreguntas(this, id, respuestas);
             };
             Vista.AlAbrirTerminal = delegate { RestaurarTerminal(); };
+            Vista.AlOcultar = delegate
+            {
+                if (AlOcultarPorUsuario != null) AlOcultarPorUsuario(this);
+            };
             Vista.AlEnviarMensaje = delegate(string sesion, string texto, bool esSugerida)
             {
                 if (AlEnviarMensaje != null) AlEnviarMensaje(this, sesion, texto, esSugerida);
@@ -2935,16 +3213,6 @@ namespace LinkVentanita
             Vista.AlSoltarFocoCampo = DesactivarEscritura;
 
             Vista.AplicarDatos(new DatosEstado());
-
-            Vista.BotonCerrar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-            };
-            Vista.BotonCerrar.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
-            {
-                e.Handled = true;
-                if (AlOcultarPorUsuario != null) AlOcultarPorUsuario(this);
-            };
 
             Vista.Tarjeta.MouseLeftButtonDown += AlPresionarArrastre;
             Vista.Raiz.MouseMove += AlMoverArrastre;
@@ -2995,6 +3263,10 @@ namespace LinkVentanita
 
             DatosEstado baseDatos = elegida.Datos ?? new DatosEstado();
             string metaFinal = ReglasSesiones.AgregarConteoSesiones(baseDatos.Meta, sesionesVentana.Count);
+            if (ReglasCompacta.DebeAbrirPorPeticion(Vista.EstaCompacta, baseDatos.Peticion, peticionesVistas))
+            {
+                Vista.EstablecerCompacta(false);
+            }
             Vista.AplicarDatos(baseDatos.ClonarConMeta(metaFinal));
             if (cambioSesion)
             {
@@ -3041,8 +3313,10 @@ namespace LinkVentanita
             VisibleActualmente = false;
             PosicionManual = false;
             PosicionInicializada = false;
+            peticionesVistas.Clear();
             try
             {
+                Vista.EstablecerCompacta(false);
                 DesactivarEscritura();
                 Hide();
             }
@@ -3051,7 +3325,7 @@ namespace LinkVentanita
 
         public void AvanzarCuadro()
         {
-            if (!VisibleActualmente) return;
+            if (!VisibleActualmente || Vista.EstaCompacta) return;
             try { Vista.AvanzarCuadro(); } catch { }
         }
 
@@ -3181,11 +3455,13 @@ namespace LinkVentanita
         private void AlPresionarArrastre(object sender, MouseButtonEventArgs e)
         {
             if (e.Handled) return;
-            if (Vista.EsZonaInteractiva(e.OriginalSource as DependencyObject)) return;
+            DependencyObject origen = e.OriginalSource as DependencyObject;
+            if (Vista.EsZonaInteractiva(origen)) return;
             e.Handled = true;
             try
             {
                 presionado = true;
+                presionadoEnBarra = Vista.EstaEnBarra(origen);
                 arrastrando = false;
                 puntoInicioCursor = ObtenerCursorEnDip();
                 inicioVentanaX = Left;
@@ -3195,6 +3471,7 @@ namespace LinkVentanita
             catch
             {
                 presionado = false;
+                presionadoEnBarra = false;
                 arrastrando = false;
             }
         }
@@ -3240,7 +3517,9 @@ namespace LinkVentanita
             if (!presionado) return;
             e.Handled = true;
             bool fueArrastre = arrastrando;
+            bool fueEnBarra = presionadoEnBarra;
             presionado = false;
+            presionadoEnBarra = false;
             arrastrando = false;
             AplicarCursorArrastre(false);
             try
@@ -3253,7 +3532,7 @@ namespace LinkVentanita
             {
                 FinalizarArrastre();
             }
-            else
+            else if (!fueEnBarra)
             {
                 RestaurarTerminal();
             }
@@ -3269,6 +3548,7 @@ namespace LinkVentanita
             if (!presionado) return;
             bool fueArrastre = arrastrando;
             presionado = false;
+            presionadoEnBarra = false;
             arrastrando = false;
             AplicarCursorArrastre(false);
             try
@@ -3288,7 +3568,7 @@ namespace LinkVentanita
             try
             {
                 Vista.Raiz.Cursor = moviendo ? Cursors.SizeAll : null;
-                Vista.Tarjeta.Cursor = moviendo ? Cursors.SizeAll : Cursors.Hand;
+                Vista.AplicarCursorArrastre(moviendo);
             }
             catch { }
         }
@@ -4495,6 +4775,34 @@ namespace LinkVentanita
                     : "";
                 salida["total"] = lista.Count;
             }
+            else if (string.Equals(modo, "compacta", StringComparison.OrdinalIgnoreCase))
+            {
+                bool compacta = DatosEstado.LeerBool(obj, "compacta", false);
+                HashSet<string> vistas = new HashSet<string>(StringComparer.Ordinal);
+                object crudoVistas;
+                if (obj.TryGetValue("vistas", out crudoVistas) && crudoVistas != null)
+                {
+                    IEnumerable en = crudoVistas as IEnumerable;
+                    if (en != null && !(crudoVistas is string))
+                    {
+                        foreach (object item in en)
+                        {
+                            if (item != null)
+                            {
+                                string s = item.ToString();
+                                if (!string.IsNullOrEmpty(s)) vistas.Add(s);
+                            }
+                        }
+                    }
+                }
+                DatosEstado est = DatosEstado.DesdeDiccionario(obj);
+                bool abrir = ReglasCompacta.DebeAbrirPorPeticion(compacta, est.Peticion, vistas);
+                salida["abrir"] = abrir;
+                salida["compacta"] = abrir ? false : compacta;
+                List<string> listaVistas = new List<string>(vistas);
+                listaVistas.Sort(StringComparer.Ordinal);
+                salida["vistas"] = listaVistas;
+            }
             else
             {
                 return 1;
@@ -4709,10 +5017,14 @@ namespace LinkVentanita
         private static int EjecutarCaptura(string rutaSalida, string rutaDatos, string rutaLuego, string rutaSalidaJson, string recursos)
         {
             string json = File.ReadAllText(rutaDatos, Encoding.UTF8);
-            DatosEstado datos = DatosEstado.DesdeJson(json);
+            JavaScriptSerializer serCaptura = new JavaScriptSerializer();
+            Dictionary<string, object> objCaptura = serCaptura.Deserialize<Dictionary<string, object>>(json);
+            DatosEstado datos = DatosEstado.DesdeDiccionario(objCaptura);
+            bool compacta = objCaptura != null && DatosEstado.LeerBool(objCaptura, "compacta", false);
 
             VistaVentanita vista = new VistaVentanita(recursos, true);
             vista.AplicarDatos(datos);
+            vista.EstablecerCompacta(compacta);
             vista.PintarCuadroEstatico();
 
             Grid raiz = vista.Raiz;
@@ -4725,8 +5037,13 @@ namespace LinkVentanita
             if (!string.IsNullOrEmpty(rutaLuego))
             {
                 string jsonLuego = File.ReadAllText(rutaLuego, Encoding.UTF8);
-                DatosEstado datosLuego = DatosEstado.DesdeJson(jsonLuego);
+                Dictionary<string, object> objLuego = serCaptura.Deserialize<Dictionary<string, object>>(jsonLuego);
+                DatosEstado datosLuego = DatosEstado.DesdeDiccionario(objLuego);
                 vista.AplicarDatos(datosLuego);
+                if (objLuego != null && objLuego.ContainsKey("compacta"))
+                {
+                    vista.EstablecerCompacta(DatosEstado.LeerBool(objLuego, "compacta", false));
+                }
                 vista.PintarCuadroEstatico();
                 MedirYAcomodar(raiz, out ancho, out alto);
                 ProcesarColaDispatcher();
