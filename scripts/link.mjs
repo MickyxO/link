@@ -15,6 +15,8 @@ import { leerAjustesVentanita, guardarAjustesVentanita, abrirVentanita, cerrarVe
 const SKILL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
 const MAX_CONTINUACIONES = 2;
 const MIN_SIN_ACTIVIDAD = Number(process.env.LINK_MIN_INACTIVO || 10);
+const DIAS_REVISION_PENDIENTES = 7;
+const ENCARGOS_REVISION_PENDIENTES = 5;
 const LECTURA_GIT = ['git status', 'git diff', 'git log'];
 // Publicar o alterar el historial solo ocurre después de que Claude apruebe, nunca desde Gemini.
 const PROHIBIDOS = ['git push', 'git commit', 'git merge', 'git rebase', 'git reset', 'git checkout', 'git switch', 'git branch', 'git tag', 'git remote', 'git stash', 'git clean', 'gh', 'glab', 'npm publish'];
@@ -739,11 +741,25 @@ function saludo(o) {
   const previo = leerJson(path.join(CASA, 'saludo.json'), {});
   const pend = fusionarNotas('pendientes', d.pendientes, previo.pendientes, 6);
   const sug = fusionarNotas('sugerencias', d.sugerencias, previo.sugerencias, 4);
+  const fechaActual = ahora();
+  const revisados = previo.pendientesRevisados && typeof previo.pendientesRevisados === 'object' && !Array.isArray(previo.pendientesRevisados)
+    ? { ...previo.pendientesRevisados }
+    : {};
+  const proyectosConPendientes = (arr) => new Set(
+    (Array.isArray(arr) ? arr : [])
+      .filter((x) => x && typeof x === 'object' && typeof x.proyecto === 'string' && x.proyecto)
+      .map((x) => x.proyecto),
+  );
+  const previosConPend = proyectosConPendientes(previo.pendientes);
+  const nuevosConPend = proyectosConPendientes(pend.lista);
+  for (const pid of nuevosConPend) {
+    if (!previosConPend.has(pid)) revisados[pid] = fechaActual;
+  }
   const sesionEnv = typeof process.env.CLAUDE_CODE_SESSION_ID === 'string'
     ? process.env.CLAUDE_CODE_SESSION_ID.trim()
     : '';
   const nuevo = {
-    fecha: ahora(),
+    fecha: fechaActual,
     ...(sesionEnv ? { sesion: sesionEnv } : {}),
     mensaje: texto(d.mensaje, 600) ?? previo.mensaje ?? null,
     enfoque: texto(d.enfoque, 120) ?? previo.enfoque ?? null,
@@ -751,6 +767,7 @@ function saludo(o) {
     pendientes: pend.lista,
     sugerencias: sug.lista,
     claude: previo.claude || null,
+    pendientesRevisados: revisados,
   };
   const ventanas = Array.isArray(d.claude?.windows) ? d.claude.windows : Array.isArray(d.claude?.ventanas) ? d.claude.ventanas : null;
   if (ventanas) {
@@ -771,6 +788,95 @@ function saludo(o) {
   ].filter(Boolean);
   if (sobrantes.length) console.log(`AVISO: no se guardaron ${sobrantes.join(' y ')}.`);
   console.log(`Bitácora actualizada: ${nuevo.pendientes.length} pendientes, ${nuevo.sugerencias.length} sugerencias${nuevo.claude ? ', límites de Claude guardados' : ''}.`);
+}
+
+function pendientes(o) {
+  const pid = pedir(o, 'proyecto').trim();
+  if (pid !== 'general') proyecto(pid);
+  if (o.quitar !== undefined && !o.revisados) fallar('--quitar solo se puede usar junto con --revisados.');
+  const fSaludo = path.join(CASA, 'saludo.json');
+  const previo = leerJson(fSaludo, {});
+  const todos = Array.isArray(previo.pendientes) ? previo.pendientes : [];
+  const delProyecto = todos.filter((x) => x && typeof x === 'object' && x.proyecto === pid);
+  const revisadosPrevios = previo.pendientesRevisados && typeof previo.pendientesRevisados === 'object' && !Array.isArray(previo.pendientesRevisados)
+    ? previo.pendientesRevisados
+    : {};
+
+  if (!o.revisados) {
+    const ultima = typeof revisadosPrevios[pid] === 'string' && revisadosPrevios[pid].trim() ? revisadosPrevios[pid].trim() : 'sin registro';
+    if (!delProyecto.length) {
+      console.log(`Pendientes de ${pid}: ninguno.\nÚltima revisión: ${ultima}`);
+      return;
+    }
+    console.log(`Pendientes de ${pid} (última revisión: ${ultima}):`);
+    delProyecto.forEach((x, i) => console.log(`${i + 1}. ${x.texto}`));
+    return;
+  }
+
+  const aQuitar = new Set();
+  if (o.quitar !== undefined) {
+    const partes = lista(o.quitar).flatMap((v) => {
+      if (typeof v !== 'string') fallar('Falta indicar los números en --quitar (por ejemplo: --quitar 1,3).');
+      return v.split(',');
+    });
+    if (!partes.length) fallar('Falta indicar los números en --quitar (por ejemplo: --quitar 1,3).');
+    for (const crudo of partes) {
+      const s = crudo.trim();
+      if (!/^[1-9]\d*$/.test(s)) fallar(`Número inválido en --quitar: "${crudo}".`);
+      const num = Number(s);
+      if (num > delProyecto.length) fallar(`No existe el pendiente #${num} en "${pid}" (tiene ${delProyecto.length}).`);
+      aQuitar.add(num);
+    }
+  }
+
+  let idx = 0;
+  const quitados = [];
+  const nuevosPendientes = [];
+  for (const item of todos) {
+    if (item && typeof item === 'object' && item.proyecto === pid) {
+      idx++;
+      if (aQuitar.has(idx)) {
+        quitados.push(item.texto);
+        continue;
+      }
+    }
+    nuevosPendientes.push(item);
+  }
+
+  const fechaRev = ahora();
+  const nuevo = {
+    ...previo,
+    ...(Array.isArray(previo.pendientes) ? { pendientes: nuevosPendientes } : {}),
+    pendientesRevisados: { ...revisadosPrevios, [pid]: fechaRev },
+  };
+  guardarJson(fSaludo, nuevo);
+
+  if (quitados.length) {
+    console.log(`Pendientes de ${pid} revisados (${fechaRev}).`);
+    console.log(`Quitados (${quitados.length}):\n${quitados.map((t) => `- ${t}`).join('\n')}`);
+    console.log(`Quedan ${delProyecto.length - quitados.length}.`);
+  } else {
+    console.log(`Pendientes de ${pid} revisados (${fechaRev}). Sin cambios (${delProyecto.length} pendiente(s)).`);
+  }
+}
+
+function avisoPendientes(pid) {
+  let datos;
+  try { datos = leerJson(path.join(CASA, 'saludo.json'), null); } catch { return; }
+  const listaPend = Array.isArray(datos?.pendientes)
+    ? datos.pendientes.filter((x) => x && typeof x === 'object' && x.proyecto === pid)
+    : [];
+  if (!listaPend.length) return;
+  const fechaStr = datos?.pendientesRevisados?.[pid];
+  const fechaMs = typeof fechaStr === 'string' ? Date.parse(fechaStr) : NaN;
+  let toca = !Number.isFinite(fechaMs);
+  if (!toca) {
+    const pasaronDias = Date.now() - fechaMs >= DIAS_REVISION_PENDIENTES * 86400000;
+    const integradosDesde = encargosDe(pid).filter((e) => typeof e.integrado === 'string' && Date.parse(e.integrado) > fechaMs).length;
+    toca = pasaronDias || integradosDesde >= ENCARGOS_REVISION_PENDIENTES;
+  }
+  if (!toca) return;
+  console.log(`\n##### Pendientes de ${pid}\n${listaPend.map((x, i) => `${i + 1}. ${x.texto}`).join('\n')}\nToca revisar los pendientes: comprueba en el código o en git cuáles ya están hechos o sobran, quítalos con \`pendientes --proyecto ${pid} --revisados --quitar n\` y dile al usuario qué quitaste.`);
 }
 
 const todosLosEncargos = () => idsProyectos().flatMap(encargosDe);
@@ -859,10 +965,14 @@ function contexto(o) {
   mostrarLecciones('Lecciones del proyecto', path.join(d, 'lecciones.md'));
   if (propias.length) console.log(`\n##### Tus propios errores: repásalos antes de escribir el encargo\n${propias.join('\n')}`);
   mostrar('Decisiones', path.join(d, 'decisiones.md'));
-  if (!tipo) return mostrar('Modelos', path.join(CASA, 'modelos.md'));
-  console.log(`\n##### Modelos para ${[tipo, nivel, area, sensible && 'sensible'].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel, sensible })}`);
-  const observaciones = leerTexto(path.join(CASA, 'modelos.md')).split('## Observaciones')[1]?.trim();
-  if (observaciones) console.log(`\nObservaciones:\n${observaciones}`);
+  if (!tipo) {
+    mostrar('Modelos', path.join(CASA, 'modelos.md'));
+  } else {
+    console.log(`\n##### Modelos para ${[tipo, nivel, area, sensible && 'sensible'].filter(Boolean).join(' · ')}\n${informeModelos(tipo, { area, nivel, sensible })}`);
+    const observaciones = leerTexto(path.join(CASA, 'modelos.md')).split('## Observaciones')[1]?.trim();
+    if (observaciones) console.log(`\nObservaciones:\n${observaciones}`);
+  }
+  avisoPendientes(p.id);
 }
 
 // ---------- consumo y panel ----------
@@ -1129,12 +1239,13 @@ const AYUDA = `Comandos de Link
   archivar   (--proyecto | --global) --texto "parte de la lección" --motivo
   resumen    [--proyecto] [--json]
   saludo     --archivo bitacora.json   ({proyecto?, mensaje, enfoque, animacion?, pendientes[{proyecto,texto}], sugerencias[{proyecto,texto}], claude:{plan, windows[]}})
+  pendientes --proyecto id [--revisados [--quitar 1,3]]          (acepta "general"; revisa y quita pendientes)
   medir
   panel      [--puerto 4777] [--sin-abrir] [--detener] [--al-iniciar | --quitar-inicio]
   ventanita  [--puerto 4777] [--detener]
   avisos     [--activar | --quitar]
   diagnostico`;
-const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, resumen, medir, panel, ventanita, avisos, diagnostico };
+const comandos = { registrar, contexto, encargar, clasificar, revisar, corregir, continuar, tomar, aprobar, integrar, descartar, leccion, archivar, saludo, pendientes, resumen, medir, panel, ventanita, avisos, diagnostico };
 try {
   const [c, ...r] = process.argv.slice(2);
   if (!comandos[c]) { console.log(AYUDA); process.exitCode = c && c !== 'ayuda' ? 1 : 0; } else await comandos[c](args(r));

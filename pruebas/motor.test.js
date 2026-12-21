@@ -671,4 +671,238 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     assert.equal(rSinProyecto.status, 1);
     assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo);
   });
+
+  it('pendientes lista, revisa, quita varios, valida errores y conserva el resto de saludo.json', () => {
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.match(correr('ayuda').stdout, /\bpendientes\b/);
+
+    fs.mkdirSync(path.join(home, 'proyectos', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'app', 'proyecto.json'), JSON.stringify({ id: 'app', nombre: 'App', ruta: base, verificaciones: [] }));
+    fs.mkdirSync(path.join(home, 'proyectos', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'web', 'proyecto.json'), JSON.stringify({ id: 'web', nombre: 'Web', ruta: base, verificaciones: [] }));
+
+    const fSaludo = path.join(home, 'saludo.json');
+
+    // saludo.json inexistente: listar y revisar sin quitar funcionan; quitar falla sin crear archivo.
+    const rSinArchivo = correr('pendientes', '--proyecto', 'app');
+    assert.equal(rSinArchivo.status, 0, rSinArchivo.stderr);
+    assert.match(rSinArchivo.stdout, /ninguno/i);
+    assert.match(rSinArchivo.stdout, /sin registro/i);
+    assert.equal(fs.existsSync(fSaludo), false);
+
+    const rQuitarVacio = correr('pendientes', '--proyecto', 'app', '--revisados', '--quitar', '1');
+    assert.equal(rQuitarVacio.status, 1);
+    assert.equal(fs.existsSync(fSaludo), false);
+
+    const rRevSinArchivo = correr('pendientes', '--proyecto', 'general', '--revisados');
+    assert.equal(rRevSinArchivo.status, 0, rRevSinArchivo.stderr);
+    const creado = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.equal(Number.isNaN(Date.parse(creado.pendientesRevisados?.general)), false);
+
+    // Estado completo con otros proyectos, texto suelto, sugerencias, mensaje y límites de Claude.
+    const fechaPreviaWeb = '2026-12-01T10:00:00.000Z';
+    const fechaPreviaApp = '2026-12-05T10:00:00.000Z';
+    const claudeOriginal = { visto: '2026-12-20T10:00:00.000Z', plan: 'Max', ventanas: [{ nombre: '5h', usado: 22, reinicia: '2026-12-20T15:00:00.000Z' }] };
+    const inicial = {
+      fecha: '2026-12-20T10:00:00.000Z',
+      mensaje: 'Todo en orden para seguir',
+      enfoque: 'App',
+      animacion: 'reposo',
+      pendientes: [
+        'Nota antigua suelta',
+        { proyecto: 'app', texto: 'Migrar pagos a v2' },
+        { proyecto: 'web', texto: 'Rediseñar portada' },
+        { proyecto: 'app', texto: 'Agregar modo oscuro' },
+        { proyecto: 'app', texto: 'Soporte offline' },
+        { proyecto: 'general', texto: 'Actualizar Node' },
+      ],
+      sugerencias: [{ proyecto: 'app', texto: 'Medir tiempo de arranque' }],
+      claude: claudeOriginal,
+      pendientesRevisados: { app: fechaPreviaApp, web: fechaPreviaWeb },
+    };
+    fs.writeFileSync(fSaludo, JSON.stringify(inicial, null, 2));
+
+    // Listar muestra numeración de app y fecha de última revisión.
+    const rListar = correr('pendientes', '--proyecto', 'app');
+    assert.equal(rListar.status, 0, rListar.stderr);
+    assert.match(rListar.stdout, /2026-12-05/);
+    assert.match(rListar.stdout, /1\. Migrar pagos a v2/);
+    assert.match(rListar.stdout, /2\. Agregar modo oscuro/);
+    assert.match(rListar.stdout, /3\. Soporte offline/);
+    assert.doesNotMatch(rListar.stdout, /Rediseñar portada/);
+
+    // --quitar sin --revisados es error y no cambia nada.
+    const respaldo1 = fs.readFileSync(fSaludo, 'utf8');
+    const rSinRev = correr('pendientes', '--proyecto', 'app', '--quitar', '1');
+    assert.equal(rSinRev.status, 1);
+    assert.match(rSinRev.stderr, /--revisados/);
+    assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo1);
+
+    // Número inválido o fuera de rango falla sin cambiar nada.
+    for (const malo of ['0', '4', '1,99', 'abc', '-1', '1.5', '1,']) {
+      const rMalo = correr('pendientes', '--proyecto', 'app', '--revisados', '--quitar', malo);
+      assert.equal(rMalo.status, 1, `Debió fallar con --quitar ${malo}`);
+      assert.equal(fs.readFileSync(fSaludo, 'utf8'), respaldo1);
+    }
+
+    // Revisar sin quitar actualiza solo la fecha de app y conserva todo lo demás.
+    const rRevSinQuitar = correr('pendientes', '--proyecto', 'app', '--revisados');
+    assert.equal(rRevSinQuitar.status, 0, rRevSinQuitar.stderr);
+    let actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.notEqual(actual.pendientesRevisados.app, fechaPreviaApp);
+    assert.equal(actual.pendientesRevisados.web, fechaPreviaWeb);
+    assert.deepEqual(actual.pendientes, inicial.pendientes);
+    assert.deepEqual(actual.sugerencias, inicial.sugerencias);
+    assert.equal(actual.mensaje, inicial.mensaje);
+    assert.deepEqual(actual.claude, claudeOriginal);
+
+    // Quitar varios (1,3) quita los indicados, conserva el 2 en orden, muestra lo quitado y no toca otros campos ni proyectos.
+    const rQuitar = correr('pendientes', '--proyecto', 'app', '--revisados', '--quitar', '1,3');
+    assert.equal(rQuitar.status, 0, rQuitar.stderr);
+    assert.match(rQuitar.stdout, /Migrar pagos a v2/);
+    assert.match(rQuitar.stdout, /Soporte offline/);
+    assert.doesNotMatch(rQuitar.stdout, /Agregar modo oscuro/);
+    actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.deepEqual(actual.pendientes, [
+      'Nota antigua suelta',
+      { proyecto: 'web', texto: 'Rediseñar portada' },
+      { proyecto: 'app', texto: 'Agregar modo oscuro' },
+      { proyecto: 'general', texto: 'Actualizar Node' },
+    ]);
+    assert.deepEqual(actual.sugerencias, inicial.sugerencias);
+    assert.equal(actual.mensaje, inicial.mensaje);
+    assert.deepEqual(actual.claude, claudeOriginal);
+    assert.equal(actual.pendientesRevisados.web, fechaPreviaWeb);
+
+    // También acepta "general" para quitar pendientes generales.
+    const rGen = correr('pendientes', '--proyecto', 'general', '--revisados', '--quitar', '1');
+    assert.equal(rGen.status, 0, rGen.stderr);
+    assert.match(rGen.stdout, /Actualizar Node/);
+    actual = JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    assert.equal(actual.pendientes.some((x) => x?.proyecto === 'general'), false);
+    assert.equal(Number.isNaN(Date.parse(actual.pendientesRevisados.general)), false);
+  });
+
+  it('saludo conserva pendientesRevisados, no cuenta como revisión y anota fecha inicial al pasar de 0 a tener pendientes', () => {
+    fs.mkdirSync(path.join(home, 'proyectos', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'app', 'proyecto.json'), JSON.stringify({ id: 'app', nombre: 'App', ruta: base, verificaciones: [] }));
+    fs.mkdirSync(path.join(home, 'proyectos', 'web'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'proyectos', 'web', 'proyecto.json'), JSON.stringify({ id: 'web', nombre: 'Web', ruta: base, verificaciones: [] }));
+
+    const fSaludo = path.join(home, 'saludo.json');
+    const fEntrada = path.join(base, 'bitacora-rev.json');
+    const correrSaludo = (obj) => {
+      fs.writeFileSync(fEntrada, JSON.stringify(obj));
+      const r = spawnSync(process.execPath, [LINK_MJS, 'saludo', '--archivo', fEntrada], { env: envHijo, encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr);
+      return JSON.parse(fs.readFileSync(fSaludo, 'utf8'));
+    };
+
+    const fechaFija = '2026-12-01T08:00:00.000Z';
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      fecha: fechaFija,
+      mensaje: 'Previo',
+      pendientes: [{ proyecto: 'app', texto: 'Pendiente existente' }],
+      sugerencias: [],
+      pendientesRevisados: { app: fechaFija },
+    }));
+
+    // Escribir notas en app (que ya tenía pendientes) NO actualiza pendientesRevisados.app;
+    // agregar pendientes a web (que no tenía) sí anota su fecha inicial.
+    const tras1 = correrSaludo({
+      mensaje: 'Actualizado',
+      pendientes: [
+        { proyecto: 'app', texto: 'Pendiente actualizado' },
+        { proyecto: 'web', texto: 'Primer pendiente de web' },
+      ],
+    });
+    assert.equal(tras1.pendientesRevisados.app, fechaFija);
+    assert.equal(typeof tras1.pendientesRevisados.web, 'string');
+    assert.equal(Number.isNaN(Date.parse(tras1.pendientesRevisados.web)), false);
+
+    // Un saludo sin pendientes conserva pendientesRevisados intacto.
+    const tras2 = correrSaludo({ mensaje: 'Solo mensaje' });
+    assert.equal(tras2.pendientesRevisados.app, fechaFija);
+    assert.equal(tras2.pendientesRevisados.web, tras1.pendientesRevisados.web);
+  });
+
+  it('contexto avisa pendientes por días, por encargos o sin fecha, y calla si recién revisado, sin pendientes o sin saludo.json', () => {
+    const repo = path.join(base, 'repo-pend');
+    fs.mkdirSync(repo, { recursive: true });
+    spawnSync('git', ['init', '-q', repo], { windowsHide: true });
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'app', '--ruta', repo).status, 0);
+
+    const fSaludo = path.join(home, 'saludo.json');
+    const escribirEncargo = (num, integrado) => {
+      const id = `app-${String(num).padStart(3, '0')}`;
+      const d = path.join(home, 'proyectos', 'app', 'encargos', id);
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'encargo.json'), JSON.stringify({
+        id, proyecto: 'app', titulo: `Job ${num}`, tipo: 'codigo', area: 'node',
+        modeloInicial: 'gemini-4-neon-medium', estado: 'integrado', integrado, correcciones: 0, ejecuciones: [],
+      }));
+    };
+
+    // 1. Sin saludo.json: sin aviso.
+    const cSinArchivo = correr('contexto', '--proyecto', 'app', '--tipo', 'codigo');
+    assert.equal(cSinArchivo.status, 0, cSinArchivo.stderr);
+    assert.doesNotMatch(cSinArchivo.stdout, /Toca revisar los pendientes/);
+
+    // 2. Sin pendientes para app: sin aviso (aunque haya pendientes de otro proyecto).
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'general', texto: 'Otra cosa' }],
+      pendientesRevisados: {},
+    }));
+    assert.doesNotMatch(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+
+    // 3. Sin fecha guardada y con pendientes: avisa (con y sin --tipo).
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'app', texto: 'Separar módulo de reportes' }],
+    }));
+    const cSinFecha = correr('contexto', '--proyecto', 'app', '--tipo', 'codigo');
+    assert.match(cSinFecha.stdout, /1\. Separar módulo de reportes/);
+    assert.match(cSinFecha.stdout, /Toca revisar los pendientes: comprueba en el código o en git/);
+    assert.match(cSinFecha.stdout, /pendientes --proyecto app --revisados --quitar n/);
+    assert.match(correr('contexto', '--proyecto', 'app').stdout, /Toca revisar los pendientes/);
+
+    // 4. Con fecha inválida: avisa.
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'app', texto: 'Separar módulo de reportes' }],
+      pendientesRevisados: { app: 'no-es-fecha' },
+    }));
+    assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+
+    // 5. Recién revisado (hace 1 día, 0 encargos integrados): sin aviso.
+    const haceUnDia = new Date(Date.now() - 1 * 86400000).toISOString();
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'app', texto: 'Separar módulo de reportes' }],
+      pendientesRevisados: { app: haceUnDia },
+    }));
+    assert.doesNotMatch(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+
+    // 6. Pasaron 7 días: avisa.
+    const haceOchoDias = new Date(Date.now() - 8 * 86400000).toISOString();
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'app', texto: 'Separar módulo de reportes' }],
+      pendientesRevisados: { app: haceOchoDias },
+    }));
+    assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+
+    // 7. Recién revisado + 4 encargos integrados después: aún sin aviso; con 5 integrados: avisa.
+    const haceDosHoras = new Date(Date.now() - 2 * 3600000).toISOString();
+    fs.writeFileSync(fSaludo, JSON.stringify({
+      pendientes: [{ proyecto: 'app', texto: 'Separar módulo de reportes' }],
+      pendientesRevisados: { app: haceDosHoras },
+    }));
+    // Uno integrado ANTES de la revisión no cuenta.
+    escribirEncargo(1, new Date(Date.now() - 5 * 3600000).toISOString());
+    for (let i = 2; i <= 5; i++) {
+      escribirEncargo(i, new Date(Date.now() - (60 - i) * 60000).toISOString());
+    }
+    assert.doesNotMatch(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+
+    escribirEncargo(6, new Date(Date.now() - 10 * 60000).toISOString());
+    assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
+  });
 });
