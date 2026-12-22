@@ -1,5 +1,6 @@
 // Lo que Link aprende: qué modelo conviene por tipo de encargo y qué lecciones siguen vigentes.
 // Funciones puras: reciben los datos y no leen ni escriben archivos.
+import crypto from 'node:crypto';
 
 // De más ligero a más pesado. Orchestrator coordina varios modelos, por eso va al final.
 // Se empieza en Neon y se baja a Hydrogen solo si los resultados lo permiten. Carbon no está: gasta varias veces más.
@@ -466,4 +467,42 @@ export function leccionesParecidas(texto, existentes) {
     const menor = Math.min(a.size, b.size);
     return menor >= 4 && [...a].filter((p) => b.has(p)).length / menor >= 0.6;
   });
+}
+
+// Quita el prefijo "- [error] " y la procedencia "(YYYY-MM-DD, ...)" del final, conservando paréntesis normales.
+export function textoDeLeccion(linea) {
+  return String(linea || '')
+    .replace(/^- (?:\[\w+\]\s*)?/, '')
+    .replace(/\s*\([^()]*\d{4}-\d{2}-\d{2}[^()]*\)\.?\s*$/, '')
+    .trim();
+}
+
+// Clasifica las lecciones aplicables a un encargo en las que van a Gemini y las de Claude al planear o integrar.
+export function leccionesParaEncargo(textos, tipo, area = null) {
+  const gemini = [];
+  const planear = [];
+  const integrar = [];
+  const vistos = { gemini: new Set(), planear: new Set(), integrar: new Set() };
+  const agregar = (clave, destino, linea) => {
+    if (vistos[clave].has(linea)) return;
+    vistos[clave].add(linea);
+    destino.push(linea);
+  };
+  for (const texto of textos || []) {
+    const filtradas = filtrarLecciones(texto, tipo, area).texto;
+    for (const p of separarLecciones(filtradas)) {
+      if (!p.leccion) continue;
+      const linea = p.texto.trimEnd();
+      const momento = momentoDeClaude(linea);
+      if (momento === 'planear') agregar('planear', planear, linea);
+      else if (momento === 'integrar') agregar('integrar', integrar, linea);
+      else if (momento === null && /^- \[error\]\s/.test(linea)) agregar('gemini', gemini, linea);
+    }
+  }
+  return { gemini, planear, integrar };
+}
+
+// Código corto que prueba que Claude leyó sus errores de planeación antes de lanzar un encargo concreto.
+export function codigoRepaso(partes) {
+  return crypto.createHash('sha256').update((partes || []).flat().map(String).join('\n')).digest('hex').slice(0, 8);
 }

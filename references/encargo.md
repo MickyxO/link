@@ -23,7 +23,7 @@ Pasos concretos por archivo. Incluye los nombres, firmas y textos que ya decidis
 Solo las que apliquen a este cambio.
 
 ## Errores que no debes repetir
-Lecciones de Link que vengan al caso.
+Solo cómo se aplica una lección a este cambio concreto. El motor ya agrega la lista completa y la regla de no usar subagentes.
 
 ## Terminado cuando
 - [ ] Resultados comprobables, incluidos los casos límite

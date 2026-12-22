@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, limiteDeEjecucion, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas } from '../scripts/aprendizaje.mjs';
+import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, limiteDeEjecucion, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso } from '../scripts/aprendizaje.mjs';
 
 const TOPE = 'gemini-4-neon-high';
 const ALTO = 'gemini-4-neon-medium'; // punto de partida de «codigo»
@@ -219,6 +219,81 @@ describe('lecciones vigentes', () => {
     const hay = ['- [error] Medir las pantallas en el navegador real antes de aprobar (2026-12-15, link-002)'];
     assert.equal(leccionesParecidas('Antes de aprobar, medir pantallas en un navegador real', hay).length, 1);
     assert.equal(leccionesParecidas('Comprobar en el código que el pendiente siga abierto', hay).length, 0);
+  });
+
+  it('textoDeLeccion quita prefijo y procedencia pero conserva paréntesis del texto', () => {
+    const conEjemplo = '- [error] Al pedir una carpeta o paquete nuevo (p. ej. servidor/), registra antes en Link su verificación, instalación y comandos permitidos. (2026-12-18, claude:planear)';
+    assert.equal(
+      textoDeLeccion(conEjemplo),
+      'Al pedir una carpeta o paquete nuevo (p. ej. servidor/), registra antes en Link su verificación, instalación y comandos permitidos.',
+    );
+
+    const conSesiones = '- [error] Al lanzar otro programa desde un servidor, pasarle solo las variables de entorno que necesita: hereda las del proceso que lo encendió (sesiones, claves) y actúa con datos ajenos. (2026-12-16, link-005, #codigo, #funcionalidad, #error, #node)';
+    assert.equal(
+      textoDeLeccion(conSesiones),
+      'Al lanzar otro programa desde un servidor, pasarle solo las variables de entorno que necesita: hereda las del proceso que lo encendió (sesiones, claves) y actúa con datos ajenos.',
+    );
+  });
+
+  it('leccionesParaEncargo separa gemini, planear e integrar, respeta tipo y área, acepta general y evita duplicados', () => {
+    const repetida = '- [error] Pasar solo las variables de entorno necesarias (2026-12-16, link-005, #codigo, #node)';
+    const globalMd = [
+      '# Lecciones globales',
+      '',
+      '- [acierto] Ejecutar con datos reales al revisar (2026-12-14, link-001)',
+      repetida,
+      '- [error] Solo web en interfaz (2026-12-15, #interfaz, #web)',
+      '- [error] Error de Claude al planear (2026-12-18, claude:planear)',
+      '- [error] Error de Claude al revisar (2026-12-18, claude:revisar)',
+      '- [error] Error de Claude al integrar (2026-12-16, claude:integrar)',
+    ].join('\n');
+    const proyectoMd = [
+      '# Lecciones del proyecto',
+      '',
+      repetida,
+      '- [error] Regla propia de Node (2026-12-17, #node)',
+      '- [error] Regla propia de Web (2026-12-17, #web)',
+      '- [error] Planear solo para interfaz (2026-12-18, claude:planear, #interfaz)',
+    ].join('\n');
+
+    const rNode = leccionesParaEncargo([globalMd, proyectoMd], 'codigo', 'node');
+    assert.deepEqual(rNode.gemini, [
+      repetida,
+      '- [error] Regla propia de Node (2026-12-17, #node)',
+    ]);
+    assert.deepEqual(rNode.planear, [
+      '- [error] Error de Claude al planear (2026-12-18, claude:planear)',
+    ]);
+    assert.deepEqual(rNode.integrar, [
+      '- [error] Error de Claude al integrar (2026-12-16, claude:integrar)',
+    ]);
+
+    // Con área general entran las de cualquier área (node y web), manteniendo el filtro de tipo.
+    const rGeneral = leccionesParaEncargo([globalMd, proyectoMd], 'codigo', 'general');
+    assert.deepEqual(rGeneral.gemini, [
+      repetida,
+      '- [error] Regla propia de Node (2026-12-17, #node)',
+      '- [error] Regla propia de Web (2026-12-17, #web)',
+    ]);
+
+    // Con tipo interfaz y área web entran las de interfaz/web y no la exclusiva de #codigo/#node.
+    const rInterfazWeb = leccionesParaEncargo([globalMd, proyectoMd], 'interfaz', 'web');
+    assert.deepEqual(rInterfazWeb.gemini, [
+      '- [error] Solo web en interfaz (2026-12-15, #interfaz, #web)',
+      '- [error] Regla propia de Web (2026-12-17, #web)',
+    ]);
+    assert.deepEqual(rInterfazWeb.planear, [
+      '- [error] Error de Claude al planear (2026-12-18, claude:planear)',
+      '- [error] Planear solo para interfaz (2026-12-18, claude:planear, #interfaz)',
+    ]);
+
+    // codigoRepaso devuelve 8 caracteres hex deterministas y sensibles a cada parte.
+    const c1 = codigoRepaso(['demo', 'Título', 'codigo', 'node', ...rNode.planear]);
+    const c2 = codigoRepaso(['demo', 'Título', 'codigo', 'node', ...rNode.planear]);
+    const c3 = codigoRepaso(['demo', 'Otro título', 'codigo', 'node', ...rNode.planear]);
+    assert.match(c1, /^[0-9a-f]{8}$/);
+    assert.equal(c1, c2);
+    assert.notEqual(c1, c3);
   });
 });
 

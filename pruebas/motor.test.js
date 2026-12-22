@@ -905,4 +905,130 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     escribirEncargo(6, new Date(Date.now() - 10 * 60000).toISOString());
     assert.match(correr('contexto', '--proyecto', 'app', '--tipo', 'codigo').stdout, /Toca revisar los pendientes/);
   });
+
+  it('repaso obligatorio con --repaso, lecciones en encargo.md, reglas fijas en correcciones y aviso al aprobar', () => {
+    const repo = path.join(base, 'repo-lecciones');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => {
+      const r = spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr || r.stdout);
+      return r;
+    };
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Repo\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+    assert.match(correr('ayuda').stdout, /--repaso/);
+
+    const fInstr = path.join(base, 'instr-lecciones.md');
+    const textoBase = '# Encargo de prueba\n\nInstrucciones suficientemente largas para pasar la validación mínima de ochenta caracteres del motor.\n';
+    fs.writeFileSync(fInstr, textoBase);
+
+    const dEncargos = path.join(home, 'proyectos', 'demo', 'encargos');
+    const dTrabajo = path.join(home, 'trabajo');
+
+    const REGLA_SUBAGENTES = '- Haz tú mismo todo el trabajo en este turno: no uses subagentes ni delegues (invoke_subagent, define_subagent).';
+    const REGLA_PRIMER_PLANO = '- Ejecuta las verificaciones en primer plano y espera su resultado antes del informe. Si git status no muestra ningún cambio, no has terminado.';
+
+    // 1. Sin lecciones, encargar funciona sin --repaso y sin sección vacía de lecciones.
+    const sinLec = correr('encargar', '--proyecto', 'demo', '--titulo', 'Sin lecciones', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr);
+    assert.equal(sinLec.status, 0, sinLec.stderr);
+    const enc1Archivo = fs.readFileSync(path.join(dEncargos, 'demo-001', 'encargo.md'), 'utf8');
+    assert.doesNotMatch(enc1Archivo, /## Errores de encargos anteriores que no debes repetir/);
+    assert.ok(enc1Archivo.includes(REGLA_SUBAGENTES));
+    assert.ok(enc1Archivo.includes(REGLA_PRIMER_PLANO));
+
+    // 2. Agregamos lecciones: error para Gemini, acierto (no va a Gemini), claude:planear y claude:integrar.
+    fs.writeFileSync(path.join(home, 'lecciones.md'), [
+      '# Lecciones para todos los proyectos',
+      '',
+      '- [acierto] Acierto solo para Claude al revisar. (2026-12-14, link-001)',
+      '- [error] Al lanzar otro programa desde un servidor, pasarle solo las variables de entorno que necesita (sesiones, claves). (2026-12-16, link-005, #codigo, #node)',
+      '- [error] Al pedir una carpeta o paquete nuevo (p. ej. servidor/), registra antes en Link su verificación. (2026-12-18, claude:planear)',
+      '- [error] No encadenar la integración detrás de las pruebas sin que un fallo la detenga. (2026-12-16, claude:integrar)',
+      '',
+    ].join('\n'));
+
+    const argsBase = ['encargar', '--proyecto', 'demo', '--titulo', 'Con lecciones', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr];
+
+    // Sin --repaso sale con 1, muestra la lección, pone el código en la última línea y no crea carpeta, copia ni rama.
+    const rSinRepaso = correr(...argsBase);
+    assert.equal(rSinRepaso.status, 1);
+    assert.match(rSinRepaso.stdout, /Antes de lanzar, comprueba el encargo contra tus errores anteriores:/);
+    assert.match(rSinRepaso.stdout, /Al pedir una carpeta o paquete nuevo/);
+    const lineasSinRepaso = rSinRepaso.stdout.trim().split(/\r?\n/);
+    const mCodigo = /^Corrige las instrucciones si hace falta y repite el comando con --repaso ([0-9a-f]{8})$/.exec(lineasSinRepaso.at(-1));
+    assert.ok(mCodigo, `Última línea inesperada: ${lineasSinRepaso.at(-1)}`);
+    const codigo = mCodigo[1];
+
+    assert.equal(fs.existsSync(path.join(dEncargos, 'demo-002')), false);
+    assert.equal(fs.existsSync(path.join(dTrabajo, 'demo-002')), false);
+    assert.equal(git('branch', '--list', 'link/demo-002').stdout.trim(), '');
+
+    // Con código equivocado: igual, sale con 1 y no crea nada.
+    const rMalo = correr(...argsBase, '--repaso', '00000000');
+    assert.equal(rMalo.status, 1);
+    assert.equal(fs.existsSync(path.join(dEncargos, 'demo-002')), false);
+    assert.equal(fs.existsSync(path.join(dTrabajo, 'demo-002')), false);
+    assert.equal(git('branch', '--list', 'link/demo-002').stdout.trim(), '');
+
+    // Cambiar el título invalida el código.
+    const rOtroTitulo = correr('encargar', '--proyecto', 'demo', '--titulo', 'Otro título distinto', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr, '--repaso', codigo);
+    assert.equal(rOtroTitulo.status, 1);
+    assert.equal(fs.existsSync(path.join(dEncargos, 'demo-002')), false);
+
+    // Editar las instrucciones NO invalida el código; con instrucciones cortas (<80) sigue fallando aunque haya lecciones.
+    fs.writeFileSync(fInstr, 'Muy corto');
+    const rCorto = correr(...argsBase, '--repaso', codigo);
+    assert.equal(rCorto.status, 1);
+    assert.match(rCorto.stderr, /demasiado cortas/);
+
+    // Restauramos instrucciones editadas (>= 80 chars) y lanzamos con el mismo código: pasa y crea demo-003.
+    fs.writeFileSync(fInstr, `${textoBase}\nDetalle extra añadido tras el repaso de Claude.\n`);
+    const rOk = correr(...argsBase, '--repaso', codigo);
+    assert.equal(rOk.status, 0, rOk.stderr);
+
+    // Ambas copias de encargo.md tienen la sección de lecciones para Gemini (sin aciertos ni de Claude) y las dos reglas fijas.
+    const encCopiaMotor = fs.readFileSync(path.join(dEncargos, 'demo-003', 'encargo.md'), 'utf8');
+    const encCopiaTrabajo = fs.readFileSync(path.join(dTrabajo, 'demo-003', '.link', 'encargo.md'), 'utf8');
+    assert.equal(encCopiaMotor, encCopiaTrabajo);
+    assert.match(encCopiaMotor, /## Errores de encargos anteriores que no debes repetir\n- Al lanzar otro programa desde un servidor, pasarle solo las variables de entorno que necesita \(sesiones, claves\)\./);
+    assert.ok(encCopiaMotor.indexOf('## Errores de encargos anteriores que no debes repetir') < encCopiaMotor.indexOf('## Reglas de Link'));
+    assert.doesNotMatch(encCopiaMotor, /Acierto solo para Claude/);
+    assert.doesNotMatch(encCopiaMotor, /Al pedir una carpeta o paquete nuevo/);
+    assert.doesNotMatch(encCopiaMotor, /No encadenar la integración/);
+    assert.ok(encCopiaMotor.includes(REGLA_SUBAGENTES));
+    assert.ok(encCopiaMotor.includes(REGLA_PRIMER_PLANO));
+
+    // 3. Simulamos un cambio en la copia de demo-003, revisamos y probamos corregir y aprobar.
+    const fEnc3 = path.join(dEncargos, 'demo-003', 'encargo.json');
+    const enc3 = JSON.parse(fs.readFileSync(fEnc3, 'utf8'));
+    enc3.estado = 'por-revisar';
+    fs.writeFileSync(fEnc3, JSON.stringify(enc3, null, 2));
+    fs.writeFileSync(path.join(dTrabajo, 'demo-003', 'cambio.txt'), 'hola\n');
+
+    const rRev = correr('revisar', '--encargo', 'demo-003');
+    assert.equal(rRev.status, 0, rRev.stderr);
+
+    const fCorr = path.join(base, 'corr.md');
+    fs.writeFileSync(fCorr, '1. `cambio.txt:1`: ajustar contenido de prueba para que supere el mínimo de ochenta caracteres exigido por el motor.\n');
+    const rCorr = correr('corregir', '--encargo', 'demo-003', '--instrucciones', fCorr);
+    assert.equal(rCorr.status, 0, rCorr.stderr);
+    const corrMd = fs.readFileSync(path.join(dTrabajo, 'demo-003', '.link', 'correccion-1.md'), 'utf8');
+    assert.ok(corrMd.includes(REGLA_SUBAGENTES));
+    assert.ok(corrMd.includes(REGLA_PRIMER_PLANO));
+    assert.doesNotMatch(corrMd, /## Errores de encargos anteriores que no debes repetir/);
+
+    // 4. Al aprobar, imprime los errores anteriores al integrar.
+    const enc3b = JSON.parse(fs.readFileSync(fEnc3, 'utf8'));
+    enc3b.estado = 'por-revisar';
+    fs.writeFileSync(fEnc3, JSON.stringify(enc3b, null, 2));
+    assert.equal(correr('revisar', '--encargo', 'demo-003').status, 0);
+    const rAprobar = correr('aprobar', '--encargo', 'demo-003', '--mensaje', 'Agrega cambio de prueba');
+    assert.equal(rAprobar.status, 0, rAprobar.stderr);
+    assert.match(rAprobar.stdout, /Tus errores anteriores al integrar:\n- \[error\] No encadenar la integración detrás de las pruebas/);
+  });
 });

@@ -59,6 +59,8 @@ Link también mide qué modelo de Claude planeó cada encargo. Si `contexto` tra
 
 **Avisa al usuario qué modelo hará el trabajo y por qué** antes de lanzarlo. Luego ejecuta `encargar` en segundo plano, porque puede tardar varios minutos. Usa `--instalar` si el cambio requiere dependencias nuevas.
 
+El primer `encargar` no lanza nada si tienes errores anteriores al planear: te los muestra con un código. Compruébalos uno por uno contra tus instrucciones, corrígelas y repite el comando con `--repaso <código>`. No recortes esa salida.
+
 Si termina `interrumpido` (cuota, conexión, permisos), usa `continuar`, con otro modelo Gemini si hace falta; no gasta una corrección. Si agy no está disponible de ninguna forma, díselo al usuario en vez de programarlo tú.
 
 ### 3. Revisar
@@ -86,4 +88,4 @@ Anota con `leccion` solo lo que cambiaría un encargo futuro: un error important
 
 Mantén la lista corta, porque se lee en cada encargo. Si `leccion` avisa que se parece a otra, escribe una sola que cubra ambas y pasa `--reemplaza "parte de la anterior"`. Si una dejó de servir (ya hay una prueba que lo evita, cambió la herramienta), usa `archivar --texto "parte de la lección" --motivo "..."`. Nada se borra: queda en `lecciones-archivo.md`.
 
-Incluye en cada encargo nuevo las lecciones que vengan al caso: Gemini no lee `~/Link`. Las decisiones del usuario van en `decisiones.md` del proyecto, y si cambió la arquitectura actualiza `contexto.md`. Nunca guardes claves ni datos personales en esas notas.
+El motor agrega solo a cada encargo las lecciones de error que apliquen a Gemini (sin `--mia`): escríbelas para que él las entienda, y usa `--mia` en las que sean para ti. Las decisiones del usuario van en `decisiones.md` del proyecto, y si cambió la arquitectura actualiza `contexto.md`. Nunca guardes claves ni datos personales en esas notas.

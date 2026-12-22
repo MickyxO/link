@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 import { leerAjustesVentanita, guardarAjustesVentanita, abrirVentanita, cerrarVentanita } from '../panel/ventanita.mjs';
 
@@ -355,13 +355,23 @@ async function trabajar(x, clase, modelo, mensaje) {
 }
 
 function reglasComunes(p) {
-  return `\n\n---\n## Reglas de Link\n- Trabaja solo dentro de la carpeta actual. Es una copia aislada del proyecto.\n- Comandos autorizados, escritos exactamente así y desde la raíz:\n${[...p.verificaciones.map((v) => v.comando), ...p.permitidos, ...LECTURA_GIT].map((c) => `  - \`${c}\``).join('\n')}\n- Cualquier otro comando será denegado y cortará tu turno. Para leer, buscar y editar usa tus herramientas de archivos, no la terminal.\n- No hagas commit, push, merge, publicaciones ni despliegues: eso ocurre solo después de la revisión. No instales dependencias y no toques \`.link/\`.\n- Puedes leer los archivos de configuración y secretos del proyecto original (${p.ruta}) si lo necesitas, pero no copies sus valores al código, a las pruebas ni al informe.\n- No debilites ni borres pruebas para que pasen.\n- Si algo del encargo contradice el código, dilo en el informe en vez de inventar.\n- Termina con un informe breve: archivos cambiados, qué ejecutaste y su resultado real, y lo que quedó pendiente.\n`;
+  return `\n\n---\n## Reglas de Link\n- Trabaja solo dentro de la carpeta actual. Es una copia aislada del proyecto.\n- Comandos autorizados, escritos exactamente así y desde la raíz:\n${[...p.verificaciones.map((v) => v.comando), ...p.permitidos, ...LECTURA_GIT].map((c) => `  - \`${c}\``).join('\n')}\n- Cualquier otro comando será denegado y cortará tu turno. Para leer, buscar y editar usa tus herramientas de archivos, no la terminal.\n- No hagas commit, push, merge, publicaciones ni despliegues: eso ocurre solo después de la revisión. No instales dependencias y no toques \`.link/\`.\n- Puedes leer los archivos de configuración y secretos del proyecto original (${p.ruta}) si lo necesitas, pero no copies sus valores al código, a las pruebas ni al informe.\n- No debilites ni borres pruebas para que pasen.\n- Si algo del encargo contradice el código, dilo en el informe en vez de inventar.\n- Haz tú mismo todo el trabajo en este turno: no uses subagentes ni delegues (invoke_subagent, define_subagent).\n- Ejecuta las verificaciones en primer plano y espera su resultado antes del informe. Si git status no muestra ningún cambio, no has terminado.\n- Termina con un informe breve: archivos cambiados, qué ejecutaste y su resultado real, y lo que quedó pendiente.\n`;
 }
 
-function dejarInstrucciones(x, archivo, nombre) {
+function leerLeccionesEncargo(pid, tipo, area) {
+  return leccionesParaEncargo([
+    leerTexto(path.join(CASA, 'lecciones.md')),
+    leerTexto(path.join(dirProyecto(pid), 'lecciones.md')),
+  ], tipo, area);
+}
+
+function dejarInstrucciones(x, archivo, nombre, leccionesGemini = []) {
   const texto = fs.readFileSync(path.resolve(archivo), 'utf8').trim();
   if (texto.length < 80) fallar('Las instrucciones son demasiado cortas para un encargo.');
-  const completo = texto + reglasComunes(x.p);
+  const bloqueLecciones = leccionesGemini.length
+    ? `\n\n## Errores de encargos anteriores que no debes repetir\n${leccionesGemini.map((l) => `- ${textoDeLeccion(l)}`).join('\n')}`
+    : '';
+  const completo = texto + bloqueLecciones + reglasComunes(x.p);
   fs.writeFileSync(path.join(x.d, nombre), completo);
   fs.mkdirSync(path.join(x.e.copia, '.link'), { recursive: true });
   fs.writeFileSync(path.join(x.e.copia, '.link', nombre), completo);
@@ -387,6 +397,17 @@ async function encargar(o) {
   const instrucciones = pedir(o, 'instrucciones');
   if (!fs.existsSync(instrucciones)) fallar(`No existe ${instrucciones}`);
   const ramaDestino = git(p.ruta, ['branch', '--show-current']) || fallar('El proyecto no está en ninguna rama.');
+  const lecciones = leerLeccionesEncargo(p.id, tipo, area);
+  if (lecciones.planear.length) {
+    const codigo = codigoRepaso([p.id, titulo, tipo, area, ...lecciones.planear]);
+    if (o.repaso !== codigo) {
+      console.log('Antes de lanzar, comprueba el encargo contra tus errores anteriores:');
+      for (const l of lecciones.planear) console.log(l);
+      console.log(`Corrige las instrucciones si hace falta y repite el comando con --repaso ${codigo}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   const d0 = path.join(dirProyecto(p.id), 'encargos');
   fs.mkdirSync(d0, { recursive: true });
   const num = Math.max(0, ...fs.readdirSync(d0).map((x) => Number(/(\d+)$/.exec(x)?.[1] || 0))) + 1;
@@ -409,7 +430,7 @@ async function encargar(o) {
   try {
     crearCopia(p, e, o.instalar === true);
     e.lineaBase = lineaBase(p, e);
-    dejarInstrucciones(x, instrucciones, 'encargo.md');
+    dejarInstrucciones(x, instrucciones, 'encargo.md', lecciones.gemini);
     e.huella = huella(p.ruta);
     x.guardar();
   } catch (err) {
@@ -573,6 +594,10 @@ function aprobar(o) {
   registrarEvento({ evento: 'aprobado', proyecto: p.id, encargo: e.id, tipo: e.tipo, modelo: e.modeloInicial, correcciones: e.correcciones, resueltoPor: e.resueltoPor });
   actualizarModelos();
   console.log(`Aprobado en ${e.rama} (${e.commit.slice(0, 7)}). "${e.ramaDestino}" sigue intacta.\nCuando el usuario lo autorice: integrar --encargo ${e.id}`);
+  const { integrar: leccionesIntegrar } = leerLeccionesEncargo(p.id, e.tipo, e.area);
+  if (leccionesIntegrar.length) {
+    console.log(`\nTus errores anteriores al integrar:\n${leccionesIntegrar.join('\n')}`);
+  }
 }
 
 function integrar(o) {
@@ -1223,8 +1248,9 @@ function diagnostico() {
 const AYUDA = `Comandos de Link
   registrar  --id --ruta [--nombre] [--verificar nombre=comando]... [--enlazar node_modules]... [--instalar comando]... [--permitir comando]...
   contexto   --proyecto [--tipo [--area] [--nivel] [--sensible]] (con --tipo, solo las lecciones y modelos que aplican)
-  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar]
+  encargar   --proyecto --titulo --tipo --area [--nivel normal|sencillo] --modelo --instrucciones archivo.md [--instalar] [--repaso código]
              (con --sensible no hace falta --modelo: usa ${MODELO_SENSIBLE})
+             (si hay lecciones de Claude al planear, el primer encargar las muestra con el código para --repaso)
   clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]... [--correccion-claude n]...  (no altera su sesión)
   revisar    --encargo
   corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario|claude] [--avanza "qué falta"]
