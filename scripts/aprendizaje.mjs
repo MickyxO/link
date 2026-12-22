@@ -506,3 +506,25 @@ export function leccionesParaEncargo(textos, tipo, area = null) {
 export function codigoRepaso(partes) {
   return crypto.createHash('sha256').update((partes || []).flat().map(String).join('\n')).digest('hex').slice(0, 8);
 }
+
+// Agrupa las lecciones repetidas por texto: cuántas veces, en cuántas se había entregado y en qué encargos.
+export function contarRepetidas(encargos) {
+  const mapa = new Map();
+  for (const e of encargos || []) {
+    if (!Array.isArray(e?.leccionesRepetidas)) continue;
+    for (const r of e.leccionesRepetidas) {
+      if (!r?.texto) continue;
+      let item = mapa.get(r.texto);
+      if (!item) {
+        item = { texto: r.texto, veces: 0, entregadas: 0, encargos: new Set() };
+        mapa.set(r.texto, item);
+      }
+      item.veces++;
+      if (r.entregada === true) item.entregadas++;
+      if (e.id) item.encargos.add(e.id);
+    }
+  }
+  return [...mapa.values()]
+    .map((x) => ({ texto: x.texto, veces: x.veces, entregadas: x.entregadas, encargos: [...x.encargos] }))
+    .sort((a, b) => b.veces - a.veces || a.texto.localeCompare(b.texto));
+}

@@ -1015,7 +1015,7 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
 
     const fCorr = path.join(base, 'corr.md');
     fs.writeFileSync(fCorr, '1. `cambio.txt:1`: ajustar contenido de prueba para que supere el mínimo de ochenta caracteres exigido por el motor.\n');
-    const rCorr = correr('corregir', '--encargo', 'demo-003', '--instrucciones', fCorr);
+    const rCorr = correr('corregir', '--encargo', 'demo-003', '--instrucciones', fCorr, '--error-nuevo');
     assert.equal(rCorr.status, 0, rCorr.stderr);
     const corrMd = fs.readFileSync(path.join(dTrabajo, 'demo-003', '.link', 'correccion-1.md'), 'utf8');
     assert.ok(corrMd.includes(REGLA_SUBAGENTES));
@@ -1030,5 +1030,200 @@ describe('comandos medir y panel de scripts/link.mjs', () => {
     const rAprobar = correr('aprobar', '--encargo', 'demo-003', '--mensaje', 'Agrega cambio de prueba');
     assert.equal(rAprobar.status, 0, rAprobar.stderr);
     assert.match(rAprobar.stdout, /Tus errores anteriores al integrar:\n- \[error\] No encadenar la integración detrás de las pruebas/);
+  });
+
+  it('corregir clasifica errores repetidos o nuevos, registra leccionesRepetidas y los muestra en resumen, contexto y repaso', () => {
+    const repo = path.join(base, 'repo-repetidas');
+    fs.mkdirSync(repo, { recursive: true });
+    const git = (...a) => {
+      const r = spawnSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8', windowsHide: true });
+      assert.equal(r.status, 0, r.stderr || r.stdout);
+      return r;
+    };
+    git('init', '-q');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Repetidas\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+
+    const correr = (...a) => spawnSync(process.execPath, [LINK_MJS, ...a], { env: envHijo, encoding: 'utf8', windowsHide: true });
+    assert.equal(correr('registrar', '--id', 'demo', '--ruta', repo).status, 0);
+    assert.match(correr('ayuda').stdout, /--repite.*--error-nuevo/);
+
+    const fInstr = path.join(base, 'instr-rep.md');
+    fs.writeFileSync(fInstr, '# Encargo de prueba\n\nInstrucciones suficientemente largas para pasar la validación mínima de ochenta caracteres del motor.\n');
+    const fCorr = path.join(base, 'corr-rep.md');
+    fs.writeFileSync(fCorr, '1. `cambio.txt:1`: corregir el problema descrito con suficiente detalle para superar el mínimo de ochenta caracteres.\n');
+
+    const dEncargos = path.join(home, 'proyectos', 'demo', 'encargos');
+    const dTrabajo = path.join(home, 'trabajo');
+    const fRegistro = path.join(home, 'registro.jsonl');
+
+    const prepararRevisado = (id) => {
+      const fEnc = path.join(dEncargos, id, 'encargo.json');
+      const e = JSON.parse(fs.readFileSync(fEnc, 'utf8'));
+      e.estado = 'por-revisar';
+      fs.writeFileSync(fEnc, JSON.stringify(e, null, 2));
+      fs.writeFileSync(path.join(dTrabajo, id, 'cambio.txt'), `cambio ${id} ${Date.now()}\n`);
+      const rRev = correr('revisar', '--encargo', id);
+      assert.equal(rRev.status, 0, rRev.stderr);
+      return fEnc;
+    };
+
+    // 1. Sin lecciones vigentes: encargar guarda lecciones vacías y corregir no exige clasificar.
+    assert.equal(correr('encargar', '--proyecto', 'demo', '--titulo', 'Sin lec', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr).status, 0);
+    const fEnc1 = prepararRevisado('demo-001');
+    const enc1Antes = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.deepEqual(enc1Antes.lecciones, { gemini: [], planear: [] });
+    const rSinLec = correr('corregir', '--encargo', 'demo-001', '--instrucciones', fCorr);
+    assert.equal(rSinLec.status, 0, rSinLec.stderr);
+    const enc1Desp = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    assert.equal(enc1Desp.correcciones, 1);
+    assert.equal(enc1Desp.leccionesRepetidas, undefined);
+
+    // 2. Agregamos lecciones vigentes (global de Gemini para codigo/node, global de Gemini para interfaz/web y global de Claude planear).
+    const fLeccionesGlobal = path.join(home, 'lecciones.md');
+    const contenidoLecciones = [
+      '# Lecciones para todos los proyectos',
+      '',
+      '- [error] Pasar solo las variables de entorno necesarias al lanzar procesos. (2026-12-16, link-005, #codigo, #node)',
+      '- [error] Comprobar contraste de botones en pantallas móviles. (2026-12-16, link-006, #interfaz, #web)',
+      '- [error] Verificar rutas de archivos antes de escribir el encargo. (2026-12-18, claude:planear)',
+      '',
+    ].join('\n');
+    fs.writeFileSync(fLeccionesGlobal, contenidoLecciones);
+
+    // Resumen sin repetidas todavía.
+    const rResVacio = correr('resumen');
+    assert.equal(rResVacio.status, 0, rResVacio.stderr);
+    assert.match(rResVacio.stdout, /Errores que se repitieron: ninguno registrado\./);
+
+    // Obtenemos código de --repaso antes de cualquier repetición.
+    const argsEnc2 = ['encargar', '--proyecto', 'demo', '--titulo', 'Con lec', '--tipo', 'codigo', '--area', 'node', '--modelo', 'gemini-4-neon-medium', '--instrucciones', fInstr];
+    const rRepasoAntes = correr(...argsEnc2);
+    assert.equal(rRepasoAntes.status, 1);
+    const codAntes = /--repaso ([0-9a-f]{8})$/.exec(rRepasoAntes.stdout.trim())?.[1];
+    assert.ok(codAntes);
+
+    // Lanzamos demo-002 con --repaso: guarda lecciones entregadas (gemini + planear).
+    assert.equal(correr(...argsEnc2, '--repaso', codAntes).status, 0);
+    const fEnc2 = prepararRevisado('demo-002');
+    const enc2Antes = JSON.parse(fs.readFileSync(fEnc2, 'utf8'));
+    assert.deepEqual(enc2Antes.lecciones, {
+      gemini: ['Pasar solo las variables de entorno necesarias al lanzar procesos.'],
+      planear: ['Verificar rutas de archivos antes de escribir el encargo.'],
+    });
+
+    // Validaciones de corregir que deben fallar sin tocar nada.
+    const enc2Crudo = fs.readFileSync(fEnc2, 'utf8');
+    const regCrudo = fs.readFileSync(fRegistro, 'utf8');
+    const fCorr1 = path.join(dEncargos, 'demo-002', 'correccion-1.md');
+
+    const rSinClasif = correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr);
+    assert.equal(rSinClasif.status, 1);
+    assert.match(rSinClasif.stderr, /--repite/);
+    assert.match(rSinClasif.stderr, /--error-nuevo/);
+    assert.match(rSinClasif.stderr, /Pasar solo las variables de entorno/);
+    assert.match(rSinClasif.stderr, /Verificar rutas de archivos/);
+    assert.equal(fs.readFileSync(fEnc2, 'utf8'), enc2Crudo);
+    assert.equal(fs.readFileSync(fRegistro, 'utf8'), regCrudo);
+    assert.equal(fs.existsSync(fCorr1), false);
+
+    // Ambas opciones juntas fallan.
+    const rAmbas = correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--repite', 'variables de entorno', '--error-nuevo');
+    assert.equal(rAmbas.status, 1);
+    assert.equal(fs.readFileSync(fEnc2, 'utf8'), enc2Crudo);
+    assert.equal(fs.existsSync(fCorr1), false);
+
+    // Fragmento ambiguo e inexistente fallan sin tocar nada.
+    const rAmbiguo = correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--repite', '[error]');
+    assert.equal(rAmbiguo.status, 1);
+    assert.equal(fs.readFileSync(fEnc2, 'utf8'), enc2Crudo);
+
+    const rInexistente = correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--repite', 'texto que no existe');
+    assert.equal(rInexistente.status, 1);
+    assert.equal(fs.readFileSync(fEnc2, 'utf8'), enc2Crudo);
+
+    // --por usuario rechaza --repite y --error-nuevo, y funciona sin clasificar.
+    assert.equal(correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--por', 'usuario', '--error-nuevo').status, 1);
+    assert.equal(correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--por', 'usuario', '--repite', 'variables de entorno').status, 1);
+    assert.equal(correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--por', 'usuario').status, 0);
+
+    // --error-nuevo corrige sin registrar leccionesRepetidas.
+    prepararRevisado('demo-002');
+    assert.equal(correr('corregir', '--encargo', 'demo-002', '--instrucciones', fCorr, '--error-nuevo').status, 0);
+    assert.equal(JSON.parse(fs.readFileSync(fEnc2, 'utf8')).leccionesRepetidas, undefined);
+
+    // --repite con una entregada (true) y otra no entregada (false) en la misma corrección.
+    prepararRevisado('demo-002');
+    const rRepite = correr(
+      'corregir', '--encargo', 'demo-002', '--instrucciones', fCorr,
+      '--por', 'claude',
+      '--repite', 'variables de entorno',
+      '--repite', 'contraste de botones',
+      '--repite', 'Verificar rutas de archivos',
+    );
+    assert.equal(rRepite.status, 0, rRepite.stderr);
+    assert.match(rRepite.stdout, /Se repitió aunque la lección se entregó: reescríbela más clara o conviértela en una prueba o regla fija\./);
+    assert.match(rRepite.stdout, /Se repitió y la lección no se había entregado: revisa sus etiquetas \(--para\) o si le sobra --mia\./);
+
+    const enc2Final = JSON.parse(fs.readFileSync(fEnc2, 'utf8'));
+    assert.deepEqual(enc2Final.leccionesRepetidas, [
+      { correccion: 3, texto: 'Pasar solo las variables de entorno necesarias al lanzar procesos.', entregada: true },
+      { correccion: 3, texto: 'Comprobar contraste de botones en pantallas móviles.', entregada: false },
+      { correccion: 3, texto: 'Verificar rutas de archivos antes de escribir el encargo.', entregada: true },
+    ]);
+
+    const eventos = fs.readFileSync(fRegistro, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const evRep = eventos.filter((e) => e.evento === 'leccion-repetida');
+    assert.equal(evRep.length, 3);
+    assert.deepEqual(evRep.map((e) => [e.encargo, e.correccion, e.por, e.entregada]), [
+      ['demo-002', 3, 'claude', true],
+      ['demo-002', 3, 'claude', false],
+      ['demo-002', 3, 'claude', true],
+    ]);
+
+    // Encargo anterior sin campo lecciones -> entregada: null.
+    const enc1SinCampo = JSON.parse(fs.readFileSync(fEnc1, 'utf8'));
+    delete enc1SinCampo.lecciones;
+    fs.writeFileSync(fEnc1, JSON.stringify(enc1SinCampo, null, 2));
+    prepararRevisado('demo-001');
+    const rNull = correr('corregir', '--encargo', 'demo-001', '--instrucciones', fCorr, '--repite', 'variables de entorno');
+    assert.equal(rNull.status, 0, rNull.stderr);
+    assert.doesNotMatch(rNull.stdout, /Se repitió aunque/);
+    assert.doesNotMatch(rNull.stdout, /Se repitió y la lección no se había entregado/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(fEnc1, 'utf8')).leccionesRepetidas, [
+      { correccion: 2, texto: 'Pasar solo las variables de entorno necesarias al lanzar procesos.', entregada: null },
+    ]);
+
+    // resumen (texto y --json) muestran las repetidas.
+    const rRes = correr('resumen', '--proyecto', 'demo');
+    assert.equal(rRes.status, 0, rRes.stderr);
+    assert.match(rRes.stdout, /Errores que se repitieron:/);
+    assert.match(rRes.stdout, /2 veces.*entregada en 1.*demo-001.*demo-002.*Pasar solo las variables de entorno/);
+    assert.match(rRes.stdout, /1 vez.*entregada en 0.*demo-002.*Comprobar contraste de botones/);
+
+    const rResJson = correr('resumen', '--proyecto', 'demo', '--json');
+    assert.equal(rResJson.status, 0, rResJson.stderr);
+    const jsonRes = JSON.parse(rResJson.stdout);
+    assert.ok(Array.isArray(jsonRes.consumo));
+    assert.ok(Array.isArray(jsonRes.encargos));
+    assert.ok(Array.isArray(jsonRes.modelos));
+    assert.equal(jsonRes.repetidas[0].texto, 'Pasar solo las variables de entorno necesarias al lanzar procesos.');
+    assert.equal(jsonRes.repetidas[0].veces, 2);
+    assert.equal(jsonRes.repetidas[0].entregadas, 1);
+
+    // contexto con --tipo muestra [repetida N veces] / [repetida 1 vez] y lecciones.md NO cambia.
+    const rCtx = correr('contexto', '--proyecto', 'demo', '--tipo', 'codigo', '--area', 'node');
+    assert.equal(rCtx.status, 0, rCtx.stderr);
+    assert.match(rCtx.stdout, /Pasar solo las variables de entorno[^\n]*\[repetida 2 veces\]/);
+    assert.match(rCtx.stdout, /Verificar rutas de archivos[^\n]*\[repetida 1 vez\]/);
+    assert.equal(fs.readFileSync(fLeccionesGlobal, 'utf8'), contenidoLecciones);
+
+    // Repaso de encargar muestra [repetida 1 vez] pero mantiene exactamente el mismo código de --repaso.
+    const rRepasoDesp = correr(...argsEnc2);
+    assert.equal(rRepasoDesp.status, 1);
+    assert.match(rRepasoDesp.stdout, /Verificar rutas de archivos[^\n]*\[repetida 1 vez\]/);
+    const codDesp = /--repaso ([0-9a-f]{8})$/.exec(rRepasoDesp.stdout.trim())?.[1];
+    assert.equal(codDesp, codAntes);
   });
 });

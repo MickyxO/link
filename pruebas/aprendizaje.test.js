@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, limiteDeEjecucion, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso } from '../scripts/aprendizaje.mjs';
+import { MODELO_INICIAL, impideCorregir, impideTomar, recomendarModelo, fallosDeGemini, compararCosto, preciosDeCuota, cuotaDeJob, limiteDeEjecucion, tokensDeJob, claudeDeJob, estadisticasClaude, sugerirClaude, filtrarLecciones, tiposDeLeccion, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso, contarRepetidas } from '../scripts/aprendizaje.mjs';
 
 const TOPE = 'gemini-4-neon-high';
 const ALTO = 'gemini-4-neon-medium'; // punto de partida de «codigo»
@@ -562,5 +562,39 @@ describe('rendimientoModelos', async () => {
     );
     assert.deepEqual(interfaz.claude, [{ modelo: 'claude-opus-5-5', jobs: 3, primera: 2 }]);
     assert.equal(recomendarModelo('codigo', []).motivo, 'es con el que se empieza; todavía no tiene jobs así para medirlo');
+  });
+});
+
+describe('contarRepetidas', () => {
+  it('agrupa por texto, ordena por veces y texto, deduce ids sin repetir e ignora encargos viejos', () => {
+    const encargos = [
+      // Encargos viejos sin el campo
+      { id: 'app-001', tipo: 'codigo' },
+      { id: 'app-002', tipo: 'codigo', leccionesRepetidas: null },
+      // Encargo con dos repeticiones de la misma lección y otra distinta
+      {
+        id: 'app-003',
+        leccionesRepetidas: [
+          { correccion: 1, texto: 'Regla B', entregada: true },
+          { correccion: 2, texto: 'Regla B', entregada: false },
+          { correccion: 2, texto: 'Regla Z', entregada: true },
+        ],
+      },
+      // Otro encargo con Regla B, Regla A (empate con Regla Z) y entregada null
+      {
+        id: 'web-001',
+        leccionesRepetidas: [
+          { correccion: 1, texto: 'Regla B', entregada: null },
+          { correccion: 1, texto: 'Regla A', entregada: false },
+        ],
+      },
+    ];
+
+    assert.deepEqual(contarRepetidas(encargos), [
+      { texto: 'Regla B', veces: 3, entregadas: 1, encargos: ['app-003', 'web-001'] },
+      { texto: 'Regla A', veces: 1, entregadas: 0, encargos: ['web-001'] },
+      { texto: 'Regla Z', veces: 1, entregadas: 1, encargos: ['app-003'] },
+    ]);
+    assert.deepEqual(contarRepetidas([]), []);
   });
 });

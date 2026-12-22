@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CASA, AGY, Aviso, leerJson, guardarJson, dirProyecto, idsProyectos, proyecto, encargosDe, estadisticas, consumo, medirUsoClaude, sesionClaude, leerCuota, gastoDeCuota } from './datos.mjs';
-import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso } from './aprendizaje.mjs';
+import { MODELO_INICIAL, AREAS, NIVELES, MODELO_SENSIBLE, recomendarModelo, esPermitido, fallosDeGemini, impideCorregir, impideTomar, estadisticasClaude, sugerirClaude, separarLecciones, unirLecciones, MOMENTOS_CLAUDE, momentoDeClaude, filtrarLecciones, leccionesParecidas, leccionesParaEncargo, textoDeLeccion, codigoRepaso, contarRepetidas } from './aprendizaje.mjs';
 import { buscarClaves } from './claves.mjs';
 import { leerAjustesVentanita, guardarAjustesVentanita, abrirVentanita, cerrarVentanita } from '../panel/ventanita.mjs';
 
@@ -401,8 +401,9 @@ async function encargar(o) {
   if (lecciones.planear.length) {
     const codigo = codigoRepaso([p.id, titulo, tipo, area, ...lecciones.planear]);
     if (o.repaso !== codigo) {
+      const rep = mapaRepetidas();
       console.log('Antes de lanzar, comprueba el encargo contra tus errores anteriores:');
-      for (const l of lecciones.planear) console.log(l);
+      for (const l of lecciones.planear) console.log(marcarRepetida(l, rep));
       console.log(`Corrige las instrucciones si hace falta y repite el comando con --repaso ${codigo}`);
       process.exitCode = 1;
       return;
@@ -416,6 +417,10 @@ async function encargar(o) {
     id, proyecto: p.id, titulo, tipo, area, nivel, ...(sensible && { sensible }), ...permiso, modeloInicial, creado: ahora(),
     base: git(p.ruta, ['rev-parse', 'HEAD']), ramaDestino, rama: `link/${id}`, copia: path.join(CASA, 'trabajo', id),
     estado: 'preparando', correcciones: 0, ejecuciones: [], revisiones: [],
+    lecciones: {
+      gemini: lecciones.gemini.map(textoDeLeccion),
+      planear: lecciones.planear.map(textoDeLeccion),
+    },
   };
   const d = path.join(d0, id);
   fs.mkdirSync(d);
@@ -480,6 +485,30 @@ async function corregir(o) {
   const avanza = o.avanza === undefined ? null : pedir(o, 'avanza');
   const impide = impideCorregir(e, { por, avanza });
   if (impide) fallar(impide);
+  const tieneRepite = o.repite !== undefined;
+  const tieneErrorNuevo = o['error-nuevo'] !== undefined;
+  let repetidasTextos = [];
+  if (por === 'usuario') {
+    if (tieneRepite || tieneErrorNuevo) fallar('Con --por usuario no uses --repite ni --error-nuevo.');
+  } else {
+    if (tieneRepite && tieneErrorNuevo) fallar('Usa --repite o --error-nuevo, no los dos a la vez.');
+    const partesVigentes = [
+      ...separarLecciones(leerTexto(path.join(CASA, 'lecciones.md'))),
+      ...separarLecciones(leerTexto(path.join(dirProyecto(e.proyecto), 'lecciones.md'))),
+    ].filter((x) => x.leccion);
+    if (tieneRepite) {
+      const fragmentos = lista(o.repite);
+      repetidasTextos = [...new Set(fragmentos.map((frag) => {
+        if (typeof frag !== 'string' || !frag.trim()) fallar('Falta el texto de --repite.');
+        return textoDeLeccion(buscarLeccion(partesVigentes, frag).texto);
+      }))];
+    } else if (!tieneErrorNuevo && partesVigentes.length > 0) {
+      const lecEncargo = leerLeccionesEncargo(e.proyecto, e.tipo, e.area);
+      const listado = [...lecEncargo.gemini, ...lecEncargo.planear];
+      const bloque = listado.length ? `\nLecciones vigentes:\n${listado.join('\n')}` : '';
+      fallar(`Indica si el error ya estaba anotado: usa --repite "parte de la lección" o --error-nuevo.${bloque}`);
+    }
+  }
   const modelo = typeof o.modelo === 'string' ? o.modelo : e.ejecuciones.at(-1).modelo;
   exigirModeloPermitido(modelo, o, e);
   const n = e.correcciones + 1;
@@ -489,6 +518,21 @@ async function corregir(o) {
   if (por === 'claude') {
     e.correccionesClaude = [...(e.correccionesClaude || []), n];
     console.log('Esta corrección cuenta como error de Claude. Anótala: leccion --tipo error --mia planear --encargo ' + e.id + ' --texto "qué harás distinto"');
+  }
+  if (repetidasTextos.length) {
+    const entregadasSet = e.lecciones
+      ? new Set([...(e.lecciones.gemini || []), ...(e.lecciones.planear || [])])
+      : null;
+    for (const texto of repetidasTextos) {
+      const entregada = entregadasSet === null ? null : entregadasSet.has(texto);
+      e.leccionesRepetidas = [...(e.leccionesRepetidas || []), { correccion: n, texto, entregada }];
+      registrarEvento({ evento: 'leccion-repetida', proyecto: e.proyecto, encargo: e.id, correccion: n, por, texto, entregada });
+      if (entregada === true) {
+        console.log('Se repitió aunque la lección se entregó: reescríbela más clara o conviértela en una prueba o regla fija.');
+      } else if (entregada === false) {
+        console.log('Se repitió y la lección no se había entregado: revisa sus etiquetas (--para) o si le sobra --mia.');
+      }
+    }
   }
   e.revisiones.at(-1).veredicto = 'rechazado';
   registrarEvento({ evento: 'rechazado', proyecto: e.proyecto, encargo: e.id, tipo: e.tipo, modelo: e.ejecuciones.at(-1).modelo, correccion: n, por, ...(avanza && { avanza }) });
@@ -905,6 +949,11 @@ function avisoPendientes(pid) {
 }
 
 const todosLosEncargos = () => idsProyectos().flatMap(encargosDe);
+const mapaRepetidas = () => new Map(contarRepetidas(todosLosEncargos()).map((r) => [r.texto, r.veces]));
+const marcarRepetida = (linea, rep) => {
+  const n = rep.get(textoDeLeccion(linea));
+  return n ? `${linea} [repetida ${n === 1 ? '1 vez' : `${n} veces`}]` : linea;
+};
 const tablaMd = (cabecera, filas) => [`| ${cabecera.join(' | ')} |`, `|${'---|'.repeat(cabecera.length)}`, ...filas.map((x) => `| ${x.join(' | ')} |`)].join('\n');
 
 // Resultados medidos y lo que se concluye de ellos, de un solo tipo o de todos.
@@ -971,13 +1020,14 @@ function contexto(o) {
   anotarPlaneacion(p.id);
   actualizarModelos();
   // Con --tipo solo se leen las lecciones que vienen al caso: menos tokens en cada encargo.
+  const rep = tipo ? mapaRepetidas() : null;
   const propias = [];
   const mostrarLecciones = (t, f) => {
     if (!tipo) return mostrar(t, f);
     const r = filtrarLecciones(leerTexto(f), tipo, area);
     const partes = separarLecciones(r.texto);
-    propias.push(...partes.filter((x) => x.leccion && momentoDeClaude(x.texto)).map((x) => x.texto));
-    r.texto = unirLecciones(partes.filter((x) => !x.leccion || !momentoDeClaude(x.texto))).trim();
+    propias.push(...partes.filter((x) => x.leccion && momentoDeClaude(x.texto)).map((x) => marcarRepetida(x.texto, rep)));
+    r.texto = unirLecciones(partes.filter((x) => !x.leccion || !momentoDeClaude(x.texto)).map((x) => (x.leccion ? { ...x, texto: marcarRepetida(x.texto, rep) } : x))).trim();
     console.log(`\n##### ${t} (${f})\n${r.texto || '(vacío)'}${r.omitidas ? `\n(${r.omitidas} de otros tipos de encargo, omitidas)` : ''}`);
   };
   const mostrar = (t, f) => console.log(`\n##### ${t} (${f})\n${fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : '(vacío)'}`);
@@ -1231,11 +1281,21 @@ function resumen(o) {
   const ids = typeof o.proyecto === 'string' ? [proyecto(o.proyecto).id] : idsProyectos();
   const c = consumo().filter((x) => ids.includes(x.proyecto) || (!o.proyecto && x.proyecto.startsWith('(')));
   const es = ids.flatMap(encargosDe);
-  if (o.json) return console.log(JSON.stringify({ consumo: c, encargos: es.map(({ ejecuciones, revisiones, ...e }) => e), modelos: estadisticas() }, null, 2));
+  const repetidas = contarRepetidas(es);
+  if (o.json) return console.log(JSON.stringify({ consumo: c, encargos: es.map(({ ejecuciones, revisiones, ...e }) => e), modelos: estadisticas(), repetidas }, null, 2));
   console.log('Tokens (Claude: solo lo que seguía en disco al medir)\n\n| Proyecto | Modelo | Entrada | Salida | Caché leída | Caché escrita |\n|---|---|---|---|---|---|');
   c.forEach((x) => console.log(`| ${x.proyecto} | ${x.modelo} | ${miles(x.entrada)} | ${miles(x.salida)} | ${miles(x.cacheLeida)} | ${miles(x.cacheEscrita)} |`));
   console.log('\n| Encargo | Título | Tipo | Modelo | Estado | Correcciones | Resolvió |\n|---|---|---|---|---|---|---|');
   es.forEach((e) => console.log(`| ${e.id} | ${e.titulo} | ${e.tipo} | ${e.modeloInicial} | ${e.estado} | ${e.correcciones} | ${e.resueltoPor || '-'} |`));
+  if (!repetidas.length) {
+    console.log('\nErrores que se repitieron: ninguno registrado.');
+  } else {
+    console.log('\nErrores que se repitieron:');
+    for (const r of repetidas) {
+      const vecesTxt = r.veces === 1 ? '1 vez' : `${r.veces} veces`;
+      console.log(`- ${vecesTxt} (entregada en ${r.entregadas}, ${r.encargos.join(', ')}): ${r.texto}`);
+    }
+  }
   const q = spawnSync(AGY, ['usage'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, windowsHide: true });
   console.log(`\nCuota de Antigravity:\n${q.status === 0 ? q.stdout.trim() : 'no disponible'}`);
 }
@@ -1253,8 +1313,9 @@ const AYUDA = `Comandos de Link
              (si hay lecciones de Claude al planear, el primer encargar las muestra con el código para --repaso)
   clasificar --encargo [--area] [--nivel normal|sencillo] [--sensible si|no] [--correccion-usuario n]... [--correccion-claude n]...  (no altera su sesión)
   revisar    --encargo
-  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario|claude] [--avanza "qué falta"]
+  corregir   --encargo --instrucciones archivo.md [--modelo] [--por gemini|usuario|claude] [--avanza "qué falta"] [--repite "parte de una lección"]... [--error-nuevo]
              (2 por fallos y una 3.ª con --avanza; las que pide el usuario o causó Claude no cuentan)
+             (con --por gemini o claude, si hay lecciones vigentes, indica si el error ya estaba anotado con --repite o --error-nuevo)
   continuar  --encargo [--modelo] [--forzar]                     (solo si se interrumpió)
   tomar      --encargo --motivo                                  (Claude, tras las correcciones)
   (solo se usan modelos Neon e Hydrogen; encargar, corregir y continuar aceptan otro con --modelo-autorizado "lo que dijo el usuario")
